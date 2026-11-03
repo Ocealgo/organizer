@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { test, expect } from './fixtures/app'
-import { managerActivity, todayLocal } from './fixtures/seed'
+import { managerActivity, openDay, todayLocal } from './fixtures/seed'
 import { testDate } from './fixtures/clock'
 
 /**
@@ -17,6 +17,13 @@ async function openManagers(page: any) {
   await expect(page.getByRole('heading', { name: 'Monitor managers' })).toBeVisible()
 }
 
+/** One manager's day: their name, how the day went, and what they logged under it. */
+const managerDay = (page: any, name: string, text: string | RegExp) =>
+  page.getByTestId('manager-day').filter({ hasText: name }).filter({ hasText: text })
+
+const ymd = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
 test('an admin reads it in Reports, and it is no longer a dashboard tile', async ({ page, loginAs }) => {
   await managerActivity('manager', todayLocal(), { title: 'Monday team review', notes: 'Onam scheme agreed.' })
 
@@ -24,7 +31,7 @@ test('an admin reads it in Reports, and it is no longer a dashboard tile', async
   await expect(page.getByRole('button', { name: /^Manager activity/ })).toHaveCount(0)
   await openManagers(page)
 
-  await expect(page.getByText('Manoj Manager — Monday team review')).toBeVisible()
+  await expect(managerDay(page, 'Manoj Manager', 'Monday team review')).toBeVisible()
   await expect(page.getByText('Onam scheme agreed.')).toBeVisible()
 })
 
@@ -68,19 +75,46 @@ test('the When filter narrows the entries to the window picked', async ({ page, 
   await openManagers(page)
 
   // A week opens on this one: today in, ten days ago out.
-  await expect(page.getByText('Manoj Manager — Today review')).toBeVisible()
-  await expect(page.getByText('Manoj Manager — Older review')).toHaveCount(0)
+  await expect(managerDay(page, 'Manoj Manager', 'Today review')).toBeVisible()
+  await expect(managerDay(page, 'Manoj Manager', 'Older review')).toHaveCount(0)
 
   // A range reaching back takes in both.
   await page.getByRole('button', { name: 'A range', exact: true }).click()
   await page.getByLabel('From').fill(earlier)
   await page.getByLabel('To', { exact: true }).fill(todayLocal())
-  await expect(page.getByText('Manoj Manager — Older review')).toBeVisible()
-  await expect(page.getByText('Manoj Manager — Today review')).toBeVisible()
+  await expect(managerDay(page, 'Manoj Manager', 'Older review')).toBeVisible()
+  await expect(managerDay(page, 'Manoj Manager', 'Today review')).toBeVisible()
 
   // A day is that day alone.
   await page.getByRole('button', { name: 'A day', exact: true }).click()
   await page.getByLabel('Day').fill(earlier)
-  await expect(page.getByText('Manoj Manager — Older review')).toBeVisible()
-  await expect(page.getByText('Manoj Manager — Today review')).toHaveCount(0)
+  await expect(managerDay(page, 'Manoj Manager', 'Older review')).toBeVisible()
+  await expect(managerDay(page, 'Manoj Manager', 'Today review')).toHaveCount(0)
+})
+
+/**
+ * Every manager shows for every working day, not only the days they logged —
+ * the silent day is the one an admin needs to see.
+ */
+test('a manager who started the day and logged nothing says so', async ({ page, loginAs }) => {
+  await openDay('manager', todayLocal())
+
+  await loginAs('admin')
+  await openManagers(page)
+
+  await expect(managerDay(page, 'Manoj Manager', 'nothing logged')).toBeVisible()
+  await expect(managerDay(page, 'Manoj Manager', /out since/)).toBeVisible()
+})
+
+test('a manager who did not start a past working day shows as absent', async ({ page, loginAs }) => {
+  // The last working day before today: a Sunday is a day off, not an absence.
+  const d = testDate(); d.setDate(d.getDate() - 1)
+  if (d.getDay() === 0) d.setDate(d.getDate() - 1)
+
+  await loginAs('admin')
+  await openManagers(page)
+  await page.getByRole('button', { name: 'A day', exact: true }).click()
+  await page.getByLabel('Day').fill(ymd(d))
+
+  await expect(managerDay(page, 'Manoj Manager', 'Absent — did not start the day')).toBeVisible()
 })
