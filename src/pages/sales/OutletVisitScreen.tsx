@@ -829,7 +829,9 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
         {/* Category-specific */}
         {requiredFor(visit.outletType).length > 0 && (
           <div>
-            <div style={{ marginBottom: 10 }}><Eyebrow>Required for this channel</Eyebrow></div>
+            <div style={{ marginBottom: 10 }}>
+              <Eyebrow required missing={!!missingCategoryField}>Required for this channel</Eyebrow>
+            </div>
             {visit.outletType === 'pharmacy' && (
               <ToggleRow label="Our wipes are on the counter" value={!!extra.counterPresence}
                 onChange={v => setExtra({ ...extra, counterPresence: v })} />
@@ -837,12 +839,13 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
             {visit.outletType === 'cosmetics' && (
               <textarea rows={2} value={extra.customerFeedback ?? ''} placeholder="What did the shop say?"
                 onChange={e => setExtra({ ...extra, customerFeedback: e.target.value })}
-                style={{ ...inputStyle(t), resize: 'none' }} />
+                style={{ ...inputStyle(t, { missing: missingCategoryField === 'customerFeedback' }), resize: 'none' }} />
             )}
             {visit.outletType === 'hospital' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <input value={extra.contactPersonName ?? ''} placeholder="Contact person"
-                  onChange={e => setExtra({ ...extra, contactPersonName: e.target.value })} style={inputStyle(t)} />
+                  onChange={e => setExtra({ ...extra, contactPersonName: e.target.value })}
+                  style={inputStyle(t, { missing: missingCategoryField === 'contactPersonName' })} />
                 <input value={extra.sampleLogNote ?? ''} placeholder="Samples left (optional)"
                   onChange={e => setExtra({ ...extra, sampleLogNote: e.target.value })} style={inputStyle(t)} />
               </div>
@@ -902,9 +905,10 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
                 options={products.map(p => ({ value: p.id!, label: p.name }))} />
 
               <div className="oc-wrap" style={{ gap: 10 }}>
+                {/* Only an order being booked needs a quantity — the order itself is optional. */}
                 <input type="number" inputMode="numeric" value={orderQty} placeholder="Quantity"
                   onChange={e => setOrderQty(e.target.value)}
-                  style={{ ...inputStyle(t), flex: '1 1 120px', width: 'auto' }} />
+                  style={{ ...inputStyle(t, { missing: orderQty.trim() === '' }), flex: '1 1 120px', width: 'auto' }} />
                 <ChipGroup value={orderUnit} onChange={setOrderUnit}
                   options={[
                     { id: 'packets' as const, label: orderProduct?.unitLabel ?? 'Packets' },
@@ -1066,7 +1070,7 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
                 <input type="number" inputMode="decimal" value={payAmount}
                   onChange={e => setPayAmount(e.target.value)}
-                  placeholder="How much did you take?" style={inputStyle(t)} />
+                  placeholder="How much did you take?" style={inputStyle(t, { missing: !payAmount.trim() })} />
                 <ChipGroup value={payMethod} onChange={setPayMethod}
                   options={[
                     { id: 'cash' as const, label: 'Cash' },
@@ -1103,7 +1107,10 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
 
         {/* The outcome, and anything worth adding to it */}
         <div>
-          <div style={{ marginBottom: 10 }}><Eyebrow>Visit outcome</Eyebrow></div>
+          <div style={{ marginBottom: 10 }}>
+            {/* The outcome always, and its reason too when it is a no-order one. */}
+            <Eyebrow required missing={!!remarksProblem}>Visit outcome</Eyebrow>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <CustomSelect
               value={category}

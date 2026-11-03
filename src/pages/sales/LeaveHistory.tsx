@@ -12,7 +12,7 @@ import { localMonthStr, localDateStr, isSunday } from '../../utils/date'
 import DateInput from '../../components/DateInput'
 import {
   PageHeader, Section, EmptyState, ChipGroup, Note,
-  GhostButton, PrimaryButton, inputStyle,
+  GhostButton, PrimaryButton, Field, inputStyle,
 } from '../../components/ui'
 
 interface Props { leaveRecords: LeaveRecord[]; onBack: () => void }
@@ -302,7 +302,8 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
                           value={revokeReason}
                           onChange={e => setRevokeReason(e.target.value)}
                           placeholder="Phone battery died · no signal at the godown · meeting arranged by phone"
-                          style={inputStyle(t)}
+                          // Only an automatic leave opens this box, and that one needs a reason.
+                          style={inputStyle(t, { missing: !revokeReason.trim() })}
                         />
                         {revokeBlocked && (
                           <div style={{ fontSize: 13, color: t.warn }}>{revokeBlocked}</div>
@@ -348,14 +349,13 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
                 )}
               </div>
 
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 400, color: t.text, marginBottom: 7 }}>Reason</div>
+              <Field label="Reason" required missing={!leaveReason}>
                 <ChipGroup
                   options={LEAVE_REASONS as readonly LeaveReason[]}
                   value={leaveReason as LeaveReason}
                   onChange={setLeaveReason}
                 />
-              </div>
+              </Field>
 
               <Note>An admin approves the request before it takes effect.</Note>
 

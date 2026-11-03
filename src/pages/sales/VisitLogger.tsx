@@ -1967,12 +1967,18 @@ export default function VisitLogger({ onBack, initialDate, onViewAllocation, onV
               placeholder: "6-digit pincode",
               type: "tel",
             },
-          ].map((f) => (
+          ].map((f) => {
+            // Only the name is checked before saving. This screen keeps its own
+            // label and box styles, so the amber is applied here by hand — the
+            // asterisk already says "required" in words.
+            const missing = f.key === "name" && !newShop.name.trim();
+            return (
             <div key={f.key}>
               <div
                 style={{
                   fontSize: 12,
-                  color: t.text2,
+                  color: missing ? t.warn : t.text2,
+                  fontWeight: missing ? 500 : undefined,
                   marginBottom: 6,
                   letterSpacing: 1,
                   textTransform: "uppercase",
@@ -1991,10 +1997,11 @@ export default function VisitLogger({ onBack, initialDate, onViewAllocation, onV
                   setNewShop({ ...newShop, [f.key]: val });
                 }}
                 placeholder={f.placeholder}
-                style={inputStyle}
+                style={missing ? { ...inputStyle, border: `1.5px solid ${t.warn}` } : inputStyle}
               />
             </div>
-          ))}
+            );
+          })}
           <div>
             <div
               style={{

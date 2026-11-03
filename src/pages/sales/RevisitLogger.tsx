@@ -606,6 +606,19 @@ export default function RevisitLogger({
     boxSizing: "border-box",
   };
 
+  /**
+   * A required field still empty, marked by hand.
+   *
+   * This screen keeps its own label and box styles rather than the shared
+   * ones, so it borrows their rule instead: the label turns amber and says
+   * "Required", the box gets an amber edge, and both go back once it is
+   * filled. Each action's own confirm button is what makes a field required.
+   */
+  const missingLabel = (missing: boolean): React.CSSProperties =>
+    missing ? { color: t.warn, fontWeight: 500 } : {};
+  const requiredTag = (missing: boolean) =>
+    missing ? <span style={{ marginLeft: 6, textTransform: "none", letterSpacing: 0 }}>· Required</span> : null;
+
   const confirmBtn = (
     label: string,
     onClick: () => void,
@@ -808,9 +821,10 @@ export default function RevisitLogger({
                           color: t.text3,
                           textTransform: "uppercase",
                           letterSpacing: 1,
+                          ...missingLabel(!stockProductId),
                         }}
                       >
-                        Product
+                        Product{requiredTag(!stockProductId)}
                       </div>
                       <div
                         style={{
@@ -889,9 +903,10 @@ export default function RevisitLogger({
                                 marginBottom: 4,
                                 textTransform: "uppercase",
                                 letterSpacing: 1,
+                                ...missingLabel((parseInt(manualBalance) || 0) <= 0),
                               }}
                             >
-                              Current Balance (packets)
+                              Current Balance (packets){requiredTag((parseInt(manualBalance) || 0) <= 0)}
                             </div>
                             <input
                               type="number"
@@ -902,6 +917,7 @@ export default function RevisitLogger({
                                 ...inputStyle,
                                 fontSize: 18,
                                 fontWeight: 500,
+                                borderColor: (parseInt(manualBalance) || 0) <= 0 ? t.warn : undefined,
                               }}
                             />
                           </div>
@@ -965,9 +981,10 @@ export default function RevisitLogger({
                                   marginBottom: 4,
                                   textTransform: "uppercase",
                                   letterSpacing: 1,
+                                  ...missingLabel(stockSold <= 0),
                                 }}
                               >
-                                Qty Sold
+                                Qty Sold{requiredTag(stockSold <= 0)}
                               </div>
                               <input
                                 type="number"
@@ -980,6 +997,7 @@ export default function RevisitLogger({
                                   ...inputStyle,
                                   fontSize: 16,
                                   fontWeight: 500,
+                                  borderColor: stockSold <= 0 ? t.warn : undefined,
                                 }}
                               />
                             </div>
@@ -1044,9 +1062,10 @@ export default function RevisitLogger({
                           color: t.text3,
                           textTransform: "uppercase",
                           letterSpacing: 1,
+                          ...missingLabel(!orderProduct),
                         }}
                       >
-                        Product
+                        Product{requiredTag(!orderProduct)}
                       </div>
                       <div
                         style={{
@@ -1101,8 +1120,8 @@ export default function RevisitLogger({
                         <>
                           <div>
                             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                              <div style={{ fontSize: 12, color: t.text3, textTransform: "uppercase", letterSpacing: 1 }}>
-                                Quantity
+                              <div style={{ fontSize: 12, color: t.text3, textTransform: "uppercase", letterSpacing: 1, ...missingLabel(!orderQty) }}>
+                                Quantity{requiredTag(!orderQty)}
                               </div>
                               <div style={{ display: "flex", gap: 4 }}>
                                 {(["packet", "carton"] as const).map((u) => (
@@ -1132,7 +1151,7 @@ export default function RevisitLogger({
                               placeholder={orderUnit === "carton" ? "No. of cartons" : `No. of ${orderProduct.unitLabel}`}
                               style={{
                                 ...inputStyle,
-                                borderColor: orderQty && parseInt(orderQty) <= 0 ? t.warn : undefined,
+                                borderColor: !orderQty || parseInt(orderQty) <= 0 ? t.warn : undefined,
                               }}
                             />
                             {orderUnit === "carton" && orderQty && parseInt(orderQty) > 0 && (
@@ -1156,9 +1175,12 @@ export default function RevisitLogger({
                                     marginBottom: 4,
                                     textTransform: "uppercase",
                                     letterSpacing: 1,
+                                    ...missingLabel(!orderPrice),
                                   }}
                                 >
-                                  Price per {orderProduct.unitLabel} (₹)
+                                  {/* Place order stays disabled until a price is typed,
+                                      even though the placeholder shows the default. */}
+                                  Price per {orderProduct.unitLabel} (₹){requiredTag(!orderPrice)}
                                 </div>
                                 <input
                                   type="number"
@@ -1167,7 +1189,7 @@ export default function RevisitLogger({
                                     setOrderPrice(e.target.value)
                                   }
                                   placeholder={`₹${orderProduct.defaultPricePerUnit}`}
-                                  style={inputStyle}
+                                  style={{ ...inputStyle, borderColor: !orderPrice ? t.warn : undefined }}
                                 />
                                 {orderQty &&
                                   orderPrice &&
@@ -1292,9 +1314,10 @@ export default function RevisitLogger({
                             marginBottom: 4,
                             textTransform: "uppercase",
                             letterSpacing: 1,
+                            ...missingLabel(!paymentAmount),
                           }}
                         >
-                          Amount Collected (₹)
+                          Amount Collected (₹){requiredTag(!paymentAmount)}
                         </div>
                         <input
                           type="number"
@@ -1305,6 +1328,7 @@ export default function RevisitLogger({
                             ...inputStyle,
                             fontSize: 22,
                             fontWeight: 500,
+                            borderColor: !paymentAmount ? t.warn : undefined,
                           }}
                         />
                       </div>
@@ -1483,9 +1507,10 @@ export default function RevisitLogger({
                           color: t.text3,
                           textTransform: "uppercase",
                           letterSpacing: 1,
+                          ...missingLabel(!inactiveReason),
                         }}
                       >
-                        Reason
+                        Reason{requiredTag(!inactiveReason)}
                       </div>
                       <div
                         style={{

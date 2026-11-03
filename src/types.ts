@@ -1907,3 +1907,38 @@ export interface ManagerActivity {
   createdAt: number
   updatedAt?: number
 }
+
+/**
+ * How far back a manager may log or correct their own day. A week covers the
+ * day that got away and a Monday catching up on Saturday; anything older is
+ * an admin's to put right.
+ */
+export const MANAGER_BACKDATE_DAYS = 7
+
+/** The parts of an entry a reader would care to see change. */
+export type ManagerActivitySnapshot =
+  Pick<ManagerActivity, 'kind' | 'title' | 'withNames' | 'partyName' | 'minutes' | 'notes'>
+
+/**
+ * One change to a manager's log, kept apart from the entry so a delete still
+ * leaves a line behind. Append-only: nobody can edit or remove one, and only an
+ * admin reads them.
+ *
+ * `date` is the day the entry is about, so the admin's date window finds the
+ * change alongside the entry; `at` is when it was actually made. The gap
+ * between the two is what "logged late" means.
+ */
+export interface ManagerActivityAudit {
+  id?: string
+  activityId: string
+  /** The manager whose log it is. */
+  uid: string
+  name: string
+  date: string
+  action: 'added' | 'edited' | 'deleted'
+  by: string
+  byName: string
+  at: number
+  before?: ManagerActivitySnapshot
+  after?: ManagerActivitySnapshot
+}

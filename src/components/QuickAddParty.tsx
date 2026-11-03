@@ -241,20 +241,21 @@ export default function QuickAddParty({ parties, coordinates, onCancel, onCreate
         </Field>
       )}
 
-      <Field label="Shop or firm name" error={errors.name}>
+      <Field label="Shop or firm name" error={errors.name} required missing={!name.trim()}>
         <input value={name} onChange={e => setName(e.target.value)}
-          placeholder="Rajan Enterprises" style={inputStyle(t)} />
+          placeholder="Rajan Enterprises" style={inputStyle(t, { missing: !name.trim() })} />
       </Field>
 
-      <Field label="Phone number" error={errors.phone}>
+      {/* Missing until it is a whole mobile number — a part-typed one is refused at save too. */}
+      <Field label="Phone number" error={errors.phone} required missing={!validatePhone(phone)}>
         <input type="tel" inputMode="numeric" value={phone}
           onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-          placeholder="10-digit mobile number" style={inputStyle(t)} />
+          placeholder="10-digit mobile number" style={inputStyle(t, { missing: !validatePhone(phone) })} />
       </Field>
 
-      <Field label="Place or area" error={errors.place}>
+      <Field label="Place or area" error={errors.place} required missing={!place.trim()}>
         <input value={place} onChange={e => setPlace(e.target.value)}
-          placeholder="Koramangala" style={inputStyle(t)} />
+          placeholder="Koramangala" style={inputStyle(t, { missing: !place.trim() })} />
       </Field>
 
       <Field label="Address" hint="Optional — the street address if you have it.">
