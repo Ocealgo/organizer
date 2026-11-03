@@ -5,7 +5,9 @@ import { db } from '../../firebase'
 import {
   AppUser, Party, ManagerActivity, ManagerActivityKind, MANAGER_ACTIVITY_LABEL,
   ManagerActivityAudit, ManagerActivitySnapshot, MANAGER_BACKDATE_DAYS,
+  DutySession, LeaveRecord,
 } from '../../types'
+import { Day, dayOf, statusOf } from '../../attendance/attendance'
 import { useHolidays } from '../../data/useHolidays'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
@@ -81,6 +83,22 @@ function diffLines(before?: ManagerActivitySnapshot, after?: ManagerActivitySnap
     .map(([k, label]) => `${label}: ${show(k, before[k])} → ${show(k, after[k])}`)
 }
 
+/**
+ * A manager's day in one line for the admin: attendance as the register reads
+ * it, plus whether anything was logged. A past working day with no punch-in
+ * says absent outright — the register's "No record" is too gentle for a
+ * manager, whose day is not swept and marked by the morning job.
+ */
+function managerDayLine(day: Day, logged: number): { text: string; warn: boolean } {
+  const s = statusOf(day)
+  const base = day.mark === 'none' ? 'Absent — did not start the day' : s.text
+  const worked = !!day.session
+  if (logged > 0) return { text: base, warn: !worked && (day.mark === 'none' || day.mark === 'absent') }
+  if (worked) return { text: `${base} · nothing logged`, warn: true }
+  if (day.mark === 'not_yet') return { text: 'Not started yet · nothing logged', warn: false }
+  return { text: base, warn: day.mark === 'none' || day.mark === 'absent' || s.tone === 'warn' }
+}
+
 const ACTION_WORD: Record<ManagerActivityAudit['action'], string> = {
   added: 'added', edited: 'edited', deleted: 'deleted',
 }
@@ -117,6 +135,9 @@ export default function ManagerLog({ onBack }: Props) {
 
   const [entries, setEntries] = useState<ManagerActivity[]>([])
   const [reps, setReps] = useState<AppUser[]>([])
+  const [mgrs, setMgrs] = useState<AppUser[]>([])
+  const [sessions, setSessions] = useState<DutySession[]>([])
+  const [leaves, setLeaves] = useState<LeaveRecord[]>([])
   const [parties, setParties] = useState<Party[]>([])
   const [readError, setReadError] = useState<string | null>(null)
   /** The window's first answer has arrived — until then a PDF would be of nothing. */
@@ -162,11 +183,13 @@ export default function ManagerLog({ onBack }: Props) {
   const [blocked, setBlocked] = useState<string | null>(null)
 
   useEffect(() => {
-    const u1 = onSnapshot(collection(db, 'users'), s =>
-      setReps(s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
-        .filter(u => u.status === 'approved'
-          && (u.role === 'offline_sales' || u.role === 'online_sales'))
-        .sort((a, b) => a.name.localeCompare(b.name))))
+    const u1 = onSnapshot(collection(db, 'users'), s => {
+      const users = s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
+        .filter(u => u.status === 'approved')
+        .sort((a, b) => a.name.localeCompare(b.name))
+      setReps(users.filter(u => u.role === 'offline_sales' || u.role === 'online_sales'))
+      setMgrs(users.filter(u => u.role === 'sales_manager'))
+    })
     const u2 = onSnapshot(collection(db, 'parties'), s =>
       setParties(s.docs.map(d => ({ id: d.id, ...d.data() } as Party))))
     return () => { u1(); u2() }
@@ -193,6 +216,27 @@ export default function ManagerLog({ onBack }: Props) {
       () => setStartedToday(new Map()),
     )
   }, [isAdmin, logDate])
+
+  /**
+   * The managers' attendance over the window, so a day with nothing logged is
+   * told apart: absent, on leave, or present and simply silent. The same duty
+   * sessions and leave the register reads, judged by the same dayOf, so the two
+   * screens cannot disagree about a day.
+   */
+  useEffect(() => {
+    if (!isAdmin) return
+    const u1 = onSnapshot(
+      query(collection(db, 'duty_sessions'), where('date', '>=', from), where('date', '<=', to)),
+      s => setSessions(s.docs.map(d => ({ id: d.id, ...d.data() } as DutySession))),
+      () => setSessions([]),
+    )
+    const u2 = onSnapshot(
+      query(collection(db, 'leave_records'), where('date', '>=', from), where('date', '<=', to)),
+      s => setLeaves(s.docs.map(d => ({ id: d.id, ...d.data() } as LeaveRecord))),
+      () => setLeaves([]),
+    )
+    return () => { u1(); u2() }
+  }, [isAdmin, from, to])
 
   // The admin's change history, over the same window as the entries.
   useEffect(() => {
@@ -248,21 +292,46 @@ export default function ManagerLog({ onBack }: Props) {
     return [...byDay.entries()].sort((a, b) => b[0].localeCompare(a[0]))
   }, [entries, who])
 
-  // Ten entries a page, newest day first, regrouped by day within the page.
-  const adminFlat = useMemo(() => forAdmin.flatMap(([, rows]) =>
-    [...rows].sort((a, b) => a.name.localeCompare(b.name) || a.createdAt - b.createdAt)), [forAdmin])
-  const adminPage = usePaged(adminFlat)
-  const adminShown = useMemo(() => {
-    const byDay = new Map<string, ManagerActivity[]>()
-    adminPage.shown.forEach(e => { if (!byDay.has(e.date)) byDay.set(e.date, []); byDay.get(e.date)!.push(e) })
-    return [...byDay.entries()]
-  }, [adminPage.shown])
-
   const managers = useMemo(() => {
     const seen = new Map<string, string>()
-    entries.forEach(e => seen.set(e.uid, e.name))
+    mgrs.forEach(m => seen.set(m.uid, m.name))
+    // Somebody who logged in this window but is no longer a manager still shows.
+    entries.forEach(e => { if (!seen.has(e.uid)) seen.set(e.uid, e.name) })
     return [...seen.entries()].map(([uid, name]) => ({ value: uid, label: name }))
-  }, [entries])
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }, [mgrs, entries])
+
+  /**
+   * One row per manager per day, newest day first — every day, not only the
+   * days with entries, because the day nothing was logged is the one worth
+   * seeing. Days still to come are left out, and so is a Sunday or holiday
+   * nobody worked or logged anything on; a row saying "Sunday" for each
+   * manager would only bury the rest.
+   */
+  const dayRows = useMemo(() => {
+    const out: { date: string; uid: string; name: string; day: Day; rows: ManagerActivity[] }[] = []
+    const people = who ? managers.filter(m => m.value === who) : managers
+    for (let d = to > today ? today : to; d >= from; d = addDays(d, -1)) {
+      for (const m of people) {
+        const day = dayOf(m.value, d, today, sessions, leaves, holidayOn)
+        const rows = entries.filter(e => e.uid === m.value && e.date === d)
+          .sort((a, b) => a.createdAt - b.createdAt)
+        if ((day.mark === 'off' || day.mark === 'holiday' || day.mark === 'future') && rows.length === 0) continue
+        out.push({ date: d, uid: m.value, name: m.label, day, rows })
+      }
+    }
+    return out
+  }, [managers, who, from, to, today, sessions, leaves, holidayOn, entries])
+
+  // A fortnight of days a page, newest first. Paged by day rather than by row,
+  // so a team of managers does not push the rest of the week onto page three.
+  const byDay = useMemo(() => {
+    const m = new Map<string, typeof dayRows>()
+    dayRows.forEach(r => { if (!m.has(r.date)) m.set(r.date, []); m.get(r.date)!.push(r) })
+    return [...m.entries()]
+  }, [dayRows])
+  const adminPage = usePaged(byDay, 14)
+  const adminShown = adminPage.shown
 
   /**
    * Only people who have started their day can be named.
@@ -650,15 +719,15 @@ export default function ManagerLog({ onBack }: Props) {
               </GhostButton>
             </div>
 
-            {forAdmin.length === 0 ? (
+            {dayRows.length === 0 ? (
               <EmptyState
-                title="Nothing logged in this window"
-                body="Managers log meetings, days out with a rep and desk days. Approvals and dispatches are recorded elsewhere, against their name."
+                title={managers.length === 0 ? 'No sales managers yet' : 'No working days in this window'}
+                body="Every manager shows here for every working day — absent, on leave, or present — with what they logged."
               />
             ) : (
             <>
             <div data-testid="managers-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '10px 0' }}>
-            {adminShown.map(([date, rows]) => (
+            {adminShown.map(([date, people]) => (
               <div key={date}>
                 <div style={{ marginBottom: 10 }}>
                   <Eyebrow>{longDay(date)}</Eyebrow>
@@ -668,16 +737,20 @@ export default function ManagerLog({ onBack }: Props) {
                   )}
                 </div>
                 <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-                  {rows
-                    .sort((a, b) => a.name.localeCompare(b.name) || a.createdAt - b.createdAt)
-                    .map(e => (
-                      <div key={e.id} style={{
-                        borderTop: `0.5px solid ${t.border}`, padding: '13px 0',
-                      }}>
+                  {people.map(p => {
+                    const status = managerDayLine(p.day, p.rows.length)
+                    return (
+                    <div key={p.uid} data-testid="manager-day" style={{ borderTop: `0.5px solid ${t.border}`, padding: '13px 0' }}>
+                      <div style={{ fontSize: 14, color: t.text, fontWeight: 500 }}>{p.name}</div>
+                      <div style={{ fontSize: 12, color: status.warn ? t.warn : t.text3, marginTop: 2 }}>
+                        {status.text}
+                      </div>
+                    {p.rows.map(e => (
+                      <div key={e.id} style={{ padding: '8px 0 0 12px', borderLeft: `0.5px solid ${t.border}`, marginTop: 8 }}>
                         <div style={{ display: 'flex', alignItems: 'baseline', gap: 14 }}>
                           <span style={{ flex: 1, minWidth: 0 }}>
                             <span style={{ display: 'block', fontSize: 14, color: t.text }}>
-                              {e.name} — {e.title}
+                              {e.title}
                             </span>
                             <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
                               {line(e)}
@@ -701,6 +774,9 @@ export default function ManagerLog({ onBack }: Props) {
                         )}
                       </div>
                     ))}
+                    </div>
+                    )
+                  })}
                 </div>
               </div>
             ))}
