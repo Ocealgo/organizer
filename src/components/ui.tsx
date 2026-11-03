@@ -13,16 +13,32 @@ import { useTheme } from '../context/ThemeContext'
  */
 
 // ── Eyebrow ──────────────────────────────────────────────────────────────────
-export function Eyebrow({ children }: { children: ReactNode }) {
+/**
+ * `required` marks a field the form will not go without; `missing` says it is
+ * still empty. Together they turn the label amber and say "Required" — warn is
+ * the needs-action colour, and an unanswered required field is exactly that.
+ * Once filled it drops back to the quiet grey, so in the sun a rep can see at a
+ * glance what is left rather than reading every label to find out.
+ */
+export function Eyebrow({ children, required, missing }: {
+  children: ReactNode; required?: boolean; missing?: boolean
+}) {
   const { t } = useTheme()
+  const needed = required && missing
   return (
     <div style={{
       fontSize: 11, letterSpacing: '0.09em', textTransform: 'uppercase',
-      color: t.text3, fontWeight: 400,
+      color: needed ? t.warn : t.text3, fontWeight: needed ? 500 : 400,
     }}>
       {children}
+      {needed && <RequiredTag />}
     </div>
   )
+}
+
+/** The word, not only the colour — colour alone fails anyone who cannot tell amber apart. */
+function RequiredTag() {
+  return <span data-required-mark style={{ marginLeft: 6, textTransform: 'none', letterSpacing: 0 }}>· Required</span>
 }
 
 // ── Page header ──────────────────────────────────────────────────────────────
@@ -313,10 +329,12 @@ export function PrimaryButton({ onClick, children, disabled, style }: {
 }
 
 // ── Text input ───────────────────────────────────────────────────────────────
-export function inputStyle(t: ReturnType<typeof useTheme>['t']): CSSProperties {
+/** `missing` outlines a required control that is still empty, in the same amber as its label. */
+export function inputStyle(t: ReturnType<typeof useTheme>['t'], opts?: { missing?: boolean }): CSSProperties {
   return {
     width: '100%', boxSizing: 'border-box',
-    background: 'transparent', border: `0.5px solid ${t.border2}`,
+    background: 'transparent',
+    border: opts?.missing ? `1px solid ${t.warn}` : `0.5px solid ${t.border2}`,
     borderRadius: 6, padding: '12px 13px',
     /**
      * 16px is not a taste decision. Safari on iOS force-zooms the whole page
@@ -333,15 +351,23 @@ export function inputStyle(t: ReturnType<typeof useTheme>['t']): CSSProperties {
 
 // ── Form field ───────────────────────────────────────────────────────────────
 /** Label above, optional hint below the label, error below the control.
- *  The error is the only thing here that gets colour. */
-export function Field({ label, hint, error, children }: {
-  label: string; hint?: string; error?: string; children: ReactNode
+ *  Colour goes only to the error and to a required field still left empty —
+ *  `required` and `missing` work as they do on Eyebrow. */
+export function Field({ label, hint, error, required, missing, children }: {
+  label: string; hint?: string; error?: string
+  required?: boolean; missing?: boolean
+  children: ReactNode
 }) {
   const { t } = useTheme()
+  const needed = required && missing
   return (
     <div>
-      <div style={{ fontSize: 13, fontWeight: 400, color: t.text, marginBottom: hint ? 3 : 7 }}>
+      <div style={{
+        fontSize: 13, fontWeight: needed ? 500 : 400,
+        color: needed ? t.warn : t.text, marginBottom: hint ? 3 : 7,
+      }}>
         {label}
+        {needed && <RequiredTag />}
       </div>
       {hint && <div style={{ fontSize: 12, color: t.text3, marginBottom: 7 }}>{hint}</div>}
       {children}

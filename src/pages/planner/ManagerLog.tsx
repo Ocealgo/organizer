@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo } from 'react'
-import { collection, addDoc, updateDoc, deleteDoc, doc, query, where } from 'firebase/firestore'
+import { collection, doc, query, where, writeBatch } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import {
   AppUser, Party, ManagerActivity, ManagerActivityKind, MANAGER_ACTIVITY_LABEL,
+  ManagerActivityAudit, ManagerActivitySnapshot, MANAGER_BACKDATE_DAYS,
 } from '../../types'
 import { useHolidays } from '../../data/useHolidays'
 import { useAuth } from '../../context/AuthContext'
@@ -43,6 +44,47 @@ function addDays(d: string, n: number): string {
   const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return localDateStr(x)
 }
 
+const shortDay = (d: string) =>
+  new Date(d + 'T00:00:00').toLocaleDateString('en-IN',
+    { weekday: 'short', day: 'numeric', month: 'short' })
+
+/** Whole days between the day an entry is about and the moment it was written. */
+function daysLate(date: string, at: number): number {
+  const made = new Date(localDateStr(new Date(at)) + 'T00:00:00').getTime()
+  return Math.round((made - new Date(date + 'T00:00:00').getTime()) / 86_400_000)
+}
+
+/** Firestore refuses `undefined`, so a snapshot carries only what is set. */
+function snapshotOf(e: Partial<ManagerActivity>): ManagerActivitySnapshot {
+  const s: Record<string, unknown> = { kind: e.kind, title: e.title }
+  if (e.withNames?.length) s.withNames = e.withNames
+  if (e.partyName) s.partyName = e.partyName
+  if (e.minutes !== undefined) s.minutes = e.minutes
+  if (e.notes) s.notes = e.notes
+  return s as ManagerActivitySnapshot
+}
+
+/** "Title: Team review → Month-end review", one line per field that moved. */
+function diffLines(before?: ManagerActivitySnapshot, after?: ManagerActivitySnapshot): string[] {
+  if (!before || !after) return []
+  const show = (k: keyof ManagerActivitySnapshot, v: unknown) =>
+    v === undefined || v === '' ? '—'
+      : k === 'kind' ? MANAGER_ACTIVITY_LABEL[v as ManagerActivityKind]
+      : Array.isArray(v) ? (v.length ? v.join(', ') : '—')
+      : k === 'minutes' ? `${v} min` : String(v)
+  const names: [keyof ManagerActivitySnapshot, string][] = [
+    ['kind', 'Kind'], ['title', 'What'], ['withNames', 'With'],
+    ['partyName', 'Party'], ['minutes', 'How long'], ['notes', 'Notes'],
+  ]
+  return names
+    .filter(([k]) => show(k, before[k]) !== show(k, after[k]))
+    .map(([k, label]) => `${label}: ${show(k, before[k])} → ${show(k, after[k])}`)
+}
+
+const ACTION_WORD: Record<ManagerActivityAudit['action'], string> = {
+  added: 'added', edited: 'edited', deleted: 'deleted',
+}
+
 /**
  * What a manager did.
  *
@@ -57,8 +99,12 @@ function addDays(d: string, n: number): string {
  * out with a rep records the visits but never who was being coached. And a day
  * at the desk produces nothing at all.
  *
- * A manager sees today, so they do not log the same meeting twice and can fix a
- * typo. Everything else — other people, other days — is an admin's.
+ * A manager works on one day at a time — today, or any of the last
+ * MANAGER_BACKDATE_DAYS — and sees that day's entries, so they do not log the
+ * same meeting twice and can fix a typo. A day that got away can be caught up
+ * on later; every add, edit and delete leaves a line in manager_activity_audit,
+ * so an admin sees what was written late and what was changed or taken out.
+ * Other people's days are an admin's.
  */
 export default function ManagerLog({ onBack }: Props) {
   const holidayOn = useHolidays()
@@ -77,7 +123,11 @@ export default function ManagerLog({ onBack }: Props) {
   const [loaded, setLoaded] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [pdfError, setPdfError] = useState<string | null>(null)
-  /** uid → when they punched in today. Only these can be named in a meeting. */
+  const [audit, setAudit] = useState<ManagerActivityAudit[]>([])
+  /** The day the manager is logging for. */
+  const [logDate, setLogDate] = useState(today)
+  const earliest = addDays(today, -MANAGER_BACKDATE_DAYS)
+  /** uid → when they punched in on logDate. Only these can be named in a meeting. */
   const [startedToday, setStartedToday] = useState<Map<string, number>>(new Map())
 
   // Admin view: a window and a person.
@@ -119,24 +169,41 @@ export default function ManagerLog({ onBack }: Props) {
         .sort((a, b) => a.name.localeCompare(b.name))))
     const u2 = onSnapshot(collection(db, 'parties'), s =>
       setParties(s.docs.map(d => ({ id: d.id, ...d.data() } as Party))))
-    /**
-     * Who has actually started today.
-     *
-     * Only they can be named in a meeting. It means somebody has to punch in
-     * before they can be recorded as attending — so a rep at a nine o'clock
-     * meeting has to start their day first, which is worth telling them once
-     * rather than leaving managers to discover the list is empty.
-     */
-    const u3 = onSnapshot(
-      query(collection(db, 'duty_sessions'), where('date', '==', localDateStr())),
+    return () => { u1(); u2() }
+  }, [])
+
+  /**
+   * Who actually started work on the day being logged.
+   *
+   * Only they can be named in a meeting. It means somebody has to punch in
+   * before they can be recorded as attending — so a rep at a nine o'clock
+   * meeting has to start their day first, which is worth telling them once
+   * rather than leaving managers to discover the list is empty. For an earlier
+   * day it is that day's punch-ins, so a late entry cannot name somebody who
+   * was not working.
+   */
+  useEffect(() => {
+    if (isAdmin) return
+    return onSnapshot(
+      query(collection(db, 'duty_sessions'), where('date', '==', logDate)),
       s => setStartedToday(new Map(s.docs.map(d => {
         const v = d.data() as { uid: string; startAt: number }
         return [v.uid, v.startAt]
       }))),
       () => setStartedToday(new Map()),
     )
-    return () => { u1(); u2(); u3() }
-  }, [])
+  }, [isAdmin, logDate])
+
+  // The admin's change history, over the same window as the entries.
+  useEffect(() => {
+    if (!isAdmin) return
+    return onSnapshot(
+      query(collection(db, 'manager_activity_audit'),
+        where('date', '>=', from), where('date', '<=', to)),
+      s => setAudit(s.docs.map(d => ({ id: d.id, ...d.data() } as ManagerActivityAudit))),
+      () => setAudit([]),
+    )
+  }, [isAdmin, from, to])
 
   useEffect(() => {
     if (!appUser) return
@@ -160,10 +227,16 @@ export default function ManagerLog({ onBack }: Props) {
   }, [appUser, isAdmin, from, to])
 
   const mine = useMemo(
-    () => entries.filter(e => e.uid === appUser?.uid && e.date === today)
+    () => entries.filter(e => e.uid === appUser?.uid && e.date === logDate)
       .sort((a, b) => b.createdAt - a.createdAt),
-    [entries, appUser, today],
+    [entries, appUser, logDate],
   )
+
+  const changes = useMemo(
+    () => (who ? audit.filter(a => a.uid === who) : audit).sort((a, b) => b.at - a.at),
+    [audit, who],
+  )
+  const changePage = usePaged(changes)
 
   const forAdmin = useMemo(() => {
     const rows = who ? entries.filter(e => e.uid === who) : entries
@@ -225,10 +298,12 @@ export default function ManagerLog({ onBack }: Props) {
     setBlocked(null); setSaving(true)
     try {
       const party = parties.find(p => p.id === partyId)
+      const existing = editingId ? entries.find(e => e.id === editingId) : undefined
       const payload = {
         uid: appUser.uid,
         name: appUser.name,
-        date: today,
+        // An edit stays on the day it is about.
+        date: existing?.date ?? logDate,
         kind,
         title: title.trim(),
         // Always written, empty array included. The rule that lets a rep read a
@@ -240,13 +315,24 @@ export default function ManagerLog({ onBack }: Props) {
         ...(minutes.trim() ? { minutes: Number(minutes) } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
       }
-      if (editingId) {
-        await updateDoc(doc(db, 'manager_activities', editingId), {
-          ...payload, updatedAt: Date.now(),
-        })
-      } else {
-        await addDoc(collection(db, 'manager_activities'), { ...payload, createdAt: Date.now() })
+      // The entry and its audit line land together or not at all.
+      const now = Date.now()
+      const batch = writeBatch(db)
+      const ref = editingId
+        ? doc(db, 'manager_activities', editingId)
+        : doc(collection(db, 'manager_activities'))
+      if (editingId) batch.update(ref, { ...payload, updatedAt: now })
+      else batch.set(ref, { ...payload, createdAt: now })
+      const line: Omit<ManagerActivityAudit, 'id'> = {
+        activityId: ref.id,
+        uid: appUser.uid, name: appUser.name, date: payload.date,
+        action: editingId ? 'edited' : 'added',
+        by: appUser.uid, byName: appUser.name, at: now,
+        ...(existing ? { before: snapshotOf(existing) } : {}),
+        after: snapshotOf(payload),
       }
+      batch.set(doc(collection(db, 'manager_activity_audit')), line)
+      await batch.commit()
       reset()
     } catch (e: any) {
       setBlocked(e?.code === 'permission-denied'
@@ -257,8 +343,25 @@ export default function ManagerLog({ onBack }: Props) {
 
   const remove = async (e: ManagerActivity) => {
     const ok = await showConfirm('Delete this entry?', `${e.title} — ${longDay(e.date)}.`, 'Delete')
-    if (!ok) return
-    await deleteDoc(doc(db, 'manager_activities', e.id!))
+    if (!ok || !appUser) return
+    const batch = writeBatch(db)
+    batch.delete(doc(db, 'manager_activities', e.id!))
+    const line: Omit<ManagerActivityAudit, 'id'> = {
+      activityId: e.id!,
+      uid: e.uid, name: e.name, date: e.date,
+      action: 'deleted',
+      by: appUser.uid, byName: appUser.name, at: Date.now(),
+      before: snapshotOf(e),
+    }
+    batch.set(doc(collection(db, 'manager_activity_audit')), line)
+    try {
+      await batch.commit()
+      if (editingId === e.id) reset()
+    } catch (err: any) {
+      setBlocked(err?.code === 'permission-denied'
+        ? 'Firestore refused that. The deployed rules may be older than this build.'
+        : err?.message || 'Could not delete it.')
+    }
   }
 
   /** The window as shown, so the file still says what it covers once it has left the app. */
@@ -295,9 +398,9 @@ export default function ManagerLog({ onBack }: Props) {
       {modal}
       <PageHeader
         eyebrow={isAdmin ? 'Reports' : 'My day'}
-        title={isAdmin ? 'Monitor managers' : 'What I did today'}
+        title={isAdmin ? 'Monitor managers' : 'What I did'}
         subtitle={isAdmin
-          ? 'Meetings, days out with a rep, and desk days.'
+          ? 'Meetings, days out with a rep, and desk days — and every change made to them.'
           : 'Only the parts the app cannot see for itself.'}
         onBack={onBack}
       />
@@ -316,6 +419,32 @@ export default function ManagerLog({ onBack }: Props) {
 
             <Section label={editingId ? 'Edit this entry' : 'Log something'}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <Field label="Which day"
+                  hint={`Today, or any of the last ${MANAGER_BACKDATE_DAYS} days you did not get to log.`}>
+                  <div style={{ maxWidth: 220 }}>
+                    <DayPicker
+                      value={logDate}
+                      min={earliest}
+                      max={today}
+                      ariaLabel="Which day"
+                      onChange={d => {
+                        if (d < earliest || d > today) return
+                        // Who can be named depends on the day, so a half-made
+                        // entry does not carry across to another one.
+                        reset(); setLogDate(d)
+                      }}
+                    />
+                  </div>
+                  {logDate !== today && (
+                    <div style={{ marginTop: 8 }}>
+                      <Note tone="warn">
+                        Logging for {longDay(logDate)}. That is fine — the admin team sees
+                        it was added later, on {shortDay(today)}.
+                      </Note>
+                    </div>
+                  )}
+                </Field>
+
                 <Field label="What kind">
                   <ChipGroup
                     value={kind}
@@ -340,13 +469,15 @@ export default function ManagerLog({ onBack }: Props) {
                     hint={(kind === 'joint_field'
                       ? 'Required — this is the part the visits do not record. '
                       : 'Optional. ')
-                      + 'Only people who have started their day today can be named.'}
+                      + (logDate === today
+                        ? 'Only people who have started their day today can be named.'
+                        : 'Only people who started their day on that day can be named.')}
                   >
                     {startedReps.length === 0 ? (
                       <Note tone="warn">
-                        Nobody has started their day yet, so there is nobody to name. A rep has
-                        to punch in before they can be recorded as being somewhere — ask them to
-                        start their day and this fills in.
+                        {logDate === today
+                          ? 'Nobody has started their day yet, so there is nobody to name. A rep has to punch in before they can be recorded as being somewhere — ask them to start their day and this fills in.'
+                          : `Nobody punched in on ${longDay(logDate)}, so there is nobody to name for that day.`}
                       </Note>
                     ) : (
                       <CustomSelect
@@ -407,10 +538,10 @@ export default function ManagerLog({ onBack }: Props) {
               </div>
             </Section>
 
-            <Section label={`Today · ${mine.length} logged`}>
+            <Section label={`${logDate === today ? 'Today' : longDay(logDate)} · ${mine.length} logged`}>
               {mine.length === 0 ? (
                 <div style={{ fontSize: 13, color: t.text3, lineHeight: 1.6 }}>
-                  Nothing logged yet today.
+                  {logDate === today ? 'Nothing logged yet today.' : 'Nothing logged for this day.'}
                 </div>
               ) : (
                 <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
@@ -443,8 +574,8 @@ export default function ManagerLog({ onBack }: Props) {
                 </div>
               )}
               <div style={{ fontSize: 12, color: t.text3, lineHeight: 1.6, marginTop: 12 }}>
-                Earlier days are with the admin team. This shows today so you do not log the
-                same meeting twice.
+                This shows the day picked above so you do not log the same meeting twice.
+                Adding, editing or deleting is recorded, and the admin team can see it.
               </div>
             </Section>
           </>
@@ -550,8 +681,17 @@ export default function ManagerLog({ onBack }: Props) {
                             </span>
                             <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
                               {line(e)}
-                              {e.updatedAt ? ' · edited' : ''}
                             </span>
+                            {(daysLate(e.date, e.createdAt) > 0 || e.updatedAt) && (
+                              <span style={{ display: 'block', fontSize: 12, color: t.warn, marginTop: 2 }}>
+                                {[
+                                  daysLate(e.date, e.createdAt) > 0
+                                    ? `Logged ${shortDay(localDateStr(new Date(e.createdAt)))} · ${daysLate(e.date, e.createdAt)} day${daysLate(e.date, e.createdAt) === 1 ? '' : 's'} late`
+                                    : null,
+                                  e.updatedAt ? `edited ${shortDay(localDateStr(new Date(e.updatedAt)))}` : null,
+                                ].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
                           </span>
                         </div>
                         {e.notes && (
@@ -568,6 +708,51 @@ export default function ManagerLog({ onBack }: Props) {
             {adminPage.pager}
             </>
             )}
+
+            {/* Everything that was added late, changed or taken out, newest first.
+                A deleted entry lives only here. */}
+            <div data-testid="managers-changes">
+              <div style={{ margin: '6px 0 10px' }}><Eyebrow>Changes · {changes.length}</Eyebrow></div>
+              {changes.length === 0 ? (
+                <div style={{ fontSize: 13, color: t.text3, lineHeight: 1.6 }}>
+                  No entries for these days were added, edited or deleted. Changes made before
+                  this history existed are not listed.
+                </div>
+              ) : (
+                <>
+                  <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
+                    {changePage.shown.map(a => {
+                      const late = daysLate(a.date, a.at)
+                      const title = (a.after ?? a.before)?.title ?? ''
+                      return (
+                        <div key={a.id} style={{ borderTop: `0.5px solid ${t.border}`, padding: '12px 0' }}>
+                          <div style={{ fontSize: 14, color: t.text }}>
+                            {a.byName} {ACTION_WORD[a.action]} “{title}”
+                            <span style={{ color: t.text3 }}> for {shortDay(a.date)}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: late > 0 || a.action === 'deleted' ? t.warn : t.text3, marginTop: 2 }}>
+                            {new Date(a.at).toLocaleString('en-IN', {
+                              weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+                            })}
+                            {late > 0 ? ` · ${late} day${late === 1 ? '' : 's'} after` : ''}
+                            {a.by !== a.uid ? ` · in ${a.name}’s log` : ''}
+                          </div>
+                          {a.action === 'edited' && diffLines(a.before, a.after).map((d, i) => (
+                            <div key={i} style={{ fontSize: 12, color: t.text2, marginTop: 3, lineHeight: 1.5 }}>{d}</div>
+                          ))}
+                          {a.action === 'deleted' && a.before && (
+                            <div style={{ fontSize: 12, color: t.text2, marginTop: 3, lineHeight: 1.5 }}>
+                              Was: {line({ ...a.before } as ManagerActivity)}{a.before.notes ? ` — ${a.before.notes}` : ''}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                  {changePage.pager}
+                </>
+              )}
+            </div>
           </FilterBox>
         )}
       </div>

@@ -1424,3 +1424,49 @@ describe('workspace and audit trail', () => {
     await assertFails(updateDoc(doc(asUser(U.rep), 'alerts', 'al1'), { message: 'tampered' }))
   })
 })
+
+describe('manager log change history', () => {
+  const line = (over = {}) => ({
+    activityId: 'ma1', uid: U.mgr, name: 'manager_1', date: '2026-11-02',
+    action: 'added', by: U.mgr, byName: 'manager_1', at: 1,
+    after: { kind: 'meeting', title: 'Team review' },
+    ...over,
+  })
+
+  it('a manager CAN write a line about their own log', async () => {
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'manager_activity_audit', 'a1'), line()))
+  })
+
+  it('a manager CANNOT write a line about another manager’s log', async () => {
+    await assertFails(setDoc(doc(asUser(U.mgr), 'manager_activity_audit', 'a1'),
+      line({ uid: U.mgrPlus, name: 'manager_2' })))
+  })
+
+  it('a manager CANNOT write a line in somebody else’s name', async () => {
+    await assertFails(setDoc(doc(asUser(U.mgr), 'manager_activity_audit', 'a1'),
+      line({ by: U.admin, byName: 'admin_1' })))
+  })
+
+  it('a rep CANNOT write a line', async () => {
+    await assertFails(setDoc(doc(asUser(U.rep), 'manager_activity_audit', 'a1'),
+      line({ uid: U.rep, by: U.rep })))
+  })
+
+  it('an admin CAN write a line about a manager’s log', async () => {
+    await assertSucceeds(setDoc(doc(asUser(U.admin), 'manager_activity_audit', 'a1'),
+      line({ by: U.admin, byName: 'admin_1', action: 'deleted' })))
+  })
+
+  it('only an admin CAN read the history — not the manager it is about', async () => {
+    await seed((db) => setDoc(doc(db, 'manager_activity_audit', 'a1'), line()))
+    await assertSucceeds(getDoc(doc(asUser(U.admin), 'manager_activity_audit', 'a1')))
+    await assertFails(getDoc(doc(asUser(U.mgr), 'manager_activity_audit', 'a1')))
+  })
+
+  it('a line CANNOT be edited or deleted, even by an admin', async () => {
+    await seed((db) => setDoc(doc(db, 'manager_activity_audit', 'a1'), line()))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'manager_activity_audit', 'a1'), { action: 'edited' }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'manager_activity_audit', 'a1'), { action: 'edited' }))
+    await assertFails(deleteDoc(doc(asUser(U.admin), 'manager_activity_audit', 'a1')))
+  })
+})

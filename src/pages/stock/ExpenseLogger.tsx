@@ -978,14 +978,14 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
                             )}
 
                             {fuelByDistance ? (
-                              <Field label="Distance travelled"
+                              <Field label="Distance travelled" required missing={!(parseFloat(varForm.km) > 0)}
                                 hint={`Paid at ${money(fuelRate!)} per km. You do not enter the amount — it is worked out from this.`}>
                                 <input type="number" inputMode="decimal" value={varForm.km}
                                   onChange={e => setVarForm(f => ({ ...f, km: e.target.value }))}
                                   placeholder={typeof sessionFor(addVarDay ?? '')?.claimedDistanceKm === 'number'
                                     ? String(sessionFor(addVarDay ?? '')!.claimedDistanceKm)
                                     : 'Kilometres'}
-                                  style={inputStyle(t)} />
+                                  style={inputStyle(t, { missing: !(parseFloat(varForm.km) > 0) })} />
                                 <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 7 }}>
                                   {parseFloat(varForm.km) > 0
                                     ? `That is ${money(round2(parseFloat(varForm.km) * fuelRate!))}.`
@@ -1000,18 +1000,18 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
                                     value={varForm.meterReason}
                                     onChange={e => setVarForm(f => ({ ...f, meterReason: e.target.value }))}
                                     placeholder="Why more than the meter? Goes with the claim."
-                                    style={{ ...inputStyle(t), marginTop: 8 }} />
+                                    style={{ ...inputStyle(t, { missing: varForm.meterReason.trim().length < ABOVE_METER_MIN_REASON }), marginTop: 8 }} />
                                 )}
                               </Field>
                             ) : (
-                              <Field label="Amount"
+                              <Field label="Amount" required missing={!(parseFloat(varForm.amount) > 0)}
                                 hint={varForm.category === 'fuel'
                                   ? 'No ₹ per km rate has been set, so enter the amount yourself.'
                                   : undefined}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                   <input type="number" inputMode="decimal" value={varForm.amount}
                                     onChange={e => setVarForm(f => ({ ...f, amount: e.target.value }))}
-                                    placeholder="45" style={{ ...inputStyle(t), flex: 1, minWidth: 0 }} />
+                                    placeholder="45" style={{ ...inputStyle(t, { missing: !(parseFloat(varForm.amount) > 0) }), flex: 1, minWidth: 0 }} />
                                   {/* Said beside the box, so the rounding is never a surprise on the sheet. */}
                                   {(() => {
                                     const typed = parseFloat(varForm.amount)
@@ -1035,11 +1035,12 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
                                 somebody has to read it before it is cleared. */}
                             {!presentOn(date) && (
                               <Field label="Why were you spending on a day you did not work?"
+                                required missing={varForm.noDutyReason.trim().length < 5}
                                 hint="There is no duty session on this date. You can still claim it, and an admin will read this when they clear the week.">
                                 <input value={varForm.noDutyReason}
                                   onChange={e => setVarForm(f => ({ ...f, noDutyReason: e.target.value }))}
                                   placeholder="Travelled the night before an outstation market"
-                                  style={inputStyle(t)} />
+                                  style={inputStyle(t, { missing: varForm.noDutyReason.trim().length < 5 })} />
                               </Field>
                             )}
                             <div style={{ display: 'flex', gap: 10 }}>

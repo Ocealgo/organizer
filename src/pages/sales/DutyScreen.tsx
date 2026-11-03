@@ -550,12 +550,12 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
           <>
             <div>
               <div style={{ marginBottom: 10 }}>
-                <Eyebrow>{isIn ? 'Opening reading' : 'Closing reading'}</Eyebrow>
+                <Eyebrow required missing={odometer.trim() === ''}>{isIn ? 'Opening reading' : 'Closing reading'}</Eyebrow>
               </div>
               <input
                 type="number" inputMode="decimal" value={odometer}
                 onChange={e => setOdometer(e.target.value)}
-                placeholder="Kilometres on the meter" style={inputStyle(t)}
+                placeholder="Kilometres on the meter" style={inputStyle(t, { missing: odometer.trim() === '' })}
               />
               {odometerProblem && (
                 <div style={{ fontSize: 13, color: t.warn, marginTop: 8 }}>{odometerProblem}</div>
@@ -573,7 +573,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
             </div>
 
             <div>
-              <div style={{ marginBottom: 10 }}><Eyebrow>Photo of the meter</Eyebrow></div>
+              <div style={{ marginBottom: 10 }}><Eyebrow required missing={!photo}>Photo of the meter</Eyebrow></div>
               {photoUrl ? (
                 <div>
                   <img src={photoUrl} alt="Odometer"
@@ -617,14 +617,15 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
         {noteNeeded && (
           <div>
             <div style={{ marginBottom: 10 }}>
-              <Eyebrow>{isIn ? 'Tell us why' : 'What happened to the meter?'}</Eyebrow>
+              {/* Short of MIN_NOTE still blocks the save, so it stays marked until then. */}
+              <Eyebrow required missing={!noteOk}>{isIn ? 'Tell us why' : 'What happened to the meter?'}</Eyebrow>
             </div>
             <textarea rows={2} value={note}
               onChange={e => { meterTouched.current = true; setNote(e.target.value) }}
               placeholder={odoStatus === 'no_vehicle' && isIn
                 ? 'How are you travelling today?'
                 : 'A short note about the meter'}
-              style={{ ...inputStyle(t), resize: 'none' }} />
+              style={{ ...inputStyle(t, { missing: !noteOk }), resize: 'none' }} />
             {!isIn && meterUnreadable && (
               <button className="oc-action" onClick={() => { setMeterUnreadable(false); setNote('') }}
                 style={{ background: 'none', border: 'none', padding: 0, marginTop: 10, fontSize: 13, color: t.text2, cursor: 'pointer' }}>

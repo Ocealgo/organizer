@@ -766,6 +766,17 @@ service cloud.firestore {
         || (isSalesManager() && resource.data.uid == request.auth.uid);
     }
 
+    // Every add, edit and delete on the log above, written in the same batch.
+    // Append-only, so a deleted entry still leaves its line, and admin-only to
+    // read. Written as yourself, about your own log unless you are an admin.
+    match /manager_activity_audit/{id} {
+      allow read: if isAdmin();
+      allow create: if request.resource.data.by == request.auth.uid
+        && (isAdmin()
+          || (isSalesManager() && request.resource.data.uid == request.auth.uid));
+      allow update, delete: if false;
+    }
+
     // ── ALERTS ──────────────────────────────────────────────────────────────
     // READ SCOPING: NotificationBell subscribes to the entire collection and
     // filters recipients in JavaScript, so per-recipient rules would break it.

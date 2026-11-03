@@ -964,8 +964,8 @@ export default function SalesView({ name }: Props) {
                 that is the case this exists to record. A rep never sees it. */}
             {appUser?.role === 'sales_manager' && (
               <ListRow
-                title="What I did today"
-                desc="Meetings, days out with a rep, desk days — the parts nothing else records"
+                title="What I did"
+                desc="Meetings, days out with a rep, desk days — today, or a recent day you missed"
                 onClick={() => setScreen('managerLog')}
               />
             )}

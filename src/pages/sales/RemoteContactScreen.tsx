@@ -360,9 +360,10 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
               <CustomSelect value={orderProductId} onChange={setOrderProductId} placeholder="Which product"
                 options={products.map(p => ({ value: p.id!, label: p.name }))} />
               <div className="oc-wrap" style={{ gap: 10 }}>
+                {/* Only an order being booked needs a quantity — the order itself is optional. */}
                 <input type="number" inputMode="numeric" value={orderQty} placeholder="Quantity"
                   onChange={e => setOrderQty(e.target.value)}
-                  style={{ ...inputStyle(t), flex: '1 1 120px', width: 'auto' }} />
+                  style={{ ...inputStyle(t, { missing: orderQty.trim() === '' }), flex: '1 1 120px', width: 'auto' }} />
                 <ChipGroup value={orderUnit} onChange={setOrderUnit}
                   options={[
                     { id: 'packets' as const, label: orderProduct?.unitLabel ?? 'Packets' },
@@ -396,7 +397,10 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
 
         {/* Outcome — the same vocabulary a visit uses */}
         <div>
-          <div style={{ marginBottom: 10 }}><Eyebrow>What came of it</Eyebrow></div>
+          <div style={{ marginBottom: 10 }}>
+            {/* The outcome always, and its reason too when it is a no-order one. */}
+            <Eyebrow required missing={!category || (needsReason && !reason)}>What came of it</Eyebrow>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <CustomSelect value={category}
               onChange={v => { setCategory(v as VisitOutcomeCategory); setReason('') }}
