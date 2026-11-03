@@ -30,6 +30,30 @@ interface Props {
 
 type Mode = 'punch_in' | 'punch_out' | 'done'
 
+/**
+ * Upload the meter photo, or say why it could not be.
+ *
+ * Never throws. The photo is evidence for the reading, and the reading is
+ * evidence for the day; losing the first must not lose the other two. A full
+ * Storage bucket once stopped every rep from ending their day, because the
+ * upload ran before the save and its error took the whole submit down.
+ */
+async function tryUpload(
+  photo: Parameters<typeof upload>[0],
+  args: Parameters<typeof upload>[1],
+): Promise<{ path?: string; failed?: string }> {
+  try {
+    return { path: await upload(photo, args) }
+  } catch (e: any) {
+    console.error('[DutyScreen] meter photo did not upload', e)
+    return { failed: String(e?.code || e?.message || 'unknown') }
+  }
+}
+
+const PHOTO_FAILED_NOTE =
+  'Your reading is saved, but the meter photo could not be uploaded. ' +
+  'Nothing for you to do — your manager will see that the photo did not go through, not that you skipped it.'
+
 const MIN_NOTE = 5
 
 const modeFor = (s: DutySession | null): Mode =>
@@ -95,7 +119,9 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
   const [saveError, setSaveError] = useState<string | null>(null)
   // Set once the day is closed: the screen says so plainly before going home,
   // because a form that just disappears left people unsure the day had ended.
-  const [done, setDone] = useState<{ at: number; km: number | null } | null>(null)
+  const [done, setDone] = useState<{ at: number; km: number | null; photoFailed?: boolean } | null>(null)
+  /** The day started, but its meter photo never reached Storage. */
+  const [startedWithoutPhoto, setStartedWithoutPhoto] = useState(false)
 
   const objectUrl = useRef<string | null>(null)
 
@@ -250,9 +276,10 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
 
         // Mint the id first so any photo is filed under the session it belongs to.
         const sessionRef = doc(collection(db, 'duty_sessions'))
-        const photoPath = needsReading && photo
-          ? await upload(photo, { uid: appUser.uid, sessionId: sessionRef.id, kind: 'odometer_start' })
-          : undefined
+        const sent = needsReading && photo
+          ? await tryUpload(photo, { uid: appUser.uid, sessionId: sessionRef.id, kind: 'odometer_start' })
+          : {}
+        const photoPath = sent.path
 
         const payload: Omit<DutySession, 'id'> = {
           uid: appUser.uid,
@@ -264,7 +291,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
           ...(needsReading ? { startOdometerKm: km } : {}),
           ...(photoPath
             ? { startOdometerPhoto: photoPath, startOdometerPhotoVerified: !!photo?.fromLiveCamera }
-            : {}),
+            : sent.failed ? { startOdometerPhotoFailed: sent.failed } : {}),
           ...(noMeterReading ? { odometerIssueNote: note.trim() } : {}),
           ...(battery !== undefined ? { startBatteryPct: battery } : {}),
           status: 'active',
@@ -275,10 +302,17 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
         // Only once the day exists. Scheduling before the write would leave a
         // reminder for a day that failed to start.
         void scheduleEndOfDayReminder()
+        if (sent.failed) {
+          // The day started; the rep should hear about the photo before leaving.
+          setSaving(false)
+          setStartedWithoutPhoto(true)
+          return
+        }
       } else if (session?.id) {
-        const photoPath = needsReading && photo
-          ? await upload(photo, { uid: appUser.uid, sessionId: session.id, kind: 'odometer_end' })
-          : undefined
+        const sent = needsReading && photo
+          ? await tryUpload(photo, { uid: appUser.uid, sessionId: session.id, kind: 'odometer_end' })
+          : {}
+        const photoPath = sent.path
 
         selfWrite.current = true
         await updateDoc(doc(db, 'duty_sessions', session.id), {
@@ -287,7 +321,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
           ...(needsReading ? { endOdometerKm: km } : {}),
           ...(photoPath
             ? { endOdometerPhoto: photoPath, endOdometerPhotoVerified: !!photo?.fromLiveCamera }
-            : {}),
+            : sent.failed ? { endOdometerPhotoFailed: sent.failed } : {}),
           ...(meterUnreadable ? { endOdometerIssueNote: note.trim() } : {}),
           ...(battery !== undefined ? { endBatteryPct: battery } : {}),
           ...(distance !== null ? { claimedDistanceKm: distance } : {}),
@@ -295,7 +329,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
         })
         void cancelEndOfDayReminder()
         setSaving(false)
-        setDone({ at: Date.now(), km: distance })
+        setDone({ at: Date.now(), km: distance, photoFailed: !!sent.failed })
         return
       }
       onBack()
@@ -412,6 +446,18 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
    * that leads here, so the rule does not depend on that row staying the only
    * way in.
    */
+  if (startedWithoutPhoto) {
+    return (
+      <div style={{ minHeight: 'var(--oc-screen)', background: t.bg }}>
+        <PageHeader eyebrow="Duty" title="Your day has started" onBack={onBack} />
+        <div style={{ padding: '24px 20px', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <Note tone="warn">{PHOTO_FAILED_NOTE}</Note>
+          <PrimaryButton onClick={onBack} style={{ alignSelf: 'flex-start', minWidth: 160 }}>OK</PrimaryButton>
+        </div>
+      </div>
+    )
+  }
+
   if (done) {
     return (
       <div data-testid="day-done" style={{ minHeight: 'var(--oc-screen)', background: t.bg,
@@ -425,6 +471,11 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
             {done.km !== null ? ` · ${done.km} km recorded` : ''}.
             <br />Nothing more is logged today. See you tomorrow.
           </div>
+          {done.photoFailed && (
+            <div style={{ marginTop: 18, textAlign: 'left' }}>
+              <Note tone="warn">{PHOTO_FAILED_NOTE}</Note>
+            </div>
+          )}
           {offerExpenses && onAddExpenses ? (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginTop: 26 }}>
               <PrimaryButton onClick={onAddExpenses} style={{ minWidth: 220 }}>Add today’s expenses</PrimaryButton>

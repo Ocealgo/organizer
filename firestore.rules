@@ -544,7 +544,10 @@ service cloud.firestore {
              request.resource.data.get('odometerStatus', 'recorded') != 'recorded'
                ? request.resource.data.odometerIssueNote is string
                : (request.resource.data.startOdometerKm >= 0
-                  && request.resource.data.startOdometerPhoto is string)
+                  // The photo, or the error that stopped it uploading — a full
+                  // bucket must not stop somebody starting work.
+                  && (request.resource.data.startOdometerPhoto is string
+                      || request.resource.data.startOdometerPhotoFailed is string))
            );
 
       // The officer may only close their own open session. The start reading,
@@ -555,7 +558,8 @@ service cloud.firestore {
         && isUnchanged('uid')
         && isUnchanged('startAt')
         && isUnchanged('startOdometerKm')
-        && isUnchanged('startOdometerPhoto');
+        && isUnchanged('startOdometerPhoto')
+        && isUnchanged('startOdometerPhotoFailed');
 
       allow update: if isAdmin();
       allow delete: if isAdmin();

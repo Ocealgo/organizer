@@ -427,6 +427,16 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
                             )}
                           </div>
                         )}
+                        {/* Taken but never stored — the app's fault or Storage's, not the rep's. */}
+                        {(s.startOdometerPhotoFailed || s.endOdometerPhotoFailed) && (
+                          <div style={{ fontSize: 12, color: t.text3, marginTop: 8, lineHeight: 1.5 }}>
+                            {[
+                              s.startOdometerPhotoFailed ? 'Opening photo' : null,
+                              s.endOdometerPhotoFailed ? 'closing photo' : null,
+                            ].filter(Boolean).join(' and ').replace(/^./, c => c.toUpperCase())}
+                            {' '}taken but did not upload ({s.startOdometerPhotoFailed ?? s.endOdometerPhotoFailed}).
+                          </div>
+                        )}
                       </div>
 
                       {/* Where the day went.

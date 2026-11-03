@@ -1009,6 +1009,12 @@ export interface DutySession {
    * expense entry.
    */
   startOdometerPhotoVerified?: boolean
+  /**
+   * The photo was taken but never reached Storage — the error code, e.g.
+   * `storage/quota-exceeded`. Set instead of `startOdometerPhoto`, so a full
+   * bucket or a dead connection costs the evidence, not the rep's whole day.
+   */
+  startOdometerPhotoFailed?: string
   startBatteryPct?: number
 
   /** Whether a meter reading was possible at all. Defaults to 'recorded'. */
@@ -1024,6 +1030,8 @@ export interface DutySession {
   endOdometerKm?: number
   endOdometerPhoto?: string
   endOdometerPhotoVerified?: boolean
+  /** As `startOdometerPhotoFailed`, for the closing photo. */
+  endOdometerPhotoFailed?: string
   endBatteryPct?: number
   /** Set when the meter could be read in the morning but not at close of day. */
   endOdometerIssueNote?: string

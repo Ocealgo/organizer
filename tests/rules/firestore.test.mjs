@@ -1154,6 +1154,18 @@ describe('field app — duty sessions', () => {
     }))
   })
 
+  it('an officer CAN start a day whose meter photo did not upload, saying why', async () => {
+    const { startOdometerPhoto, ...noPhoto } = duty(U.rep)
+    await assertSucceeds(setDoc(doc(asUser(U.rep), 'duty_sessions', 'd1'), {
+      ...noPhoto, startOdometerPhotoFailed: 'storage/quota-exceeded',
+    }))
+  })
+
+  it('an officer CANNOT give a reading with neither a photo nor a failed upload', async () => {
+    const { startOdometerPhoto, ...noPhoto } = duty(U.rep)
+    await assertFails(setDoc(doc(asUser(U.rep), 'duty_sessions', 'd1'), noPhoto))
+  })
+
   it('a day can be recorded with no location at all', async () => {
     const { startLocation, ...noGps } = duty(U.rep)
     await assertSucceeds(setDoc(doc(asUser(U.rep), 'duty_sessions', 'd1'), noGps))
