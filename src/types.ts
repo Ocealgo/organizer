@@ -108,21 +108,23 @@ export interface GeoPoint {
 /**
  * Why a position was not recorded.
  *
- * A missing location is not one fact, it is four, and they ask for different
- * responses. `denied` is a decision a person made and can unmake. The other
- * three are the world being unhelpful — a basement, a dead chip, a market with
- * no sky. Stored apart because otherwise every one of them arrives at a report
- * as the same blank, and a rep who switched location off looks exactly like a
- * rep who spent the day indoors.
+ * A missing location is not one fact, it is five, and they ask for different
+ * responses. `denied` (the app's permission) and `gps_off` (the phone's own
+ * location switch) are settings a person can change. The other three are the
+ * world being unhelpful — a basement, a dead chip, a market with no sky. Stored
+ * apart because otherwise every one of them arrives at a report as the same
+ * blank, and a rep who switched location off looks exactly like a rep who
+ * spent the day indoors.
  *
  * Recorded, never enforced. Nothing in the app refuses to work over any of
  * these; they only make the gap legible.
  */
-export type LocationIssue = 'denied' | 'unavailable' | 'timeout' | 'inaccurate'
+export type LocationIssue = 'denied' | 'gps_off' | 'unavailable' | 'timeout' | 'inaccurate'
 
 /** Short enough to sit at the end of a line in a report. */
 export const LOCATION_ISSUE_LABEL: Record<LocationIssue, string> = {
   denied: 'permission off',
+  gps_off: 'GPS off',
   unavailable: 'no position',
   timeout: 'timed out',
   inaccurate: 'too vague',

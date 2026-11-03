@@ -16,7 +16,7 @@ import CustomSelect from '../../components/CustomSelect'
 import DateInput from '../../components/DateInput'
 import QuickAddParty from '../../components/QuickAddParty'
 import { PageHeader, Eyebrow, ChipGroup, GhostButton, PrimaryButton, EmptyState, Note, inputStyle } from '../../components/ui'
-import { getFixOrReason, checkGeofence, distanceM, DEFAULT_GEOFENCE_RADIUS_M, proximity } from '../../device/location'
+import { getFixOrReason, howToAllowLocation, CHECK_LOCATION_SWITCH, checkGeofence, distanceM, DEFAULT_GEOFENCE_RADIUS_M, proximity } from '../../device/location'
 import { setPartyPin, accurateEnoughForPin } from '../../data/partyPin'
 import { bookAllocation, cancelAllocation } from '../../data/bookAllocation'
 import { supplierOptions, defaultSupplierId } from '../../data/supplierOptions'
@@ -179,12 +179,14 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
     // Denial is the one the officer can do something about, so it is the one
     // that gets told apart from "the sky is not co-operating".
     if (!f) setFixError(issue === 'denied'
-      ? 'Location is switched off for Ocealgo. Visits will be recorded without one, and will say so. Turn it on in your phone’s Settings → Apps → Ocealgo → Permissions → Location.'
+      ? `Location is switched off for Ocealgo. Visits will be recorded without one, and will say so. To turn it on: ${howToAllowLocation()}.`
+      : issue === 'gps_off'
+        ? 'Location is switched off on this phone. Swipe down from the top of the screen and tap Location to turn it on, then tap Try again. Until then, visits will be recorded without one.'
       : issue === 'timeout'
         ? 'No location came back in time — visits will be recorded without one.'
         : issue === 'inaccurate'
           ? 'The position was too vague to keep — visits will be recorded without one.'
-          : 'No location available — visits will be recorded without one.')
+          : `No location available. ${CHECK_LOCATION_SWITCH} Until then, visits will be recorded without one.`)
     setLocating(false)
   }
 
@@ -298,8 +300,10 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
       const { fix: here, issue } = await getFixOrReason({ capturedBy: appUser.uid })
       if (!here) {
         setPinNote(issue === 'denied'
-          ? 'Location is switched off for Ocealgo, so it cannot be read from here.'
-          : 'No location available right now. Try again in the open.')
+          ? `Location is switched off for Ocealgo, so it cannot be read from here. To turn it on: ${howToAllowLocation()}.`
+          : issue === 'gps_off'
+            ? 'Location is switched off on this phone. Turn it on from the quick settings and try again.'
+            : `No location available right now. ${CHECK_LOCATION_SWITCH}`)
         return
       }
       if (!accurateEnoughForPin(here)) {
@@ -631,7 +635,7 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
           <div style={{ padding: '16px 20px 0' }}>
             <Note tone="warn">
               {fixIssue === 'denied'
-                ? 'Location is switched off for Ocealgo. Your visits will be recorded without one, and your manager sees that the permission was declined rather than that the signal was poor. Turn it on in your phone’s Settings → Apps → Ocealgo → Permissions → Location.'
+                ? `Location is switched off for Ocealgo. Your visits will be recorded without one, and your manager sees that the permission was declined rather than that the signal was poor. To turn it on: ${howToAllowLocation()}.`
                 : fixError ?? 'No location available — visits will be recorded without one.'}
               <div style={{ marginTop: 10 }}>
                 <GhostButton onClick={locate}>Try again</GhostButton>

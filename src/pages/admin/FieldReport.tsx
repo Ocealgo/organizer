@@ -688,7 +688,7 @@ function MapLink({ loc, children }: { loc: GeoPoint; children: ReactNode }) {
 function NoFix({ issue }: { issue?: LocationIssue }) {
   const { t } = useTheme()
   return (
-    <span style={{ color: issue === 'denied' ? t.warn : t.text3 }}>
+    <span style={{ color: issue === 'denied' || issue === 'gps_off' ? t.warn : t.text3 }}>
       {issue ? LOCATION_ISSUE_LABEL[issue] : 'no location'}
     </span>
   )

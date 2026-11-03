@@ -8,7 +8,7 @@ import {
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
 import { PageHeader, Eyebrow, GhostButton, PrimaryButton, Note, inputStyle } from '../../components/ui'
-import { getFixOrReason } from '../../device/location'
+import { getFixOrReason, howToAllowLocation, CHECK_LOCATION_SWITCH } from '../../device/location'
 import { capture, upload, CapturedPhoto } from '../../device/photo'
 import { cameraIsVerifiable } from '../../device/platform'
 import { batteryPercent } from '../../device/battery'
@@ -489,7 +489,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
                signal, so the officer hears that from the app first — along with
                the one thing they can actually do about it. Nothing is blocked
                either way. */
-            <Note tone={locIssue === 'denied' ? 'warn' : 'plain'}>
+            <Note tone={locIssue === 'denied' || locIssue === 'gps_off' ? 'warn' : 'plain'}>
               <div style={{ marginBottom: 10, lineHeight: 1.6 }}>
                 {locIssue === 'denied' ? (
                   <>
@@ -497,16 +497,17 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
                     without one — and it will say the permission was declined rather
                     than that the signal was poor.
                     <div style={{ marginTop: 8 }}>
-                      To turn it back on: your phone’s Settings → Apps → Ocealgo →
-                      Permissions → Location.
+                      To turn it back on: {howToAllowLocation()}.
                     </div>
                   </>
+                ) : locIssue === 'gps_off' ? (
+                  'Location is switched off on this phone. Swipe down from the top of the screen, tap Location to turn it on, then try again — or carry on, and the day will be recorded without one.'
                 ) : locIssue === 'timeout' ? (
                   'No location came back in time. Step into the open and try again, or carry on — the day will simply be recorded without one.'
                 ) : locIssue === 'inaccurate' ? (
                   'The position was too vague to keep. Try again in the open, or carry on without one.'
                 ) : (
-                  'No location available. That is fine — you can carry on, and the day will simply be recorded without one.'
+                  `No location available. ${CHECK_LOCATION_SWITCH} Or carry on — the day will simply be recorded without one.`
                 )}
               </div>
               <GhostButton onClick={locate}>Try again</GhostButton>

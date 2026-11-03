@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { Geolocation } from '@capacitor/geolocation'
+import { isIOS } from './platform'
 import { GeoPoint, LocationIssue } from '../types'
 
 /**
@@ -38,14 +39,37 @@ export class LocationError extends Error {
   }
 }
 
-async function ensurePermission(): Promise<void> {
-  if (!Capacitor.isNativePlatform()) return
-  const status = await Geolocation.checkPermissions()
-  if (status.location === 'granted' || status.coarseLocation === 'granted') return
-  const asked = await Geolocation.requestPermissions({ permissions: ['location'] })
-  if (asked.location !== 'granted' && asked.coarseLocation !== 'granted') {
-    throw new LocationError('Location permission was declined.', 'denied')
+/**
+ * Sort a plugin rejection into the reason it happened.
+ *
+ * By code, not by message. Matching the message on /denied/ once filed "Request
+ * to enable location was denied" — a rep saying no to switching GPS on — as a
+ * revoked app permission, and filed GPS-off itself as a dead chip.
+ *
+ * Native codes are the plugin's OS-PLUG-GLOC-00NN; on the web the plugin hands
+ * back the browser's GeolocationPositionError, whose codes are 1, 2 and 3. A
+ * browser cannot tell GPS-off from no signal, so the web never says `gps_off`.
+ */
+function classify(e: any): LocationError {
+  const code = e?.code
+  switch (code) {
+    case 'OS-PLUG-GLOC-0003': // permission declined
+    case 'OS-PLUG-GLOC-0008': // iOS: restricted by the device's owner
+    case 1:
+      return new LocationError('Location permission was declined.', 'denied')
+    case 'OS-PLUG-GLOC-0007': // location services off
+    case 'OS-PLUG-GLOC-0009': // declined the system prompt to switch them on
+    case 'OS-PLUG-GLOC-0017': // location and network both off
+      return new LocationError('Location is switched off on this phone.', 'gps_off')
+    case 'OS-PLUG-GLOC-0010':
+    case 3:
+      return new LocationError('Could not get a location in time. Move into the open and try again.', 'timeout')
   }
+  if (code === 'OS-PLUG-GLOC-0018') {
+    // The build is missing its location permissions — a release bug, not the rep.
+    console.error('[location] location permissions are missing from AndroidManifest.xml')
+  }
+  return new LocationError('Location is unavailable on this device.', 'unavailable')
 }
 
 /**
@@ -63,8 +87,10 @@ export async function getFix(opts?: {
   const timeout = opts?.timeoutMs ?? 15000
   const maxAccuracy = opts?.maxAccuracyM ?? Infinity
 
-  await ensurePermission()
-
+  // No checkPermissions() first. getCurrentPosition asks for the permission
+  // itself, and on Android it also offers the one-tap "turn on location"
+  // prompt when GPS is off. checkPermissions throws outright when GPS is off,
+  // so calling it first meant that prompt never appeared.
   let position
   try {
     position = await Geolocation.getCurrentPosition({
@@ -72,11 +98,8 @@ export async function getFix(opts?: {
       timeout,
       maximumAge: 0, // a cached fix defeats the point of proving presence now
     })
-  } catch (e: any) {
-    const msg = String(e?.message ?? e)
-    if (/denied|permission/i.test(msg)) throw new LocationError('Location permission was declined.', 'denied')
-    if (/timeout/i.test(msg)) throw new LocationError('Could not get a location in time. Move into the open and try again.', 'timeout')
-    throw new LocationError('Location is unavailable on this device.', 'unavailable')
+  } catch (e) {
+    throw classify(e)
   }
 
   const accuracy = position.coords.accuracy ?? 9999
@@ -96,6 +119,35 @@ export async function getFix(opts?: {
     ...(opts?.capturedBy ? { capturedBy: opts.capturedBy } : {}),
   }
 }
+
+/**
+ * Where to go to let Ocealgo have location again, for the copy that is running.
+ *
+ * Most reps run the web app, not the Android build, and a website's permission
+ * does not live under Settings → Apps — sending them there was sending them to
+ * a screen with nothing to switch on. Chrome also never asks a second time once
+ * a site is blocked, so this path is the only way back.
+ */
+export function howToAllowLocation(): string {
+  if (Capacitor.isNativePlatform()) {
+    return 'your phone’s Settings → Apps → Ocealgo → Permissions → Location → Allow'
+  }
+  if (isIOS()) {
+    return 'iPhone Settings → Privacy & Security → Location Services (on) → Safari Websites → While Using the App, then reopen Ocealgo'
+  }
+  // The live hostname, because the same build serves more than one address.
+  // Chrome reports its own missing Android permission exactly as it reports a
+  // blocked site, so a rep who allows the site can still be stuck one level up.
+  return `Chrome → ⋮ menu → Settings → Site settings → Location → ${window.location.hostname} → Allow, then reopen Ocealgo. If it's already allowed there, also check phone Settings → Apps → Chrome → Permissions → Location`
+}
+
+/**
+ * Said whenever there is no fix and the reason is not a declined permission.
+ * A browser reports GPS-off as plain "position unavailable", so on the web the
+ * phone's own location switch is the first thing worth checking.
+ */
+export const CHECK_LOCATION_SWITCH =
+  'Check that Location is switched on in your phone’s quick settings (swipe down from the top of the screen), then try again.'
 
 /** A fix, or the reason there isn't one. Exactly one of the two is set. */
 export interface LocationAttempt {

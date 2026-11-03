@@ -11,7 +11,7 @@ import { can } from '../../auth/permissions'
 import { useTheme } from '../../context/ThemeContext'
 import { useStockConfig, toDisplay } from '../../hooks/useFirebase'
 import { setPartyPin, accurateEnoughForPin } from '../../data/partyPin'
-import { getFixOrReason, distanceM } from '../../device/location'
+import { getFixOrReason, howToAllowLocation, CHECK_LOCATION_SWITCH, distanceM } from '../../device/location'
 import CustomSelect from '../../components/CustomSelect'
 import LazyMap from '../../components/LazyMap'
 import AllocationManager from './AllocationManager'
@@ -216,8 +216,10 @@ export default function PartyManager({ onBack }: Props) {
     setLocating(false)
     if (!fix) {
       setPinNote(issue === 'denied'
-        ? 'Location is switched off for Ocealgo, so it cannot be read from here.'
-        : 'No location available right now. Place the pin on the map instead.')
+        ? `Location is switched off for Ocealgo, so it cannot be read from here. To turn it on: ${howToAllowLocation()}. Or place the pin on the map instead.`
+        : issue === 'gps_off'
+          ? 'Location is switched off on this phone. Turn it on from the quick settings and try again, or place the pin on the map instead.'
+          : `No location available right now. ${CHECK_LOCATION_SWITCH} Or place the pin on the map instead.`)
       return
     }
     if (!accurateEnoughForPin(fix)) {
