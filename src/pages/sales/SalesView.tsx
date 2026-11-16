@@ -18,7 +18,9 @@ import {
   Party, DailyVisitLog, LeaveRecord, Holiday, SalesTarget,
   WorkPlan, SalesRoute, workPlanId, ManagerActivity, MANAGER_ACTIVITY_LABEL,
   salesTargetId, packetsOrdered, packetsOrderedOn, dailyTargetFor, productDailyTargets,
+  ExpenseReport,
 } from '../../types'
+import { unfiledPastWeeks } from '../../data/expenses'
 import { useConfirm } from '../../hooks/useConfirm'
 import { localDateStr, localMonthStr, localTimeStr, isSunday } from '../../utils/date'
 import { Eyebrow, StatGrid, StatCard, RowGroup, ListRow, EmptyState, GhostButton } from '../../components/ui'
@@ -384,6 +386,17 @@ export default function SalesView({ name }: Props) {
       setLeaveLoaded(true)
     })
   }, [appUser])
+
+  // Their own weeks, only to say how many are still to submit. Logging a claim
+  // never sends it; reps took one for the other and weeks sat unseen in drafts.
+  const [myExpenseReports, setMyExpenseReports] = useState<ExpenseReport[]>([])
+  useEffect(() => {
+    if (!appUser) return
+    return onSnapshot(query(collection(db, 'expense_reports'), where('userId', '==', appUser.uid)), snap => {
+      setMyExpenseReports(snap.docs.map(d => ({ id: d.id, ...d.data() } as ExpenseReport)))
+    })
+  }, [appUser])
+  const weeksToSubmit = unfiledPastWeeks(myExpenseReports, { includeSentBack: true }).length
 
   // The in-app half of the end-of-day nudge. The scheduled notification reaches
   // a pocketed phone; this reaches someone who has the app open and has simply
@@ -1006,6 +1019,8 @@ export default function SalesView({ name }: Props) {
               warn={pendingLeavesCount > 0}
               onClick={() => setScreen('leaves')} />
             <ListRow title="Expense reports" desc="Weekly submissions and what was cleared"
+              value={weeksToSubmit > 0 ? `${weeksToSubmit} week${weeksToSubmit > 1 ? 's' : ''} to submit` : undefined}
+              warn={weeksToSubmit > 0}
               onClick={() => { setExpenseDefaultToDay(false); setScreen('expenses') }} />
           </RowGroup>
         </div>

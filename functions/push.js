@@ -121,6 +121,7 @@ function titleFor(alert) {
     case 'leave_approved': return 'Your leave'
     case 'leave_requested': return 'Leave to approve'
     case 'expense_submitted': return 'Expenses'
+    case 'expense_unfiled': return 'Submit your expenses'
     case 'credit_settlement': return 'Cash collected'
     case 'duty_auto_closed': return 'A day was left open'
     case 'duty_not_started': return 'Start your day'
@@ -194,5 +195,67 @@ exports.endOfDayReminder = onSchedule(
       url: '/?go=duty',
     })
     console.log(`[push] end of day: ${uids.length} still out, ${result.sent} sent`)
+  },
+)
+
+/**
+ * Monday's nudge to file last week's expenses.
+ *
+ * Logging a claim never sends it anywhere — only Submit does — and reps took
+ * the one for the other: weeks of claims sat in drafts that no manager's list
+ * showed. So once a week, everybody with a finished week that still has money
+ * in it and has not been submitted (or was sent back) is told, by name of
+ * week and amount, through an ordinary alert: it lands in their bell and on
+ * their phone through pushOnAlert, and tapping it opens their expenses.
+ *
+ * Monday morning because a week is filed after it ends. Same test as
+ * `unfiledPastWeeks` in src/data/expenses.ts; if one changes, change both.
+ */
+exports.expenseFilingReminder = onSchedule(
+  { schedule: '7 10 * * 1', timeZone: 'Asia/Kolkata', region: REGION },
+  async () => {
+    const db = getFirestore()
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    // Monday of this week; this runs on Mondays, but a manual run any day works too.
+    const d = new Date(today + 'T00:00:00Z')
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
+    const thisWeek = d.toISOString().slice(0, 10)
+
+    const open = await db.collection('expense_reports')
+      .where('status', 'in', ['draft', 'rejected'])
+      .get()
+
+    const byUser = new Map()
+    open.forEach(doc => {
+      const r = doc.data()
+      if (!r.userId || !(r.weekStart < thisWeek) || !((r.totalAmount || 0) > 0)) return
+      const list = byUser.get(r.userId) || []
+      list.push({ id: doc.id, ...r })
+      byUser.set(r.userId, list)
+    })
+    if (byUser.size === 0) { console.log('[expenses] every past week is submitted'); return }
+
+    let told = 0
+    for (const [uid, weeks] of byUser) {
+      // Only people who can still sign in; a deactivated rep's drafts are
+      // the office's business now, not a notification to nobody.
+      const user = await db.doc(`users/${uid}`).get()
+      if (!user.exists || user.data().status !== 'approved') continue
+
+      const total = Math.round(weeks.reduce((n, w) => n + (w.totalAmount || 0), 0) * 100) / 100
+      await db.collection('alerts').add({
+        type: 'expense_unfiled',
+        message: `${weeks.length} week${weeks.length > 1 ? 's' : ''} of expenses (₹${total.toLocaleString('en-IN')}) `
+          + 'not submitted yet, so your manager cannot clear them. Open Expense reports → Reports, '
+          + 'tap each week marked Not submitted and press Submit.',
+        relatedId: weeks[0].id,
+        toUid: uid,
+        url: '/?go=expenses',
+        read: false,
+        createdAt: Date.now(),
+      })
+      told++
+    }
+    console.log(`[expenses] reminded ${told} of ${byUser.size} people with unsubmitted weeks`)
   },
 )
