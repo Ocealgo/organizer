@@ -122,6 +122,7 @@ function titleFor(alert) {
     case 'leave_requested': return 'Leave to approve'
     case 'expense_submitted': return 'Expenses'
     case 'expense_unfiled': return 'Submit your expenses'
+    case 'expense_verified': return 'Expenses to clear'
     case 'credit_settlement': return 'Cash collected'
     case 'duty_auto_closed': return 'A day was left open'
     case 'duty_not_started': return 'Start your day'

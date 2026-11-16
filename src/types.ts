@@ -464,6 +464,18 @@ export interface ExpenseReport {
    * admin) reopens it — by sending it back — or refuses.
    */
   reopenRequest?: { reason: string; at: number; byName: string }
+  /**
+   * A manager has checked the week and passed it on. Verifying is not paying:
+   * the status stays `submitted` until an admin clears it, and only an admin
+   * may clear a week with money in it. Removed again if the week is sent back,
+   * because what was verified is no longer what will be resubmitted.
+   */
+  verifiedAt?: number
+  verifiedBy?: string
+  verifiedByName?: string
+  verifyNote?: string
+  /** The admin the verifier asked to clear it. */
+  clearRequest?: { toUid: string; toName: string; byUid: string; byName: string; at: number }
   createdAt: number
 }
 
@@ -542,7 +554,7 @@ export interface Alert {
     | 'new_allocation' | 'visit_log_submitted' | 'leave_requested'
     | 'leave_approved' | 'visit_share_requested' | 'expense_submitted'
     | 'duty_auto_closed' | 'party_pin_moved' | 'duty_not_started'
-    | 'expense_unfiled'
+    | 'expense_unfiled' | 'expense_verified'
   message: string; relatedId: string; read: boolean; createdAt: number
 
   /**
