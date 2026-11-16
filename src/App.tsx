@@ -21,6 +21,7 @@ import UserManagement from "./pages/admin/UserManagement";
 import NotificationBell from "./components/NotificationBell";
 import ListenerErrors from "./components/ListenerErrors";
 import InstallHint from "./components/InstallHint";
+import LocationGate from "./components/LocationGate";
 import UpdatePrompt from "./components/UpdatePrompt";
 import { Eyebrow, GhostButton } from "./components/ui";
 
@@ -221,7 +222,13 @@ function AppContent() {
   const isManagerInField =
     appUser.role === "sales_manager" && managerMode === "field";
 
+  // Everybody whose day is located: sales punch in and visit shops, and a
+  // manager logs their own days too. Asked on each opening, skippable — see
+  // LocationGate for why it is a request and never a lock.
+  const locatesTheirDay = isSales || appUser.role === "sales_manager";
+
   return (
+    <LocationGateIf when={locatesTheirDay}>
     <div style={{ background: t.bg, minHeight: "var(--oc-screen)" }}>
       <TopBar
         roleLabel={ROLE_LABELS_PLAIN[appUser.role]}
@@ -256,7 +263,13 @@ function AppContent() {
         )}
       </div>
     </div>
+    </LocationGateIf>
   );
+}
+
+/** The location ask for those who need it; everyone else goes straight in. */
+function LocationGateIf({ when, children }: { when: boolean; children: ReactNode }) {
+  return when ? <LocationGate>{children}</LocationGate> : <>{children}</>;
 }
 
 /**
