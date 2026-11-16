@@ -21,7 +21,7 @@ import {
   DutySession,
 } from '../../types'
 import { useAuth } from '../../context/AuthContext'
-import { can, maySignOffFor } from '../../auth/permissions'
+import { can, maySignOffFor, isAdminRole } from '../../auth/permissions'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
 import { needsMeterReason, ABOVE_METER_MIN_REASON, roundClaim, unfiledPastWeeks } from '../../data/expenses'
@@ -192,6 +192,8 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
   const [entries, setEntries] = useState<ExpenseEntry[]>([])
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
   const [mainTab, setMainTab] = useState<'log' | 'reports'>('log')
+  /** Which of their weeks the Reports tab lists. Sent back counts as not submitted: it needs submitting again. */
+  const [reportFilter, setReportFilter] = useState<'all' | 'open' | 'submitted' | 'cleared'>('all')
   const [viewMode, setViewMode] = useState<'week' | 'day'>(defaultToDay ? 'day' : 'week')
   const [weekStart, setWeekStart] = useState(getWeekStart())
   const [selectedDay, setSelectedDay] = useState(localDateStr())
@@ -626,7 +628,7 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
     draft: 'Draft',
     submitted: 'Submitted, awaiting review',
     rejected: 'Sent back — edit and resubmit',
-    cleared: 'Cleared',
+    cleared: 'Paid',
   }
 
   const action = (label: string, onClick: () => void, disabled?: boolean) => (
@@ -678,8 +680,12 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
         {mainTab === 'reports' && (() => {
           // Newest week first, by the week itself. Sorting by when the report
           // was created put a week back-filled later above the weeks after it.
-          const sorted = [...reports].sort((a, b) => b.weekStart.localeCompare(a.weekStart))
-          if (!sorted.length) return (
+          const all = [...reports].sort((a, b) => b.weekStart.localeCompare(a.weekStart))
+          const sorted = all.filter(r =>
+            reportFilter === 'all' ? true
+              : reportFilter === 'open' ? r.status === 'draft' || r.status === 'rejected'
+              : r.status === reportFilter)
+          if (!all.length) return (
             <EmptyState
               title="No expense reports yet"
               body="Log a day under the Log tab and a weekly report is created for you."
@@ -689,6 +695,21 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
           )
           return (
             <>
+            <div data-testid="report-filter">
+              <ChipGroup value={reportFilter} onChange={setReportFilter}
+                options={[
+                  { id: 'all' as const, label: 'All' },
+                  { id: 'open' as const, label: 'Not submitted' },
+                  { id: 'submitted' as const, label: 'Submitted' },
+                  { id: 'cleared' as const, label: 'Paid' },
+                ]} />
+            </div>
+            {sorted.length === 0 ? (
+              <EmptyState title="Nothing here"
+                body={reportFilter === 'open' ? 'Every week is submitted.'
+                  : reportFilter === 'submitted' ? 'No week is waiting to be paid.'
+                  : 'No week has been paid yet.'} />
+            ) : (
             <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
               {sorted.map(r => {
                 const rTotal = totalOf(entries.filter(e => e.reportId === r.id))
@@ -696,7 +717,9 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
                 const thisWeek = r.weekStart >= getWeekStart()
                 const label = r.status === 'draft'
                   ? thisWeek ? 'This week · submit it after Sunday' : 'Not submitted · tap to submit'
-                  : STATUS_TEXT[r.status] ?? r.status
+                  : r.status === 'submitted' && r.verifiedAt
+                    ? `Checked by ${r.verifiedByName} · waiting for payment`
+                    : STATUS_TEXT[r.status] ?? r.status
                 return (
                   <button key={r.id} className="oc-row"
                     onClick={() => { setWeekStart(r.weekStart); setViewMode('week'); setMainTab('log') }}
@@ -727,6 +750,7 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
                 )
               })}
             </div>
+            )}
             </>
           )
         })()}
@@ -1203,7 +1227,19 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
   const [reports, setReports] = useState<ExpenseReport[]>([])
   const [entries, setEntries] = useState<ExpenseEntry[]>([])
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [statusFilter, setStatusFilter] = useState<'submitted' | 'draft' | 'cleared' | 'rejected' | 'all'>('submitted')
+  const [statusFilter, setStatusFilter] = useState<'submitted' | 'verified' | 'draft' | 'cleared' | 'rejected' | 'all'>('submitted')
+  /** Who can be asked to clear a verified week: approved admins, by name. */
+  const [admins, setAdmins] = useState<{ uid: string; name: string }[]>([])
+  const [verifyTo, setVerifyTo] = useState('')
+  const [verifyNote, setVerifyNote] = useState('')
+  const [verifyingId, setVerifyingId] = useState<string | null>(null)
+  /** Only an admin pays. A manager verifies and passes the week on. */
+  const iClear = isAdminRole(appUser)
+  /** A week going back to the rep is no longer the week that was verified. */
+  const unverify = {
+    verifiedAt: deleteField(), verifiedBy: deleteField(), verifiedByName: deleteField(),
+    verifyNote: deleteField(), clearRequest: deleteField(),
+  }
   /** Reps already reminded from this screen, so a second tap does not send a second push. */
   const [reminded, setReminded] = useState<Set<string>>(new Set())
   const [clearingId, setClearingId] = useState<string | null>(null)
@@ -1243,7 +1279,14 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
     const u5 = onSnapshot(collection(db, 'holidays'), snap => {
       setAllHolidays(snap.docs.map(d => ({ id: d.id, ...d.data() } as Holiday)))
     })
-    return () => { u1(); u2(); u3(); u4(); u5() }
+    const u6 = onSnapshot(query(collection(db, 'users'), where('role', 'in', ['admin', 'super_admin'])), snap => {
+      setAdmins(snap.docs
+        .map(d => ({ uid: d.id, ...(d.data() as { name?: string; status?: string }) }))
+        .filter(u => u.status === 'approved')
+        .map(u => ({ uid: u.uid, name: u.name || 'Admin' }))
+        .sort((a, b) => a.name.localeCompare(b.name)))
+    })
+    return () => { u1(); u2(); u3(); u4(); u5(); u6() }
   }, [])
 
   const handleSaveConfig = async () => {
@@ -1270,14 +1313,14 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
     } catch (e: any) {
       await showAlert('Could not save',
         e?.code === 'permission-denied'
-          ? 'Setting the rates needs the clear_expenses permission.'
+          ? 'Setting the rates needs the “Verify expense reports” permission.'
           : 'Something went wrong. Try again.')
     } finally { setSavingConfig(false) }
   }
 
   const handleClear = async (r: ExpenseReport) => {
     if (!can(appUser, 'clear_expenses')) {
-      await showAlert('Not allowed', 'Clearing an expense report needs the clear_expenses permission.')
+      await showAlert('Not allowed', 'Clearing an expense report needs the “Verify expense reports” permission.')
       return
     }
     if (!maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole })) {
@@ -1285,19 +1328,26 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
         'An admin has to clear this one',
         r.userId === appUser.uid
           ? 'You cannot clear your own claim, whatever else you can clear.'
-          : `${r.userName} is at your own level, so their claim goes to an admin.`,
+          : `${r.userName} is a manager too, so an admin handles their claim, not another manager.`,
       )
       return
     }
     const liveTotal = reportTotal(r.id!)
     const isNil = r.nilReturn && liveTotal === 0
+    // Paying is an admin's job. A manager verifies and passes it on; a nil
+    // week has nothing to pay, so a manager may still close one off.
+    if (!isNil && !iClear) {
+      await showAlert('An admin clears this', 'Verify the week and choose an admin to clear it.')
+      return
+    }
     if (!await showConfirm(
       isNil ? 'Acknowledge this week?' : 'Clear this report?',
       isNil
         ? `${r.userName} declared nothing to claim for ${weekLabel(r.weekStart)}. Nothing is paid — this just closes the week off.
 
 This cannot be undone.`
-        : `${r.userName} is marked as paid ₹${liveTotal.toLocaleString('en-IN')} for ${weekLabel(r.weekStart)}.
+        : `${r.userName} is marked as paid ₹${liveTotal.toLocaleString('en-IN')} for ${weekLabel(r.weekStart)}.${
+            r.verifiedAt ? '' : '\n\nNo manager has verified this week.'}
 
 This cannot be undone.`,
       isNil ? 'Acknowledge' : 'Clear it')) return
@@ -1322,7 +1372,7 @@ This cannot be undone.`,
 
   const handleReject = async (r: ExpenseReport) => {
     if (!can(appUser, 'clear_expenses')) {
-      await showAlert('Not allowed', 'Sending a report back needs the clear_expenses permission.')
+      await showAlert('Not allowed', 'Sending a report back needs the “Verify expense reports” permission.')
       return
     }
     // Sending back is the same authority as clearing — it decides whether
@@ -1332,7 +1382,7 @@ This cannot be undone.`,
         'An admin has to handle this one',
         r.userId === appUser.uid
           ? 'You cannot action your own claim, whatever else you can action.'
-          : `${r.userName} is at your own level, so their claim goes to an admin.`,
+          : `${r.userName} is a manager too, so an admin handles their claim, not another manager.`,
       )
       return
     }
@@ -1344,6 +1394,7 @@ This cannot be undone.`,
         status: 'rejected', rejectedAt: Date.now(),
         rejectedBy: appUser.uid, rejectedByName: appUser.name,
         rejectNote: rejectNote.trim(),
+        ...unverify,
       })
       await addDoc(collection(db, 'alerts'), {
         type: 'expense_submitted',
@@ -1357,14 +1408,14 @@ This cannot be undone.`,
   /** A filer's request for a submitted week back: reopen it (sent back for edits) or refuse. */
   const handleReopen = async (r: ExpenseReport, yes: boolean) => {
     if (!can(appUser, 'clear_expenses')) {
-      await showAlert('Not allowed', 'Reopening a week needs the clear_expenses permission. An admin can reopen it, or grant you the permission in Settings.')
+      await showAlert('Not allowed', 'Reopening a week needs the “Verify expense reports” permission. An admin can reopen it, or turn the permission on for you under Team → Show permissions.')
       return
     }
     if (!maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole })) {
       await showAlert('An admin has to handle this one',
         r.userId === appUser.uid
           ? 'You cannot reopen your own claim.'
-          : `${r.userName} is at your own level, so their request goes to an admin.`)
+          : `${r.userName} is a manager too, so an admin decides their request, not another manager.`)
       return
     }
     const why = r.reopenRequest?.reason ?? ''
@@ -1379,6 +1430,7 @@ This cannot be undone.`,
         rejectedBy: appUser.uid, rejectedByName: appUser.name,
         rejectNote: `Reopened at your request — ${why}`,
         reopenRequest: deleteField(),
+        ...unverify,
       } : { reopenRequest: deleteField() })
       await addDoc(collection(db, 'alerts'), {
         type: 'expense_submitted',
@@ -1388,6 +1440,76 @@ This cannot be undone.`,
         relatedId: r.id!, read: false, toUid: r.userId, createdAt: Date.now(),
       })
     } finally { setRejectingId(null) }
+  }
+
+  /**
+   * Checked, and passed to an admin to pay.
+   *
+   * The week stays `submitted` — verified is a note on it, not a new state —
+   * so everything that already waits on submitted weeks still sees it, and
+   * the admin's Clear is the one place money changes hands. Asking again,
+   * of the same admin or a different one, is the same call.
+   */
+  /** The pick, else whoever was asked last time, else the only admin there is. */
+  const chosenAdmin = (r: ExpenseReport) =>
+    verifyTo || r.clearRequest?.toUid || (admins.length === 1 ? admins[0].uid : '')
+
+  /**
+   * Why this person cannot verify or send back this week, or null if they can.
+   *
+   * Three different reasons, said as three different things. They used to be
+   * folded into one — "X is at your own level" — which a manager without the
+   * permission was shown about an ordinary rep, and rightly found baffling.
+   */
+  const whyCannotSignOff = (r: ExpenseReport): string | null => {
+    if (maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole })) return null
+    if (r.userId === appUser.uid) return 'This is your own claim, so an admin checks and clears it.'
+    if (!can(appUser, 'clear_expenses')) {
+      return 'You do not have the "Verify expense reports" permission, so an admin checks and clears this week. '
+        + 'An admin can turn it on for you under Team → Active → your name → Show permissions.'
+    }
+    return `${r.userName} is a manager too, and one manager's claim is checked by an admin, not by another manager.`
+  }
+
+  const handleVerify = async (r: ExpenseReport) => {
+    const why = whyCannotSignOff(r)
+    if (why) { await showAlert('An admin has to handle this one', why); return }
+    const to = admins.find(a => a.uid === chosenAdmin(r))
+    if (!to) { await showAlert('Choose an admin', 'Pick the admin who should clear this week.'); return }
+    const total = reportTotal(r.id!)
+    const again = !!r.verifiedAt
+    if (!await showConfirm(again ? `Ask ${to.name} to clear it?` : 'Verify this week?',
+      `${r.userName}'s ${money(total)} for ${weekLabel(r.weekStart)} goes to ${to.name} to clear. ${to.name} is notified.`,
+      again ? 'Ask' : 'Verify and send')) return
+    setVerifyingId(r.id!)
+    try {
+      const note = verifyNote.trim()
+      const now = Date.now()
+      await updateDoc(doc(db, 'expense_reports', r.id!), {
+        ...(again ? {} : {
+          verifiedAt: now, verifiedBy: appUser.uid, verifiedByName: appUser.name,
+          ...(note ? { verifyNote: note } : {}),
+        }),
+        clearRequest: { toUid: to.uid, toName: to.name, byUid: appUser.uid, byName: appUser.name, at: now },
+      })
+      await addDoc(collection(db, 'alerts'), {
+        type: 'expense_verified',
+        message: `${appUser.name} verified ${r.userName}'s expenses for ${weekLabel(r.weekStart)} (${money(total)}) `
+          + `and asks you to clear them${note ? `: ${note}` : '.'}`,
+        relatedId: r.id!, read: false, toUid: to.uid, url: '/', createdAt: now,
+      })
+      if (!again) {
+        await addDoc(collection(db, 'alerts'), {
+          type: 'expense_submitted',
+          message: `${appUser.name} checked your expenses for ${weekLabel(r.weekStart)} and sent them to ${to.name} for payment.`,
+          relatedId: r.id!, read: false, toUid: r.userId, createdAt: now,
+        })
+      }
+      setVerifyNote('')
+    } catch (e: any) {
+      await showAlert('Could not verify', e?.code === 'permission-denied'
+        ? 'You are not allowed to verify this week.' : 'Something went wrong. Try again.')
+    } finally { setVerifyingId(null) }
   }
 
   const reportTotal = (rId: string) => totalOf(entries.filter(e => e.reportId === rId))
@@ -1404,6 +1526,10 @@ This cannot be undone.`,
    */
   const byStatus = (r: ExpenseReport) => {
     if (r.status === 'draft' && reportTotal(r.id!) === 0) return false
+    // Verified is a narrower Submitted: still waiting to be paid, and a
+    // manager has checked it. Submitted keeps both, so an admin's main
+    // list is never missing the weeks that are actually ready for them.
+    if (statusFilter === 'verified') return r.status === 'submitted' && !!r.verifiedAt
     return statusFilter === 'all' || r.status === statusFilter
   }
   /**
@@ -1496,20 +1622,31 @@ This cannot be undone.`,
     })
   }, [expandedId])
 
-  const pendingTotal = reports.filter(r => r.status === 'submitted').reduce((s, r) => s + reportTotal(r.id!), 0)
+  /**
+   * What is waiting on the person looking. An admin is waiting to pay every
+   * submitted week; a manager only has the ones nobody has verified yet.
+   */
+  const waitingOnMe = (r: ExpenseReport) => r.status === 'submitted' && (iClear || !r.verifiedAt)
+  const pendingTotal = reports.filter(waitingOnMe).reduce((s, r) => s + reportTotal(r.id!), 0)
   const clearedTotal = reports.filter(r => r.status === 'cleared').reduce((s, r) => s + reportTotal(r.id!), 0)
 
   const money = (n: number) => `₹${n.toLocaleString('en-IN')}`
 
   const STATUS_TEXT: Record<string, string> = {
-    submitted: 'Awaiting review',
+    submitted: 'Submitted',
     rejected: 'Sent back',
-    cleared: 'Cleared',
-    draft: 'Not filed yet',
+    cleared: 'Paid',
+    draft: 'Not submitted',
   }
   /** A draft for the week still running is not late — it is filed after the week ends. */
-  const statusText = (r: ExpenseReport) =>
-    r.status === 'draft' && r.weekStart >= getWeekStart() ? 'This week · still open' : STATUS_TEXT[r.status] ?? r.status
+  const statusText = (r: ExpenseReport) => {
+    if (r.status === 'draft' && r.weekStart >= getWeekStart()) return 'This week · still open'
+    if (r.status === 'submitted' && r.verifiedAt) {
+      if (r.clearRequest?.toUid === appUser.uid) return 'Verified · asked you to clear'
+      return r.clearRequest ? `Verified · with ${r.clearRequest.toName}` : 'Verified'
+    }
+    return STATUS_TEXT[r.status] ?? r.status
+  }
 
   const action = (label: string, onClick: () => void, disabled?: boolean) => (
     <button className="oc-action" onClick={onClick} disabled={disabled}
@@ -1519,7 +1656,7 @@ This cannot be undone.`,
     </button>
   )
 
-  const pendingCount = reports.filter(r => r.status === 'submitted').length
+  const pendingCount = reports.filter(waitingOnMe).length
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 40 }}>
@@ -1588,12 +1725,12 @@ This cannot be undone.`,
         {tab === 'reports' && (
           <>
             <StatGrid>
-              <StatCard value={money(pendingTotal)} label="Awaiting review"
+              <StatCard value={money(pendingTotal)} label="Submitted"
                 context={pendingCount > 0 ? `${pendingCount} report${pendingCount > 1 ? 's' : ''}` : undefined} />
-              <StatCard value={money(clearedTotal)} label="Cleared" context="Paid out so far" />
+              <StatCard value={money(clearedTotal)} label="Paid" context="Cleared so far" />
               <StatCard value={reports.filter(r => r.status === 'rejected').length} label="Sent back"
                 context="Waiting on a rep to fix" />
-              <StatCard value={money(unfiledTotal)} label="Not filed yet"
+              <StatCard value={money(unfiledTotal)} label="Not submitted"
                 context={unfiled.length > 0
                   ? `${unfiled.length} past week${unfiled.length > 1 ? 's' : ''} logged but never submitted`
                   : 'Every past week is submitted'} />
@@ -1631,11 +1768,12 @@ This cannot be undone.`,
                 value={statusFilter}
                 onChange={setStatusFilter}
                 options={[
-                  { id: 'submitted' as const, label: 'Awaiting review' },
-                  { id: 'draft' as const, label: 'Not filed yet' },
-                  { id: 'cleared' as const, label: 'Cleared' },
+                  { id: 'submitted' as const, label: 'Submitted' },
+                  { id: 'verified' as const, label: 'Verified' },
+                  { id: 'draft' as const, label: 'Not submitted' },
                   { id: 'rejected' as const, label: 'Sent back' },
-                  { id: 'all' as const, label: 'Everything' },
+                  { id: 'cleared' as const, label: 'Paid' },
+                  { id: 'all' as const, label: 'All' },
                 ]}
               />
             </Section>
@@ -1643,7 +1781,7 @@ This cannot be undone.`,
 
             {waitingElsewhere > 0 && (
               <div data-testid="waiting-elsewhere" style={{ fontSize: 13, color: t.warn }}>
-                {waitingElsewhere} more awaiting review in other weeks ·{' '}
+                {waitingElsewhere} more submitted in other weeks ·{' '}
                 <button className="oc-action" onClick={() => { setWhen('all'); setStatusFilter('submitted') }}
                   style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, color: t.accent, cursor: 'pointer' }}>
                   Show them
@@ -1711,6 +1849,8 @@ This cannot be undone.`,
                     ? 'No expense report is waiting for review.'
                     : statusFilter === 'draft'
                       ? 'Every week with expenses in it has been submitted.'
+                      : statusFilter === 'verified'
+                        ? 'No verified week is waiting to be paid.'
                       : 'No report matches that filter.'}
               />
             ) : (
@@ -1740,7 +1880,7 @@ This cannot be undone.`,
 
                   return (
                     <div key={r.id} style={{ borderTop: `0.5px solid ${t.border}`, padding: '18px 0' }}>
-                      <button className="oc-action" onClick={() => setExpandedId(isExpanded ? null : r.id!)}
+                      <button className="oc-action" onClick={() => { setExpandedId(isExpanded ? null : r.id!); setVerifyTo('') }}
                         style={{ display: 'flex', alignItems: 'baseline', gap: 16, width: '100%',
                                  textAlign: 'left', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
                         <span style={{ flex: 1, minWidth: 0 }}>
@@ -1753,7 +1893,7 @@ This cannot be undone.`,
                             {r.status === 'submitted' && r.submittedAt &&
                               ` · submitted ${new Date(r.submittedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`}
                             {r.status === 'cleared' && r.clearedAt &&
-                              ` · cleared ${new Date(r.clearedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}${r.clearedByName ? ` by ${r.clearedByName}` : ''}`}
+                              ` · paid ${new Date(r.clearedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}${r.clearedByName ? ` by ${r.clearedByName}` : ''}`}
                           </span>
                           {logSummary && (
                             <span style={{ display: 'block', fontSize: 13, fontWeight: 400, marginTop: 3,
@@ -1932,8 +2072,8 @@ This cannot be undone.`,
                                   {!maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole }) ? (
                                     <div style={{ fontSize: 13, color: t.text3 }}>
                                       {can(appUser, 'clear_expenses')
-                                        ? `${r.userName} is at your own level, so an admin decides this.`
-                                        : 'Waiting on an admin — reopening needs the clear_expenses permission.'}
+                                        ? `${r.userName} is a manager too, so an admin decides this, not another manager.`
+                                        : 'Waiting on an admin — reopening needs the “Verify expense reports” permission.'}
                                     </div>
                                   ) : (
                                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -1947,30 +2087,97 @@ This cannot be undone.`,
                                   )}
                                 </div>
                               )}
-                              {r.nilReturn && reportTotal(r.id!) === 0 ? (
-                                <Note>
-                                  They declared nothing to claim for this week. Nothing is paid —
-                                  acknowledging it just closes the week off.
-                                </Note>
-                              ) : (
-                                <Note tone="warn">
-                                  Clear this only once the money has physically reached the salesperson
-                                  and the payment is recorded in Zoho Inventory. It cannot be undone.
-                                </Note>
-                              )}
+                              {(() => {
+                                const isNilWeek = !!r.nilReturn && reportTotal(r.id!) === 0
+                                const verified = r.verifiedAt ? (
+                                  <Note>
+                                    Verified by {r.verifiedByName} on{' '}
+                                    {new Date(r.verifiedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                                    {r.verifyNote ? ` — ${r.verifyNote}` : ''}.
+                                    {r.clearRequest && (r.clearRequest.toUid === appUser.uid
+                                      ? ` ${r.clearRequest.byName} asked you to clear it.`
+                                      : ` Waiting on ${r.clearRequest.toName} to clear it.`)}
+                                  </Note>
+                                ) : null
 
-                              <Field label="Note on clearing" hint="Optional. How it was paid, for example.">
-                                <input value={clearNote} onChange={e => setClearNote(e.target.value)}
-                                  placeholder="Paid via UPI" style={inputStyle(t)} />
-                              </Field>
-                              <div>
-                                <PrimaryButton onClick={() => handleClear(r)} disabled={!!clearingId || !!rejectingId}>
-                                  {clearingId === r.id ? 'Clearing'
-                                    : r.nilReturn && reportTotal(r.id!) === 0 ? 'Acknowledge the week'
-                                    : `Clear ${money(reportTotal(r.id!))}`}
-                                </PrimaryButton>
-                              </div>
+                                // An admin — or anyone on a nil week, where nothing is paid — closes it.
+                                if (iClear || isNilWeek) return (
+                                  <>
+                                    {verified ?? (!isNilWeek && (
+                                      <Note tone="warn">
+                                        No manager has verified this week yet. You can still clear it.
+                                      </Note>
+                                    ))}
+                                    {isNilWeek ? (
+                                      <Note>
+                                        They declared nothing to claim for this week. Nothing is paid —
+                                        acknowledging it just closes the week off.
+                                      </Note>
+                                    ) : (
+                                      <Note tone="warn">
+                                        Clear this only once the money has physically reached the salesperson
+                                        and the payment is recorded in Zoho Inventory. It cannot be undone.
+                                      </Note>
+                                    )}
+                                    <Field label="Note on clearing" hint="Optional. How it was paid, for example.">
+                                      <input value={clearNote} onChange={e => setClearNote(e.target.value)}
+                                        placeholder="Paid via UPI" style={inputStyle(t)} />
+                                    </Field>
+                                    <div>
+                                      <PrimaryButton onClick={() => handleClear(r)} disabled={!!clearingId || !!rejectingId}>
+                                        {clearingId === r.id ? 'Clearing'
+                                          : isNilWeek ? 'Acknowledge the week'
+                                          : `Clear ${money(reportTotal(r.id!))}`}
+                                      </PrimaryButton>
+                                    </div>
+                                  </>
+                                )
 
+                                // A manager who may not sign this one off is told why, once,
+                                // instead of being offered buttons that would refuse.
+                                const why = whyCannotSignOff(r)
+                                if (why) return (
+                                  <div data-testid="verify-week" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                                    {verified}
+                                    <Note>{why}</Note>
+                                  </div>
+                                )
+
+                                // A manager: check it, then hand it to an admin to pay.
+                                return (
+                                  <div data-testid="verify-week" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                                    {verified ?? (
+                                      <Note>
+                                        Check the days and amounts above. If they are right, verify the week and
+                                        choose the admin who should clear it. If not, send it back below.
+                                      </Note>
+                                    )}
+                                    <div data-testid="verify-admin">
+                                      <div style={{ fontSize: 12, color: t.text3, marginBottom: 6 }}>
+                                        {r.verifiedAt ? 'Ask an admin again' : 'Admin to clear it'}
+                                      </div>
+                                      <CustomSelect value={chosenAdmin(r)} onChange={setVerifyTo}
+                                        options={admins.map(a => ({ value: a.uid, label: a.name }))}
+                                        placeholder="Choose an admin" />
+                                    </div>
+                                    {!r.verifiedAt && (
+                                      <Field label="Note for the admin" hint="Optional.">
+                                        <input value={verifyNote} onChange={e => setVerifyNote(e.target.value)}
+                                          placeholder="Bills checked, all fine" style={inputStyle(t)} />
+                                      </Field>
+                                    )}
+                                    <div>
+                                      <PrimaryButton onClick={() => handleVerify(r)} disabled={!!verifyingId || !!rejectingId}>
+                                        {verifyingId === r.id ? 'Sending'
+                                          : r.verifiedAt ? 'Send the reminder'
+                                          : `Verify ${money(reportTotal(r.id!))} and send`}
+                                      </PrimaryButton>
+                                    </div>
+                                  </div>
+                                )
+                              })()}
+
+                              {!whyCannotSignOff(r) && (<>
                               <Field label="Reason for sending it back" hint="Required if you send it back.">
                                 <input value={rejectNote} onChange={e => setRejectNote(e.target.value)}
                                   placeholder="Fuel bill missing for Tuesday" style={inputStyle(t)} />
@@ -1980,6 +2187,7 @@ This cannot be undone.`,
                                   {rejectingId === r.id ? 'Sending back' : 'Send back for edits'}
                                 </GhostButton>
                               </div>
+                              </>)}
                             </div>
                           )}
 

@@ -683,10 +683,45 @@ describe('a manager who also works in the field', () => {
     total: 450, status: 'submitted', createdAt: 1, ...over,
   })
 
-  it('a manager CAN clear an officer\'s expense report', async () => {
-    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep)))
+  // A manager verifies; only an admin marks money as paid.
+  it('a manager CANNOT clear an officer\'s expense report with money in it', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep, { totalAmount: 450 })))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'expense_reports', 'er1'),
+      { status: 'cleared', totalAmount: 450 }))
+  })
+
+  it('a manager CAN verify an officer\'s week and ask an admin to clear it', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep, { totalAmount: 450 })))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgrPlus), 'expense_reports', 'er1'), {
+      verifiedAt: 2, verifiedBy: U.mgrPlus, verifiedByName: 'manager_2',
+      clearRequest: { toUid: U.admin, toName: 'admin', byUid: U.mgrPlus, byName: 'manager_2', at: 2 },
+    }))
+  })
+
+  it('a manager CAN still send an officer\'s week back', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep, { totalAmount: 450 })))
     await assertSucceeds(updateDoc(doc(asUser(U.mgrPlus), 'expense_reports', 'er1'),
-      { status: 'cleared' }))
+      { status: 'rejected', rejectNote: 'Fuel bill missing' }))
+  })
+
+  it('a manager CAN acknowledge an officer\'s nil week, where nothing is paid', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'),
+      report(U.rep, { nilReturn: true, totalAmount: 0 })))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgrPlus), 'expense_reports', 'er1'),
+      { status: 'cleared', totalAmount: 0 }))
+  })
+
+  it('a manager CANNOT change a week an admin has already cleared', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'),
+      report(U.rep, { status: 'cleared', totalAmount: 450 })))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'expense_reports', 'er1'),
+      { status: 'rejected' }))
+  })
+
+  it('an admin CAN clear an officer\'s week, verified or not', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep, { totalAmount: 450 })))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'expense_reports', 'er1'),
+      { status: 'cleared', totalAmount: 450 }))
   })
 
   it('a manager CANNOT clear their OWN expense report', async () => {

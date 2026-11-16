@@ -484,7 +484,18 @@ service cloud.firestore {
       // rejects it. Holding clear_expenses is not enough on its own: a manager
       // in the field files the same claims they can clear, so their own go to
       // an admin like everybody else's above officer level.
-      allow update: if maySignOffFor(resource.data.userId, 'clear_expenses')
+      //
+      // Clearing a week with money in it is an admin's alone. A manager with
+      // clear_expenses verifies, sends back and reopens — everything short of
+      // marking it paid — and may still close a nil week, where nothing is paid.
+      // `totalAmount` is what the clear writes, so a nil week is one that is
+      // both declared nil and cleared at zero.
+      allow update: if isAdmin()
+        || (maySignOffFor(resource.data.userId, 'clear_expenses')
+            && resource.data.status != 'cleared'
+            && (request.resource.data.status != 'cleared'
+                || (resource.data.get('nilReturn', false) == true
+                    && request.resource.data.totalAmount == 0)))
         || (approved()
             && resource.data.userId == request.auth.uid
             && resource.data.status in ['draft', 'rejected'])

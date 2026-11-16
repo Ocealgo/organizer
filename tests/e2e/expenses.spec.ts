@@ -185,7 +185,7 @@ test.describe('weeks logged but never submitted', () => {
     await page.getByTestId('unfiled-elsewhere').getByRole('button', { name: 'Show them' }).click()
 
     const box = page.getByTestId('expenses-box')
-    await expect(box.getByRole('button', { name: 'Not filed yet', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(box.getByRole('button', { name: 'Not submitted', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await box.getByText('Ravi Rep').first().click()
     const week = box.getByTestId('unfiled-week')
     await expect(week).toContainText('has not submitted it')
@@ -193,5 +193,91 @@ test.describe('weeks logged but never submitted', () => {
 
     await week.getByRole('button', { name: 'Remind Ravi Rep to submit' }).click()
     await expect(week).toContainText('Reminder sent to Ravi Rep')
+  })
+})
+
+test.describe('a manager verifies, an admin clears', () => {
+  test.beforeEach(async () => { await noWeeksFiled() })
+
+  test('the manager cannot clear; they verify and pass it to an admin, who clears it', async ({ page, loginAs, asAlso }) => {
+    await claimedExpense('rep', todayLocal(), { allowance: 300 })
+    await loginAs('rep')
+    await openExpenses(page)
+    await clickStable(page.getByRole('button', { name: 'Submit this week for review' }))
+    await page.getByRole('button', { name: 'Submit', exact: true }).click()
+
+    // The manager: no Clear, a Verify instead, with the one admin already picked.
+    const mgr = await asAlso('managerPlus')
+    await openAdminExpenses(mgr)
+    await mgr.getByTestId('expenses-box').getByRole('button', { name: 'All weeks', exact: true }).click()
+    await clickStable(mgr.getByRole('button', { name: /Ravi Rep/ }))
+    const verify = mgr.getByTestId('verify-week')
+    await expect(verify).toBeVisible()
+    await expect(mgr.getByRole('button', { name: /^Clear ₹/ })).toHaveCount(0)
+    await expect(verify.getByTestId('verify-admin')).toContainText('Asha Admin')
+    await verify.getByPlaceholder('Bills checked, all fine').fill('Checked against the visit log')
+    await verify.getByRole('button', { name: 'Verify ₹300 and send' }).click()
+    await mgr.getByRole('button', { name: 'Verify and send', exact: true }).click()
+    await expect(verify).toContainText('Verified by Meena Manager')
+    await expect(verify).toContainText('Waiting on Asha Admin to clear it')
+
+    // The admin: told who verified it, and clears it.
+    const admin = await asAlso('admin')
+    await openAdminExpenses(admin)
+    await admin.getByTestId('expenses-box').getByRole('button', { name: 'All weeks', exact: true }).click()
+    await expect(admin.getByText('Verified · asked you to clear')).toBeVisible()
+    await clickStable(admin.getByRole('button', { name: /Ravi Rep/ }))
+    await expect(admin.getByText(/Meena Manager asked you to clear it/)).toBeVisible()
+    await admin.getByRole('button', { name: 'Clear ₹300' }).click()
+    await admin.getByRole('button', { name: 'Clear it', exact: true }).click()
+    await expect(admin.getByText(/paid .* by Asha Admin/)).toBeVisible()
+  })
+
+  test('an admin can clear a week nobody verified, and is told so', async ({ page, loginAs, asAlso }) => {
+    await claimedExpense('rep', todayLocal(), { allowance: 300 })
+    await loginAs('rep')
+    await openExpenses(page)
+    await clickStable(page.getByRole('button', { name: 'Submit this week for review' }))
+    await page.getByRole('button', { name: 'Submit', exact: true }).click()
+
+    const admin = await asAlso('admin')
+    await openAdminExpenses(admin)
+    await admin.getByTestId('expenses-box').getByRole('button', { name: 'All weeks', exact: true }).click()
+    await clickStable(admin.getByRole('button', { name: /Ravi Rep/ }))
+    await expect(admin.getByText('No manager has verified this week yet. You can still clear it.')).toBeVisible()
+    await expect(admin.getByRole('button', { name: 'Clear ₹300' })).toBeVisible()
+  })
+})
+
+test.describe('filtering by submitted and paid', () => {
+  test.beforeEach(async () => { await noWeeksFiled() })
+
+  test('a rep narrows their weeks to not submitted, submitted or paid', async ({ page, loginAs }) => {
+    const d = new Date(todayLocal() + 'T00:00:00')
+    d.setDate(d.getDate() - 14)
+    await claimedExpense('rep', d.toLocaleDateString('en-CA'), { allowance: 300 })
+    await loginAs('rep')
+    await openExpenses(page)
+    await page.getByRole('button', { name: 'Reports', exact: true }).click()
+
+    const filter = page.getByTestId('report-filter')
+    await filter.getByRole('button', { name: 'Not submitted', exact: true }).click()
+    await expect(page.getByText('Not submitted · tap to submit')).toBeVisible()
+    await filter.getByRole('button', { name: 'Paid', exact: true }).click()
+    await expect(page.getByText('No week has been paid yet.')).toBeVisible()
+    await filter.getByRole('button', { name: 'Submitted', exact: true }).click()
+    await expect(page.getByText('No week is waiting to be paid.')).toBeVisible()
+  })
+
+  test('the admin list says Submitted, Verified and Paid', async ({ page, loginAs }) => {
+    await loginAs('admin')
+    await openAdminExpenses(page)
+    const box = page.getByTestId('expenses-box')
+    for (const name of ['Submitted', 'Verified', 'Not submitted', 'Sent back', 'Paid', 'All']) {
+      await expect(box.getByRole('button', { name, exact: true })).toBeVisible()
+    }
+    await box.getByRole('button', { name: 'Verified', exact: true }).click()
+    await box.getByRole('button', { name: 'All weeks', exact: true }).click()
+    await expect(box.getByText('No verified week is waiting to be paid.')).toBeVisible()
   })
 })

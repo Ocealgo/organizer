@@ -46,7 +46,7 @@ export const PERMISSION_GROUPS: {
       { key: 'dispatch_allocations', label: 'Dispatch stock & fulfil indents', hint: 'Moves real inventory' },
       { key: 'mark_paid',            label: 'Mark allocations paid', hint: 'Money action' },
       { key: 'approve_payments',     label: 'Confirm collected payments', hint: 'Money action' },
-      { key: 'clear_expenses',       label: 'Clear expense reports', hint: 'Money action' },
+      { key: 'clear_expenses',       label: 'Verify expense reports', hint: 'Checks, sends back or passes to an admin to clear' },
       { key: 'delete_parties',       label: 'Delete parties', hint: 'Destructive' },
     ],
   },
