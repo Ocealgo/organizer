@@ -73,6 +73,29 @@ export function weekIsOpen(report: ExpenseReport | null): boolean {
   return !report || report.status === 'draft' || report.status === 'rejected'
 }
 
+/**
+ * Weeks that are over, have money in them, and have not reached a reviewer.
+ *
+ * Logging a claim never sends it anywhere; only Submit does. Reps took the
+ * first for the second — one had five weeks and ₹5,800 sitting in drafts while
+ * his manager saw nothing at all — so both sides are now told about these.
+ *
+ * `draft` only by default, which is what a manager means by "not filed". A rep
+ * also has sent-back weeks to resubmit, so `includeSentBack` adds those for the
+ * reminder that goes to them. The current week is never counted: it is still
+ * being spent, and is filed after it ends.
+ */
+export function unfiledPastWeeks(
+  reports: ExpenseReport[],
+  opts?: { includeSentBack?: boolean; today?: string },
+): ExpenseReport[] {
+  const thisWeek = weekStartOf(opts?.today ?? localDateStr())
+  return reports
+    .filter(r => r.weekStart < thisWeek && (r.totalAmount ?? 0) > 0
+      && (r.status === 'draft' || (opts?.includeSentBack && r.status === 'rejected')))
+    .sort((a, b) => a.weekStart.localeCompare(b.weekStart))
+}
+
 /** Everything the end of a day needs to know before it can propose anything. */
 export interface DayContext {
   config: ExpenseConfig

@@ -24,7 +24,7 @@ import { useAuth } from '../../context/AuthContext'
 import { can, maySignOffFor } from '../../auth/permissions'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
-import { needsMeterReason, ABOVE_METER_MIN_REASON, roundClaim } from '../../data/expenses'
+import { needsMeterReason, ABOVE_METER_MIN_REASON, roundClaim, unfiledPastWeeks } from '../../data/expenses'
 import { localDateStr, isSunday } from '../../utils/date'
 import DateInput from '../../components/DateInput'
 import WeekPicker from '../../components/WeekPicker'
@@ -619,6 +619,9 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
   const fuelRate = config.ratePerKm && config.ratePerKm > 0 ? config.ratePerKm : null
   const fuelByDistance = varForm.category === 'fuel' && fuelRate !== null
 
+  /** Past weeks still to submit, sent-back ones included — they need the same tap. */
+  const toSubmit = unfiledPastWeeks(reports, { includeSentBack: true })
+
   const STATUS_TEXT: Record<string, string> = {
     draft: 'Draft',
     submitted: 'Submitted, awaiting review',
@@ -655,9 +658,27 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
 
       <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 28 }}>
 
+        {/* Said on both tabs. A rep lands on Log, and the weeks that need
+            submitting are listed under Reports — a note only there was a note
+            the people who need it would never open. */}
+        {toSubmit.length > 0 && (
+          <div data-testid="weeks-to-submit" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <Note tone="warn">
+              {toSubmit.length === 1 ? '1 past week has' : `${toSubmit.length} past weeks have`} not
+              reached your manager. Logging an expense does not send it — open each week marked
+              “Not submitted”, scroll down and press Submit this week for review.
+            </Note>
+            {mainTab === 'log' && (
+              <div>{action(`Show ${toSubmit.length === 1 ? 'it' : 'them'}`, () => setMainTab('reports'))}</div>
+            )}
+          </div>
+        )}
+
         {/* ── REPORTS ── */}
         {mainTab === 'reports' && (() => {
-          const sorted = [...reports].sort((a, b) => b.createdAt - a.createdAt)
+          // Newest week first, by the week itself. Sorting by when the report
+          // was created put a week back-filled later above the weeks after it.
+          const sorted = [...reports].sort((a, b) => b.weekStart.localeCompare(a.weekStart))
           if (!sorted.length) return (
             <EmptyState
               title="No expense reports yet"
@@ -667,10 +688,15 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
             />
           )
           return (
+            <>
             <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
               {sorted.map(r => {
                 const rTotal = totalOf(entries.filter(e => e.reportId === r.id))
                 const needsAction = r.status === 'draft' || r.status === 'rejected'
+                const thisWeek = r.weekStart >= getWeekStart()
+                const label = r.status === 'draft'
+                  ? thisWeek ? 'This week · submit it after Sunday' : 'Not submitted · tap to submit'
+                  : STATUS_TEXT[r.status] ?? r.status
                 return (
                   <button key={r.id} className="oc-row"
                     onClick={() => { setWeekStart(r.weekStart); setViewMode('week'); setMainTab('log') }}
@@ -683,8 +709,9 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
                       <span style={{ display: 'block', fontSize: 15, fontWeight: 500, color: t.text }}>
                         {weekLabel(r.weekStart)}
                       </span>
-                      <span style={{ display: 'block', fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
-                        {STATUS_TEXT[r.status] ?? r.status}
+                      <span style={{ display: 'block', fontSize: 13, fontWeight: 400, marginTop: 3,
+                                     color: needsAction && !thisWeek && rTotal > 0 ? t.warn : t.text3 }}>
+                        {label}
                       </span>
                       {r.status === 'rejected' && (r as any).rejectNote && (
                         <span style={{ display: 'block', fontSize: 13, fontWeight: 400, color: t.warn, marginTop: 3 }}>
@@ -700,6 +727,7 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
                 )
               })}
             </div>
+            </>
           )
         })()}
 
@@ -1175,7 +1203,9 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
   const [reports, setReports] = useState<ExpenseReport[]>([])
   const [entries, setEntries] = useState<ExpenseEntry[]>([])
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [statusFilter, setStatusFilter] = useState<'submitted' | 'cleared' | 'rejected' | 'all'>('submitted')
+  const [statusFilter, setStatusFilter] = useState<'submitted' | 'draft' | 'cleared' | 'rejected' | 'all'>('submitted')
+  /** Reps already reminded from this screen, so a second tap does not send a second push. */
+  const [reminded, setReminded] = useState<Set<string>>(new Set())
   const [clearingId, setClearingId] = useState<string | null>(null)
   const [clearNote, setClearNote] = useState('')
   const [rejectingId, setRejectingId] = useState<string | null>(null)
@@ -1362,11 +1392,48 @@ This cannot be undone.`,
 
   const reportTotal = (rId: string) => totalOf(entries.filter(e => e.reportId === rId))
 
-  const byStatus = (r: ExpenseReport) =>
-    statusFilter === 'all' ? r.status !== 'draft' : r.status === statusFilter
+  /**
+   * Drafts are listed now. They used to be left out of every filter, "Everything"
+   * included, on the reasoning that a manager only reviews what was sent — and
+   * the result was a manager who could not see a single rupee of a rep who had
+   * logged five weeks and never pressed Submit, with nothing saying why. A draft
+   * still cannot be cleared; it can be seen, and chased.
+   *
+   * An empty draft is a week somebody opened and spent nothing in, and is left
+   * out: listing it would bury the ones with money in them.
+   */
+  const byStatus = (r: ExpenseReport) => {
+    if (r.status === 'draft' && reportTotal(r.id!) === 0) return false
+    return statusFilter === 'all' || r.status === statusFilter
+  }
+  /**
+   * A nudge to the rep, through the same alert that reaches their bell and
+   * their phone. Says which weeks and how much, so they can find them.
+   */
+  const remind = async (userId: string) => {
+    const theirs = unfiledPastWeeks(reports).filter(r => r.userId === userId)
+    if (theirs.length === 0) return
+    const total = theirs.reduce((n, r) => n + reportTotal(r.id!), 0)
+    try {
+      await addDoc(collection(db, 'alerts'), {
+        type: 'expense_unfiled',
+        message: `${appUser.name} is waiting for your expenses: ${theirs.length} week${theirs.length > 1 ? 's' : ''} `
+          + `(${money(total)}) not submitted yet. Open Expense reports → Reports, tap each Draft week and press Submit.`,
+        relatedId: theirs[0].id!, toUid: userId, url: '/?go=expenses',
+        read: false, createdAt: Date.now(),
+      })
+      setReminded(prev => new Set(prev).add(userId))
+    } catch (e: any) {
+      await showAlert('Could not send the reminder', e?.message ?? 'Try again.')
+    }
+  }
   const byPerson = (r: ExpenseReport) => !person || r.userId === person
   const filtered = reports.filter(r => byStatus(r) && byPerson(r)
     && (when !== 'week' || r.weekStart === pickWeek))
+  /** Past weeks with money in them that the rep has not submitted. */
+  const unfiled = unfiledPastWeeks(reports).filter(byPerson)
+  const unfiledTotal = unfiled.reduce((n, r) => n + reportTotal(r.id!), 0)
+  const unfiledElsewhere = when === 'week' ? unfiled.filter(r => r.weekStart !== pickWeek).length : 0
   /**
    * Claims awaiting review that the week picked hides. Reps file a week after
    * it ends, so "this week" is often empty while last week waits — said, so
@@ -1404,7 +1471,7 @@ This cannot be undone.`,
   const openWeek = (r: ExpenseReport) => {
     setWhen('week')
     setPickWeek(r.weekStart)
-    setStatusFilter(r.status === 'draft' ? 'all' : r.status as 'submitted' | 'cleared' | 'rejected')
+    setStatusFilter(r.status)
     setExpandedId(r.id!)
   }
 
@@ -1438,8 +1505,11 @@ This cannot be undone.`,
     submitted: 'Awaiting review',
     rejected: 'Sent back',
     cleared: 'Cleared',
-    draft: 'Draft',
+    draft: 'Not filed yet',
   }
+  /** A draft for the week still running is not late — it is filed after the week ends. */
+  const statusText = (r: ExpenseReport) =>
+    r.status === 'draft' && r.weekStart >= getWeekStart() ? 'This week · still open' : STATUS_TEXT[r.status] ?? r.status
 
   const action = (label: string, onClick: () => void, disabled?: boolean) => (
     <button className="oc-action" onClick={onClick} disabled={disabled}
@@ -1523,6 +1593,10 @@ This cannot be undone.`,
               <StatCard value={money(clearedTotal)} label="Cleared" context="Paid out so far" />
               <StatCard value={reports.filter(r => r.status === 'rejected').length} label="Sent back"
                 context="Waiting on a rep to fix" />
+              <StatCard value={money(unfiledTotal)} label="Not filed yet"
+                context={unfiled.length > 0
+                  ? `${unfiled.length} past week${unfiled.length > 1 ? 's' : ''} logged but never submitted`
+                  : 'Every past week is submitted'} />
             </StatGrid>
 
             <FilterBox title="Expense reports" testId="expenses-box"
@@ -1558,6 +1632,7 @@ This cannot be undone.`,
                 onChange={setStatusFilter}
                 options={[
                   { id: 'submitted' as const, label: 'Awaiting review' },
+                  { id: 'draft' as const, label: 'Not filed yet' },
                   { id: 'cleared' as const, label: 'Cleared' },
                   { id: 'rejected' as const, label: 'Sent back' },
                   { id: 'all' as const, label: 'Everything' },
@@ -1570,6 +1645,16 @@ This cannot be undone.`,
               <div data-testid="waiting-elsewhere" style={{ fontSize: 13, color: t.warn }}>
                 {waitingElsewhere} more awaiting review in other weeks ·{' '}
                 <button className="oc-action" onClick={() => { setWhen('all'); setStatusFilter('submitted') }}
+                  style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, color: t.accent, cursor: 'pointer' }}>
+                  Show them
+                </button>
+              </div>
+            )}
+
+            {unfiled.length > 0 && statusFilter !== 'draft' && (when !== 'week' || unfiledElsewhere > 0) && (
+              <div data-testid="unfiled-elsewhere" style={{ fontSize: 13, color: t.warn }}>
+                {unfiled.length} past week{unfiled.length > 1 ? 's' : ''} ({money(unfiledTotal)}) logged but not submitted ·{' '}
+                <button className="oc-action" onClick={() => { setWhen('all'); setStatusFilter('draft') }}
                   style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, color: t.accent, cursor: 'pointer' }}>
                   Show them
                 </button>
@@ -1624,7 +1709,9 @@ This cannot be undone.`,
                   ? `No report ${statusFilter === 'submitted' ? 'is waiting for review' : 'matches'} for ${weekLabel(pickWeek)}${person ? ' from this person' : ''}.`
                   : statusFilter === 'submitted'
                     ? 'No expense report is waiting for review.'
-                    : 'No report matches that filter.'}
+                    : statusFilter === 'draft'
+                      ? 'Every week with expenses in it has been submitted.'
+                      : 'No report matches that filter.'}
               />
             ) : (
               <ScrollList count={filtered.length} label="reports" height={760}>
@@ -1680,8 +1767,8 @@ This cannot be undone.`,
                             {money(reportTotal(r.id!))}
                           </span>
                           <span style={{ display: 'block', fontSize: 13, fontWeight: 400, marginTop: 3,
-                                         color: r.status === 'submitted' ? t.warn : t.text3 }}>
-                            {STATUS_TEXT[r.status] ?? r.status}{r.status === 'submitted' && r.reopenRequest ? ' · asks to reopen' : ''}
+                                         color: r.status === 'submitted' || statusText(r) === STATUS_TEXT.draft ? t.warn : t.text3 }}>
+                            {statusText(r)}{r.status === 'submitted' && r.reopenRequest ? ' · asks to reopen' : ''}
                           </span>
                         </span>
                       </button>
@@ -1819,6 +1906,21 @@ This cannot be undone.`,
                               {money(reportTotal(r.id!))}
                             </span>
                           </div>
+
+                          {r.status === 'draft' && (
+                            <div data-testid="unfiled-week" style={{ marginTop: 20, display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 460 }}>
+                              <Note tone={r.weekStart < getWeekStart() ? 'warn' : 'plain'}>
+                                {r.weekStart < getWeekStart()
+                                  ? `${r.userName} logged this week but has not submitted it, so it cannot be cleared yet. They open Expense reports → Reports, tap the week and press Submit.`
+                                  : `This week is still running. ${r.userName} submits it once it ends.`}
+                              </Note>
+                              {r.weekStart < getWeekStart() && (
+                                reminded.has(r.userId)
+                                  ? <div style={{ fontSize: 13, color: t.text3 }}>Reminder sent to {r.userName}.</div>
+                                  : <div>{action(`Remind ${r.userName} to submit`, () => remind(r.userId))}</div>
+                              )}
+                            </div>
+                          )}
 
                           {r.status === 'submitted' && (
                             <div style={{ marginTop: 20, display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 460 }}>

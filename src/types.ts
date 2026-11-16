@@ -542,6 +542,7 @@ export interface Alert {
     | 'new_allocation' | 'visit_log_submitted' | 'leave_requested'
     | 'leave_approved' | 'visit_share_requested' | 'expense_submitted'
     | 'duty_auto_closed' | 'party_pin_moved' | 'duty_not_started'
+    | 'expense_unfiled'
   message: string; relatedId: string; read: boolean; createdAt: number
 
   /**

@@ -153,3 +153,45 @@ test.describe('the admin list, filtered', () => {
     await expect(box.getByTestId('expense-day-e2e_rep2')).toHaveCount(0)
   })
 })
+
+test.describe('weeks logged but never submitted', () => {
+  test.beforeEach(async () => { await noWeeksFiled() })
+
+  /** A day two weeks back, so its week is over and should have been filed. */
+  const twoWeeksAgo = () => {
+    const d = new Date(todayLocal() + 'T00:00:00')
+    d.setDate(d.getDate() - 14)
+    return d.toLocaleDateString('en-CA')
+  }
+
+  test('the rep is told, on Log as well as Reports, and the home screen counts them', async ({ page, loginAs }) => {
+    await claimedExpense('rep', twoWeeksAgo(), { allowance: 300 })
+    await loginAs('rep')
+
+    await expect(page.getByRole('button', { name: /Expense reports/ })).toContainText('1 week to submit')
+    await openExpenses(page)
+    await expect(page.getByTestId('weeks-to-submit')).toContainText('1 past week has not')
+    await page.getByTestId('weeks-to-submit').getByRole('button', { name: 'Show it' }).click()
+    await expect(page.getByText('Not submitted · tap to submit')).toBeVisible()
+  })
+
+  test('the manager sees the week, cannot clear it, and can remind the rep', async ({ page, loginAs }) => {
+    await claimedExpense('rep', twoWeeksAgo(), { allowance: 300 })
+    await loginAs('admin')
+    await openAdminExpenses(page)
+
+    // Said even though the default week shows nothing for it.
+    await expect(page.getByTestId('unfiled-elsewhere')).toContainText('1 past week (₹300)')
+    await page.getByTestId('unfiled-elsewhere').getByRole('button', { name: 'Show them' }).click()
+
+    const box = page.getByTestId('expenses-box')
+    await expect(box.getByRole('button', { name: 'Not filed yet', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await box.getByText('Ravi Rep').first().click()
+    const week = box.getByTestId('unfiled-week')
+    await expect(week).toContainText('has not submitted it')
+    await expect(box.getByRole('button', { name: /^Clear/ })).toHaveCount(0)
+
+    await week.getByRole('button', { name: 'Remind Ravi Rep to submit' }).click()
+    await expect(week).toContainText('Reminder sent to Ravi Rep')
+  })
+})
