@@ -38,17 +38,46 @@ const SANDBOX = import.meta.env.VITE_USE_EMULATORS === "true";
  * These are the addresses `tests/e2e/fixtures/seed.ts` creates. They exist in
  * no other world.
  */
-const SANDBOX_LOGINS: { label: string; email: string; sub: string }[] = [
-  { label: "Manager", email: "manager@ocealgo.test", sub: "Manoj Manager" },
-  { label: "Sales officer", email: "rep@ocealgo.test", sub: "Ravi Rep" },
-  // Admins too, now the reports and permissions differ by role enough to need
-  // checking as each. The super admin exists only in the `npm run sandbox`
-  // world (scripts/sandbox.mjs), not in the e2e seed, so it is offered only there.
-  { label: "Admin", email: "admin@ocealgo.test", sub: "Asha Admin" },
-  ...(import.meta.env.VITE_SANDBOX === "true"
-    ? [{ label: "Super admin", email: "super@ocealgo.test", sub: "Sara Superadmin" }]
-    : []),
-];
+type QuickLogin = { label: string; email: string; sub: string };
+
+/**
+ * `npm run sandbox` adds more people than the e2e seed has: a second manager,
+ * and Field and Office staff (Kiran, Rahul, Divya, Anu, Nikhil come from the
+ * sandbox demo-data script, so those buttons only work once it has run).
+ * e2e builds keep the short list.
+ */
+const FULL_SANDBOX = import.meta.env.VITE_SANDBOX === "true";
+
+const SANDBOX_GROUPS: { title: string; logins: QuickLogin[] }[] = FULL_SANDBOX
+  ? [
+      { title: "Admins", logins: [
+        { label: "Admin", email: "admin@ocealgo.test", sub: "Asha Admin" },
+        { label: "Super admin", email: "super@ocealgo.test", sub: "Sara Superadmin" },
+      ] },
+      { title: "Managers", logins: [
+        { label: "Manoj Manager", email: "manager@ocealgo.test", sub: "Ravi, Arjun, Sana, Divya" },
+        { label: "Meena Manager", email: "manager2@ocealgo.test", sub: "Priya, Kiran, Anu" },
+      ] },
+      { title: "Field staff · field app", logins: [
+        { label: "Ravi Rep", email: "rep@ocealgo.test", sub: "Reports to Manoj" },
+        { label: "Priya Rep", email: "rep2@ocealgo.test", sub: "Reports to Meena" },
+        { label: "Kiran Field", email: "field1@ocealgo.test", sub: "Reports to Meena" },
+        { label: "Rahul Field", email: "field2@ocealgo.test", sub: "No manager" },
+      ] },
+      { title: "Office staff · work screen", logins: [
+        { label: "Sana Staff", email: "staff@ocealgo.test", sub: "Digital Marketing · Manoj" },
+        { label: "Divya Office", email: "office1@ocealgo.test", sub: "Graphic Designer · Manoj" },
+        { label: "Anu Accounts", email: "office2@ocealgo.test", sub: "Accountant · Meena" },
+        { label: "Nikhil Office", email: "office3@ocealgo.test", sub: "Digital Marketing · no manager" },
+      ] },
+    ]
+  : [
+      { title: "", logins: [
+        { label: "Manager", email: "manager@ocealgo.test", sub: "Manoj Manager" },
+        { label: "Field staff", email: "rep@ocealgo.test", sub: "Ravi Rep" },
+        { label: "Admin", email: "admin@ocealgo.test", sub: "Asha Admin" },
+      ] },
+    ];
 const SANDBOX_PASSWORD = "Passw0rd!";
 
 export default function LoginPage({ onSwitch, onForgot, notice }: Props) {
@@ -196,35 +225,42 @@ export default function LoginPage({ onSwitch, onForgot, notice }: Props) {
               <div style={{ marginBottom: 10 }}>
                 <Eyebrow>Sandbox · emulator only</Eyebrow>
               </div>
-              {/* Two to a row, so four still fit a phone without shrinking the text. */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
-                {SANDBOX_LOGINS.map((who) => (
-                  <button
-                    key={who.email}
-                    className="oc-action"
-                    disabled={loading}
-                    onClick={() => {
-                      // The fields are filled as well as submitted, so it is
-                      // visible afterwards which account is being used.
-                      setForm({ identifier: who.email, password: SANDBOX_PASSWORD });
-                      void handleLogin({ identifier: who.email, password: SANDBOX_PASSWORD });
-                    }}
-                    style={{
-                      flex: 1, minWidth: 0, textAlign: "left", cursor: "pointer",
-                      background: "none", border: `0.5px solid ${t.border2}`,
-                      borderRadius: 6, padding: "10px 12px", minHeight: 44,
-                      opacity: loading ? 0.5 : 1,
-                    }}
-                  >
-                    <span style={{ display: "block", fontSize: 14, fontWeight: 500, color: t.text }}>
-                      {who.label}
-                    </span>
-                    <span style={{ display: "block", fontSize: 12, fontWeight: 400, color: t.text3, marginTop: 2 }}>
-                      {who.sub}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              {SANDBOX_GROUPS.map(group => (
+                <div key={group.title || "all"} style={{ marginBottom: 14 }}>
+                  {group.title && (
+                    <div style={{ fontSize: 12, color: t.text3, marginBottom: 6 }}>{group.title}</div>
+                  )}
+                  {/* Two to a row, so they still fit a phone without shrinking the text. */}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+                    {group.logins.map((who) => (
+                    <button
+                      key={who.email}
+                      className="oc-action"
+                      disabled={loading}
+                      onClick={() => {
+                        // The fields are filled as well as submitted, so it is
+                        // visible afterwards which account is being used.
+                        setForm({ identifier: who.email, password: SANDBOX_PASSWORD });
+                        void handleLogin({ identifier: who.email, password: SANDBOX_PASSWORD });
+                      }}
+                      style={{
+                        flex: 1, minWidth: 0, textAlign: "left", cursor: "pointer",
+                        background: "none", border: `0.5px solid ${t.border2}`,
+                        borderRadius: 6, padding: "10px 12px", minHeight: 44,
+                        opacity: loading ? 0.5 : 1,
+                      }}
+                    >
+                      <span style={{ display: "block", fontSize: 14, fontWeight: 500, color: t.text }}>
+                        {who.label}
+                      </span>
+                      <span style={{ display: "block", fontSize: 12, fontWeight: 400, color: t.text3, marginTop: 2 }}>
+                        {who.sub}
+                      </span>
+                    </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
               <div style={{ fontSize: 12, color: t.text3, marginTop: 9, lineHeight: 1.5 }}>
                 Seeded accounts in the demo project. These buttons are not in a production build.
               </div>
