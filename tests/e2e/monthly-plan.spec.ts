@@ -47,7 +47,7 @@ test('an uploaded sheet is checked row by row, sent for approval, and can be sen
   await expect(preview).toContainText('No task written')
   await preview.getByRole('button', { name: 'Use these rows' }).click()
   await expect(page.getByTestId('plan-row')).toHaveCount(3)
-  await expect(page.getByText('Instagram post · 2')).toBeVisible()
+  await expect(page.getByTestId('plan-summary')).toContainText('Instagram post · 2')
 
   await page.getByRole('button', { name: 'Send for approval' }).click()
   await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -103,8 +103,21 @@ test('a repeating task fills every chosen day of the month', async ({ page, logi
   await form.getByLabel('Repeating task').fill('Stories (3 frames)')
   await form.getByLabel('Repeating line').fill('Stories')
   await form.getByRole('button', { name: `Add ${days} tasks` }).click()
-  await expect(page.getByTestId('plan-row')).toHaveCount(days)
   await expect(page.getByTestId('plan-summary')).toContainText(`Stories · ${days}`)
+
+  // A month of rows is paged, 15 at a time, and can be looked at a week at a time.
+  await expect(page.getByTestId('plan-row')).toHaveCount(15)
+  await expect(page.getByTestId('pager')).toContainText(`1–15 of ${days}`)
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(page.getByTestId('pager')).toContainText(`16–30 of ${days}`)
+  await page.getByTestId('week-tab-2').click()
+  await expect(page.getByTestId('plan-row')).toHaveCount(7)
+  await expect(page.getByTestId('pager')).toHaveCount(0)
+  // Find narrows within the week.
+  await page.getByLabel('Find a task').fill('nothing like this')
+  await expect(page.getByText('No tasks match')).toBeVisible()
+  await page.getByLabel('Find a task').fill('stories')
+  await expect(page.getByTestId('plan-row')).toHaveCount(7)
 
   // Priority is a pill: one tap moves it on.
   const pill = page.getByTestId('plan-row').first().getByTestId('priority-pill')

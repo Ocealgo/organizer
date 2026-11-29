@@ -7,6 +7,7 @@ import {
   PLAN_STATUS_LABEL, type ParsedPlan,
 } from '../../data/plans'
 import { useTasks, PRIORITY_LABEL } from '../../data/tasks'
+import { usePlanBrowse } from './PlanBrowse'
 import type { PlanRow, TaskPriority } from '../../types'
 import { PageHeader, Field, GhostButton, PrimaryButton, Note, Eyebrow, EmptyState, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
@@ -194,6 +195,8 @@ export default function MyPlan({ onBack, onOpenTasks }: { onBack: () => void; on
   const editable = !plan || plan.status === 'draft' || plan.status === 'returned'
   const lines = useMemo(() => linesFrom(rows), [rows])
   const achieved = plan ? achievedFrom(plan, tasks) : {}
+  // One week at a time, by line or a word, a page at a time: a month is long.
+  const browse = usePlanBrowse(editable ? rows : (plan?.rows ?? []), month)
   if (!appUser) return null
 
   const newKey = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
@@ -366,8 +369,13 @@ export default function MyPlan({ onBack, onOpenTasks }: { onBack: () => void; on
               <EmptyState title="No tasks planned yet"
                 body="Upload your content calendar (Week, Day, Format, Content idea) or the template, add repeating tasks such as daily stories, or add tasks one by one." />
             ) : (
-              <div data-testid="plan-rows">
-                {byWeek(rows).filter(g => g.rows.length).map(g => (
+              <div data-testid="plan-rows" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {browse.bar}
+                {browse.matching === 0 && (
+                  <div style={{ fontSize: 13, color: t.text3, padding: '8px 0' }}>No tasks match. Try another week or line.</div>
+                )}
+                <div>
+                {byWeek(browse.shown).filter(g => g.rows.length).map(g => (
                   <div key={g.w} data-testid={`plan-week-${g.w}`} style={{ marginBottom: 14 }}>
                     <div style={{ fontSize: 12, color: t.text3, padding: '6px 0' }}>
                       {weekLabel(g.w)} · {g.rows.length} task{g.rows.length === 1 ? '' : 's'}
@@ -381,6 +389,8 @@ export default function MyPlan({ onBack, onOpenTasks }: { onBack: () => void; on
                     </div>
                   </div>
                 ))}
+                </div>
+                {browse.pager}
               </div>
             )}
 
@@ -400,7 +410,8 @@ export default function MyPlan({ onBack, onOpenTasks }: { onBack: () => void; on
         {plan?.status === 'submitted' && (
           <>
             <Summary ls={plan.lines} total={plan.rows.length} />
-            {byWeek(plan.rows).filter(g => g.rows.length).map(g => (
+            {browse.bar}
+            {byWeek(browse.shown).filter(g => g.rows.length).map(g => (
               <div key={g.w}>
                 <div style={{ fontSize: 12, color: t.text3, padding: '6px 0' }}>{weekLabel(g.w)}</div>
                 {g.rows.map(r => (
@@ -412,6 +423,7 @@ export default function MyPlan({ onBack, onOpenTasks }: { onBack: () => void; on
                 ))}
               </div>
             ))}
+            {browse.pager}
           </>
         )}
       </div>

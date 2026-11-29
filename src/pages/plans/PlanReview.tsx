@@ -14,6 +14,7 @@ import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
 import PeriodPicker, { usePeriod } from '../../components/PeriodPicker'
 import TaskDetail from '../tasks/TaskDetail'
+import { usePlanBrowse } from './PlanBrowse'
 import { STATUS_LABEL, STATUS_ORDER } from '../../data/tasks'
 import type { Task } from '../../types'
 import { localDateStr, localMonthStr } from '../../utils/date'
@@ -74,6 +75,8 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
   }
   const waiting = pending.length
   const when = (at?: number) => at ? new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
+  // The plan being reviewed, a week, a line or a page at a time.
+  const reviewBrowse = usePlanBrowse(openUid ? (planOf(openUid)?.rows ?? []) : [], month)
   if (!appUser) return null
 
   const run = async (fn: () => Promise<void>) => {
@@ -93,7 +96,7 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
     if (!owner) return null
     const achieved = plan ? achievedFrom(plan, tasks) : {}
     const done = Object.values(achieved).reduce((a, b) => a + b, 0)
-    const byDay = (plan?.rows ?? []).reduce<Record<string, MonthlyPlan['rows']>>((m, r) => { (m[r.date] ||= []).push(r); return m }, {})
+    const byDay = reviewBrowse.shown.reduce<Record<string, MonthlyPlan['rows']>>((m, r) => { (m[r.date] ||= []).push(r); return m }, {})
 
     return (
       <div data-testid="plan-review" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
@@ -127,6 +130,7 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
 
               <div data-testid="plan-days">
                 <div style={{ marginBottom: 8 }}><Eyebrow>By day</Eyebrow></div>
+                <div style={{ marginBottom: 8 }}>{reviewBrowse.bar}</div>
                 {Object.keys(byDay).sort().map(d => (
                   <div key={d}>
                     <div style={{ fontSize: 12, color: t.text3, padding: '12px 0 4px' }}>{shortDay(d)}</div>
@@ -151,6 +155,7 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
                     })}
                   </div>
                 ))}
+                {reviewBrowse.pager}
               </div>
 
               {(plan.status === 'submitted' || plan.status === 'month_submitted') && (
