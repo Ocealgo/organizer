@@ -7,7 +7,7 @@ import {
   OutletType, OUTLET_TYPE_LABEL, PIN_SOURCE_LABEL, PIN_MOVE_ALERT_M,
 } from '../../types'
 import { useAuth } from '../../context/AuthContext'
-import { can } from '../../auth/permissions'
+import { can, isFieldStaff } from '../../auth/permissions'
 import { useTheme } from '../../context/ThemeContext'
 import { useStockConfig, toDisplay } from '../../hooks/useFirebase'
 import { setPartyPin, accurateEnoughForPin } from '../../data/partyPin'
@@ -298,11 +298,11 @@ export default function PartyManager({ onBack }: Props) {
           }]
         }
         await addDoc(collection(db, 'parties'), data)
-        if (appUser?.role === 'offline_sales' || appUser?.role === 'online_sales') {
+        if (appUser && isFieldStaff(appUser)) {
           await addDoc(collection(db, 'alerts'), {
             type: 'new_party',
             message: `${appUser.name} added ${form.type}: ${form.name.trim()} — needs ${toDisplay(packets, config.packetsPerCarton)}`,
-            relatedId: form.name, toRole: 'admin_group',
+            relatedId: form.name, toRole: 'admin_group', aboutUid: appUser.uid,
             read: false, createdAt: Date.now(),
           })
         }

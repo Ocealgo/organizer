@@ -21,7 +21,7 @@ import { useAuth } from "../../context/AuthContext";
 import { can, isSalesManager, mayActFor } from "../../auth/permissions";
 import { useTheme } from "../../context/ThemeContext";
 import { useConfirm } from "../../hooks/useConfirm";
-import { addSignOffAlert, useTeam } from "../../data/team";
+import { addSignOffAlert, useTeam, useCanSee } from "../../data/team";
 import { localDateStr } from "../../utils/date";
 import DateInput from "../../components/DateInput";
 import {
@@ -177,12 +177,12 @@ export default function CreditBook({ onBack, initialPartyId, focusPaymentId, sal
    *
    * "The team" is the manager's own reportees, plus anybody nobody has been
    * assigned to yet (who, until they are, any manager may act for), plus the
-   * manager's own collections. Mirrors mayActFor.
+   * manager's own collections. Never another manager's, nor their people.
    */
   const seesTeam = isSalesManager(appUser)
   const team = useTeam()
-  const inMyTeam = (uid: string) =>
-    uid === appUser?.uid || mayActFor(appUser, { uid, managerId: team.byUid.get(uid)?.managerId })
+  const sees = useCanSee(appUser, team)
+  const inMyTeam = (uid: string) => sees(uid)
 
   /** Money a person carried in — never a transfer the party made to the company. */
   const collectedByHand = (p: PaymentTransaction) =>
@@ -848,7 +848,9 @@ export default function CreditBook({ onBack, initialPartyId, focusPaymentId, sal
                               <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
                                 {p.date} · {METHOD_LABEL[p.paymentMethod]} · {COLLECTION_LABEL[p.collectionType]}
                               </div>
-                              {p.collectedByName && p.collectionType === "collected_by_salesperson" && (
+                              {/* The payment is the party's, so it stays; who carried it is
+                                  shown only when they are on this manager's team. */}
+                              {p.collectedByName && p.collectionType === "collected_by_salesperson" && sees(p.collectedBy) && (
                                 <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
                                   Collected by {p.collectedByName}
                                 </div>
@@ -873,7 +875,7 @@ export default function CreditBook({ onBack, initialPartyId, focusPaymentId, sal
                           {p.changeRequest && !cancelled && (
                             <div data-testid="payment-change-request" style={{ marginTop: 12 }}>
                               <Note tone="warn">
-                                {p.changeRequest.byName} asks to{" "}
+                                {sees(p.collectedBy) ? p.changeRequest.byName : "The collector"} asks to{" "}
                                 {p.changeRequest.kind === "remove"
                                   ? "remove this payment"
                                   : `change it to ₹${(p.changeRequest.amount ?? p.amount).toLocaleString("en-IN")}`

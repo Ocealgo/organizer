@@ -1108,6 +1108,19 @@ describe('sales manager — approving signups', () => {
     }))
   })
 
+  it('CAN approve a pending signup as Office staff', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'users', U.pend), {
+      status: 'approved', role: 'staff',
+      approvedAt: 2, approvedBy: U.mgr, approvedByName: 'manager_1',
+    }))
+  })
+
+  it('CANNOT approve a signup onto a retired role', async () => {
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'users', U.pend), {
+      status: 'approved', role: 'online_marketing',
+    }))
+  })
+
   it('CAN reject a pending signup', async () => {
     await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'users', U.pend), { status: 'rejected' }))
   })

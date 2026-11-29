@@ -691,6 +691,24 @@ export async function closeAdmin(): Promise<void> {
   if (app) await deleteApp(app)
 }
 
+/** A management alert about one person, as a rep's action would raise it. */
+export async function alertAbout(who: UserKey, message: string): Promise<void> {
+  await getFirestore(admin()).collection('alerts').add({
+    type: 'credit_settlement', message, relatedId: 'party_shop',
+    toRole: 'admin_group', aboutUid: USERS[who].uid, read: false, createdAt: testNow(),
+  })
+}
+
+/** Give somebody a job title (the designation must exist; see designation()). */
+export async function giveTitle(who: UserKey, id: string, name: string): Promise<void> {
+  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({ designationId: id, designation: name })
+}
+
+/** Put somebody on a different stored role, e.g. a retired one, for one spec. */
+export async function setRole(who: UserKey, role: string): Promise<void> {
+  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({ role })
+}
+
 /**
  * Put `who` under `manager`. The base world has no reporting lines at all, so
  * every other spec runs on "unassigned", which keeps today's behaviour.

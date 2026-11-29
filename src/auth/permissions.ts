@@ -39,7 +39,7 @@ export const PERMISSION_GROUPS: {
     items: [
       { key: 'edit_parties',         label: 'Add & edit parties' },
       { key: 'approve_leave',        label: 'Approve leave requests' },
-      { key: 'approve_sales_users',  label: 'Approve offline sales signups', hint: 'Cannot create admins or managers' },
+      { key: 'approve_sales_users',  label: 'Approve staff signups', hint: 'Field or office staff only; cannot create admins or managers' },
       { key: 'assign_work',          label: 'Plan beats & assign the week', hint: 'Advisory — never blocks a rep' },
       { key: 'manage_products',      label: 'Create & edit products' },
       { key: 'edit_stock',           label: 'Edit company stock levels' },
@@ -207,27 +207,83 @@ export function mayActFor(
 
 // ── Labels ───────────────────────────────────────────────────────────────────
 
-/** The one place role names are spelled out for the UI. */
+/**
+ * The one place role names are spelled out for the UI.
+ *
+ * Four levels are shown: Super admin, Admin, Manager, Staff. Staff come in two
+ * dashboards, Field (the field app) and Office (the work screen). The stored
+ * values are unchanged, because rules, functions, the attendance sweep and old
+ * records all read them: Manager is `sales_manager`, Staff · Field is
+ * `offline_sales`, Staff · Office is `staff`. The three retired roles read as
+ * Office, which is where they now land.
+ */
 export const ROLE_LABELS_PLAIN: Record<UserRoleKey, string> = {
   super_admin: 'Super admin',
   admin: 'Admin',
-  sales_manager: 'Sales manager',
-  offline_sales: 'Offline sales',
-  online_sales: 'Online sales',
-  offline_marketing: 'Offline marketing',
-  online_marketing: 'Online marketing',
-  staff: 'Staff',
+  sales_manager: 'Manager',
+  offline_sales: 'Staff · Field',
+  staff: 'Staff · Office',
+  online_sales: 'Staff · Office',
+  offline_marketing: 'Staff · Office',
+  online_marketing: 'Staff · Office',
 }
 
 type UserRoleKey = AppUser['role']
 
-/** Roles an admin may assign. super_admin is deliberately absent — bootstrap only. */
-export const ASSIGNABLE_ROLES: UserRoleKey[] = [
-  'admin', 'sales_manager',
-  'offline_sales', 'online_sales',
-  'offline_marketing', 'online_marketing',
-  'staff',
-]
+/**
+ * The tag shown on someone's own account: in the top bar, the field app's
+ * header and Account. Admins and super admins see their role. Everyone else
+ * sees what they do, their job title, and nothing if none is set yet; roles
+ * are an admin's concern, shown on the Team screen.
+ */
+export function accountTag(user?: AppUser | null): string {
+  if (!user) return ''
+  if (isAdminRole(user)) return ROLE_LABELS_PLAIN[user.role]
+  return user.designation ?? ''
+}
 
-/** Roles a sales manager may assign when approving a signup. */
-export const MANAGER_ASSIGNABLE_ROLES: UserRoleKey[] = ['offline_sales']
+/** Roles an admin may assign. super_admin is deliberately absent — bootstrap only. */
+export const ASSIGNABLE_ROLES: UserRoleKey[] = ['admin', 'sales_manager', 'offline_sales', 'staff']
+
+/** Roles a sales manager may assign when approving a signup: staff, either dashboard. */
+export const MANAGER_ASSIGNABLE_ROLES: UserRoleKey[] = ['offline_sales', 'staff']
+
+// ── Staff dashboards ─────────────────────────────────────────────────────────
+
+/** Staff on the field app: punch-in, beats, visits, orders. */
+export const FIELD_ROLES: UserRoleKey[] = ['offline_sales']
+
+/**
+ * Staff on the work screen. `staff` is the one to assign; the other three are
+ * retired roles kept so old accounts and records still read correctly.
+ */
+export const OFFICE_ROLES: UserRoleKey[] = ['staff', 'online_sales', 'offline_marketing', 'online_marketing']
+
+/** Retired roles: no longer offered, moved to `staff` from the Team screen. */
+export const LEGACY_ROLES: UserRoleKey[] = ['online_sales', 'offline_marketing', 'online_marketing']
+
+export type Dashboard = 'field' | 'office'
+
+export function dashboardOf(role: UserRoleKey): Dashboard | null {
+  if (FIELD_ROLES.includes(role)) return 'field'
+  if (OFFICE_ROLES.includes(role)) return 'office'
+  return null
+}
+
+export const isFieldStaff = (u?: { role: UserRoleKey } | null) => !!u && FIELD_ROLES.includes(u.role)
+export const isOfficeStaff = (u?: { role: UserRoleKey } | null) => !!u && OFFICE_ROLES.includes(u.role)
+
+/** The stored role for a level picked on the Team screen. */
+export function roleFor(level: 'admin' | 'manager' | 'staff', dashboard: Dashboard = 'field'): UserRoleKey {
+  if (level === 'admin') return 'admin'
+  if (level === 'manager') return 'sales_manager'
+  return dashboard === 'office' ? 'staff' : 'offline_sales'
+}
+
+/** The level a stored role shows as. */
+export function levelOf(role: UserRoleKey): 'super_admin' | 'admin' | 'manager' | 'staff' {
+  if (role === 'super_admin') return 'super_admin'
+  if (role === 'admin') return 'admin'
+  if (role === 'sales_manager') return 'manager'
+  return 'staff'
+}

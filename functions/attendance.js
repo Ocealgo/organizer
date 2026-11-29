@@ -42,10 +42,16 @@ const TZ = 'Asia/Kolkata'
  * A super admin can widen this in Settings if that ever changes. The default is
  * the set of people the app gives a punch-in button to.
  */
-const CAN_PUNCH_IN = ['offline_sales', 'online_sales', 'sales_manager']
+// Field staff and managers. Online sales was here, but the app never gave
+// them a punch-in screen, so the sweep marked them absent with no way to
+// comply; they are Office staff now.
+const CAN_PUNCH_IN = ['offline_sales', 'sales_manager']
 
 /** Never swept, whatever the settings say. Somebody has to be able to fix this. */
-const NEVER = ['admin', 'super_admin']
+// Office staff (and the retired roles that now land on the Office screen)
+// have no punch-in button, so an old saved Settings list naming them must
+// not mark them absent.
+const NEVER = ['admin', 'super_admin', 'staff', 'online_sales', 'offline_marketing', 'online_marketing']
 
 /** Used until a super admin says otherwise, in Settings. */
 const DEFAULTS = {
@@ -470,6 +476,7 @@ exports.closeOpenDays = onSchedule(
           + '— closed automatically, no distance claimed',
         relatedId: d.id,
         toRole: 'admin_group',
+        aboutUid: session.uid,
         read: false,
         createdAt: Date.now(),
       })

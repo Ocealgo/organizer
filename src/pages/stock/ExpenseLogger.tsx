@@ -24,7 +24,7 @@ import { useAuth } from '../../context/AuthContext'
 import { can, maySignOffFor, isAdminRole } from '../../auth/permissions'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
-import { addSignOffAlert, useTeam } from '../../data/team'
+import { addSignOffAlert, useTeam, useCanSee } from '../../data/team'
 import { needsMeterReason, ABOVE_METER_MIN_REASON, roundClaim, unfiledPastWeeks } from '../../data/expenses'
 import { localDateStr, isSunday } from '../../utils/date'
 import DateInput from '../../components/DateInput'
@@ -1225,8 +1225,8 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
   const [configForm, setConfigForm] = useState({ hq: '200', ex: '300', os: '450', ratePerKm: '' })
   const canSetRates = can(appUser, 'clear_expenses')
   const [savingConfig, setSavingConfig] = useState(false)
-  const [reports, setReports] = useState<ExpenseReport[]>([])
-  const [entries, setEntries] = useState<ExpenseEntry[]>([])
+  const [reportsRaw, setReports] = useState<ExpenseReport[]>([])
+  const [entriesRaw, setEntries] = useState<ExpenseEntry[]>([])
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<'submitted' | 'verified' | 'draft' | 'cleared' | 'rejected' | 'all'>('submitted')
   /** Who can be asked to clear a verified week: approved admins, by name. */
@@ -1243,6 +1243,14 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
   }
   /** Reps already reminded from this screen, so a second tap does not send a second push. */
   const team = useTeam()
+  // A manager sees their own team's weeks only: their reportees, staff nobody
+  // is assigned to yet, and their own. Not another manager's, nor their people.
+  const sees = useCanSee(appUser, team)
+  const reports = React.useMemo(() => reportsRaw.filter(r => sees(r.userId)), [reportsRaw, sees])
+  const entries = React.useMemo(() => {
+    const ids = new Set(reports.map(r => r.id))
+    return entriesRaw.filter(e => ids.has(e.reportId) || sees(e.userId))
+  }, [entriesRaw, reports, sees])
   const [reminded, setReminded] = useState<Set<string>>(new Set())
   const [clearingId, setClearingId] = useState<string | null>(null)
   const [clearNote, setClearNote] = useState('')

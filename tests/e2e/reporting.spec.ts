@@ -1,6 +1,7 @@
 import { test, expect, clickStable } from './fixtures/app'
 import {
   noWeeksFiled, noLeaveRecorded, claimedExpense, todayLocal, pendingLeave, reportsTo, designation,
+  alertAbout,
 } from './fixtures/seed'
 
 /**
@@ -97,7 +98,7 @@ test.describe('seeing the line', () => {
 test.describe('sign-offs follow the line', () => {
   test.beforeEach(async () => { await noWeeksFiled() })
 
-  test('a manager is not offered Verify on another manager\'s reportee', async ({ page, loginAs, asAlso }) => {
+  test('another manager\'s reportee never reaches a manager to verify', async ({ page, loginAs, asAlso }) => {
     await reportsTo('rep', 'manager')
     await claimedExpense('rep', todayLocal(), { allowance: 300 })
     await loginAs('rep')
@@ -105,14 +106,19 @@ test.describe('sign-offs follow the line', () => {
     await clickStable(page.getByRole('button', { name: 'Submit this week for review' }))
     await page.getByRole('button', { name: 'Submit', exact: true }).click()
 
-    // Meena holds clear_expenses, but Ravi reports to Manoj.
+    // Meena holds clear_expenses, but Ravi reports to Manoj: his week is not
+    // hers to see, let alone verify.
     const mgr = await asAlso('managerPlus')
     await openAdminExpenses(mgr)
     await mgr.getByTestId('expenses-box').getByRole('button', { name: 'All weeks', exact: true }).click()
-    await clickStable(mgr.getByRole('button', { name: /Ravi Rep/ }))
-    const verify = mgr.getByTestId('verify-week')
-    await expect(verify).toContainText('Ravi Rep reports to Manoj Manager')
+    await expect(mgr.getByText('Ravi Rep')).toHaveCount(0)
     await expect(mgr.getByRole('button', { name: /^Verify ₹/ })).toHaveCount(0)
+
+    // His own manager does see it.
+    const own = await asAlso('manager')
+    await openAdminExpenses(own)
+    await own.getByTestId('expenses-box').getByRole('button', { name: 'All weeks', exact: true }).click()
+    await expect(own.getByRole('button', { name: /Ravi Rep/ }).first()).toBeVisible()
   })
 
   test('a rep with no manager can still be verified by any manager with the permission', async ({ page, loginAs, asAlso }) => {
@@ -157,5 +163,53 @@ test.describe('in-house staff', () => {
     await other.getByRole('button', { name: 'Leave', exact: true }).click()
     await other.getByTestId('leave-box').getByRole('button', { name: 'A day', exact: true }).click()
     await expect(other.getByText('Sana Staff')).toHaveCount(0)
+  })
+})
+
+test.describe('a manager sees only their own team', () => {
+  test.beforeEach(async () => {
+    await noWeeksFiled()
+    // Ravi reports to Manoj, Priya to Meena; Sana has no manager yet.
+    await reportsTo('rep', 'manager')
+    await reportsTo('rep2', 'managerPlus')
+  })
+
+  test('Team lists their reportees and unassigned staff, not another manager or their people', async ({ page, loginAs, isMobile }) => {
+    await loginAs('manager')
+    await openTeam(page, isMobile)
+    await expect(page.getByTestId('user-e2e_rep')).toBeVisible()
+    await expect(page.getByTestId('user-e2e_staff')).toBeVisible()
+    await expect(page.getByTestId('user-e2e_rep2')).toHaveCount(0)
+    await expect(page.getByTestId('user-e2e_manager2')).toHaveCount(0)
+    await expect(page.getByTestId('user-e2e_admin')).toHaveCount(0)
+  })
+
+  test('an admin still sees everyone', async ({ page, loginAs, isMobile }) => {
+    await loginAs('admin')
+    await openTeam(page, isMobile)
+    for (const uid of ['e2e_rep', 'e2e_rep2', 'e2e_manager', 'e2e_manager2', 'e2e_staff']) {
+      await expect(page.getByTestId(`user-${uid}`)).toBeVisible()
+    }
+  })
+
+  test('Expenses show their own team\'s weeks only', async ({ page, loginAs }) => {
+    await claimedExpense('rep', todayLocal(), { allowance: 300 })
+    await claimedExpense('rep2', todayLocal(), { allowance: 200 })
+    await loginAs('manager')
+    await openAdminExpenses(page)
+    const box = page.getByTestId('expenses-box')
+    await box.getByRole('button', { name: 'All weeks', exact: true }).click()
+    await box.getByRole('button', { name: 'All', exact: true }).click()
+    await expect(page.getByRole('button', { name: /Ravi Rep/ }).first()).toBeVisible()
+    await expect(page.getByText('Priya Rep')).toHaveCount(0)
+  })
+
+  test('the bell tells a manager about their own team, not another manager\'s', async ({ page, loginAs }) => {
+    await alertAbout('rep', 'Ravi collected ₹500 from Anand Stores')
+    await alertAbout('rep2', 'Priya collected ₹700 from Anand Stores')
+    await loginAs('manager')
+    await page.getByRole('button', { name: /^Notifications/ }).click()
+    await expect(page.getByText('Ravi collected ₹500 from Anand Stores')).toBeVisible()
+    await expect(page.getByText('Priya collected ₹700 from Anand Stores')).toHaveCount(0)
   })
 })

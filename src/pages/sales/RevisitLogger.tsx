@@ -521,6 +521,7 @@ export default function RevisitLogger({
         read: false,
         createdAt: Date.now(),
         toRole: "admin_group",
+        aboutUid: appUser!.uid,
       });
     }
     markDone("payment_collection", {

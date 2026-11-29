@@ -89,7 +89,7 @@ const MAY_RESET = {
   ],
   // For people with no reporting manager yet. Once someone has a manager,
   // mayReset below decides instead.
-  sales_manager: ['offline_sales', 'online_sales'],
+  sales_manager: ['offline_sales', 'online_sales', 'staff'],
 }
 
 /** Roles a sales manager may reset when the person reports to them. */

@@ -5,6 +5,7 @@ import { db } from '../firebase'
 import { Alert } from '../types'
 import { useAuth } from '../context/AuthContext'
 import { isAdminRole, isManagement } from '../auth/permissions'
+import { useCanSee } from '../data/team'
 import { useTheme } from '../context/ThemeContext'
 
 export default function NotificationBell() {
@@ -15,6 +16,7 @@ export default function NotificationBell() {
   const ref = useRef<HTMLDivElement>(null)
 
   const isAdmin = isManagement(appUser)
+  const sees = useCanSee(appUser)
 
   useEffect(() => {
     // No orderBy — sort client-side to avoid index requirement
@@ -29,6 +31,8 @@ export default function NotificationBell() {
           if (a.toRole === 'everyone') return true
           // The admins' copy of something that went to one person's manager.
           if (a.toRole === 'admins') return isAdminRole(appUser)
+          // About one person: a manager hears only about their own team.
+          if (a.aboutUid && !sees(a.aboutUid)) return false
           // Everything else is company business — approvals, new accounts,
           // allocations, credit, forgotten days. This used to fall through to
           // "show it to everybody", so a rep saw every party anyone added and
@@ -41,7 +45,7 @@ export default function NotificationBell() {
         .slice(0, 20)
       setAlerts(all)
     })
-  }, [appUser?.uid, appUser?.role, isAdmin])
+  }, [appUser?.uid, appUser?.role, isAdmin, sees])
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
