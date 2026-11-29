@@ -8,6 +8,7 @@ import { monthOf, Day } from '../../attendance/attendance'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
+import { addSignOffAlert } from '../../data/team'
 import { localMonthStr, localDateStr, isSunday } from '../../utils/date'
 import DateInput from '../../components/DateInput'
 import {
@@ -107,11 +108,10 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
         status: 'pending_approval',
         auditLog: [{ action: 'leave_requested', by: appUser.uid, byName: appUser.name, at: Date.now() }],
       })
-      await addDoc(collection(db, 'alerts'), {
+      await addSignOffAlert(appUser, {
         type: 'leave_requested',
         message: `${appUser.name} requested ${type === 'full_day' ? 'a full day' : 'a half day'} off on ${leaveDate} · ${reason}`,
-        relatedId: leaveRef.id, read: false, createdAt: Date.now(),
-        toRole: 'admin_group',
+        relatedId: leaveRef.id,
       })
     } catch (e) {
       console.error('Leave request failed:', e)
@@ -144,12 +144,11 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
       }],
     })
     setRevokeFor(null); setRevokeReason('')
-    await addDoc(collection(db, 'alerts'), {
+    await addSignOffAlert(appUser, {
       type: 'leave_requested',
       message: `${appUser!.name} asked to cancel ${leave.leaveType === 'full_day' ? 'a full day' : 'a half day'} of leave on ${leave.date}`
         + (why ? ` — ${why}` : ''),
-      relatedId: leave.id!, read: false, createdAt: Date.now(),
-      toRole: 'admin_group',
+      relatedId: leave.id!,
     })
   }
 

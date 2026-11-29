@@ -148,13 +148,61 @@ export function canAny(user: AppUser | null | undefined, permissions: Permission
 export function maySignOffFor(
   user: AppUser | null | undefined,
   permission: Permission,
-  owner: { uid: string; role?: UserRoleKey },
+  owner: { uid: string; role?: UserRoleKey; managerId?: string },
 ): boolean {
   if (!user) return false
   if (isAdminRole(user)) return true
   if (!can(user, permission)) return false
   if (owner.uid === user.uid) return false
-  return !(owner.role === 'sales_manager' || owner.role === 'admin' || owner.role === 'super_admin')
+  if (owner.role === 'sales_manager' || owner.role === 'admin' || owner.role === 'super_admin') return false
+  return mayActFor(user, owner)
+}
+
+// ── Reporting lines ──────────────────────────────────────────────────────────
+
+/** Roles that may be somebody's reporting manager. */
+export const MANAGER_ROLES: UserRoleKey[] = ['sales_manager', 'admin', 'super_admin']
+
+/**
+ * Roles allowed as the named manager of a person in `role`.
+ * Admins report to nobody. A sales manager always reports to the admins as a
+ * group, so nobody is named for them either: both get an empty list.
+ */
+export function managerRolesFor(role: UserRoleKey): UserRoleKey[] {
+  if (role === 'admin' || role === 'super_admin' || role === 'sales_manager') return []
+  return MANAGER_ROLES
+}
+
+/** A sales manager reports to the admins as a group, never to one named person. */
+export function reportsToAdmins(role: UserRoleKey): boolean {
+  return role === 'sales_manager'
+}
+
+/** Is `viewer` this person's reporting manager (or an admin, who manages everyone)? */
+export function managesUid(
+  viewer: AppUser | null | undefined,
+  owner: { uid: string; managerId?: string },
+): boolean {
+  if (!viewer) return false
+  if (isAdminRole(viewer)) return true
+  return isSalesManager(viewer) && owner.managerId === viewer.uid
+}
+
+/**
+ * The reporting-line half of a sign-off. Mirrors mayActFor in firestore.rules.
+ *
+ * Admins act for everyone. Someone with a manager is acted for by that manager.
+ * Someone with no manager yet keeps today's rule, where any manager holding the
+ * permission may act. That fallback is what lets reporting lines be filled in
+ * gradually without stalling anybody's expenses or leave.
+ */
+export function mayActFor(
+  viewer: AppUser | null | undefined,
+  owner: { uid: string; managerId?: string },
+): boolean {
+  if (!viewer) return false
+  if (isAdminRole(viewer)) return true
+  return !owner.managerId || owner.managerId === viewer.uid
 }
 
 // ── Labels ───────────────────────────────────────────────────────────────────
@@ -168,6 +216,7 @@ export const ROLE_LABELS_PLAIN: Record<UserRoleKey, string> = {
   online_sales: 'Online sales',
   offline_marketing: 'Offline marketing',
   online_marketing: 'Online marketing',
+  staff: 'Staff',
 }
 
 type UserRoleKey = AppUser['role']
@@ -177,6 +226,7 @@ export const ASSIGNABLE_ROLES: UserRoleKey[] = [
   'admin', 'sales_manager',
   'offline_sales', 'online_sales',
   'offline_marketing', 'online_marketing',
+  'staff',
 ]
 
 /** Roles a sales manager may assign when approving a signup. */

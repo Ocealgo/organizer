@@ -6,6 +6,7 @@ import { LeaveRecord, AppUser, Holiday } from '../../types'
 import { useTheme } from '../../context/ThemeContext'
 import { useAuth } from '../../context/AuthContext'
 import { useConfirm } from '../../hooks/useConfirm'
+import { mayActFor } from '../../auth/permissions'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import DateInput from '../../components/DateInput'
 import DayPicker, { dayOffLabel, HolidayNote } from '../../components/DayPicker'
@@ -52,6 +53,9 @@ const longDate = (d: string) =>
   new Date(d + 'T00:00:00').toLocaleDateString('en-IN',
     { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })
 
+
+/** Everyone below management who requests leave: reps, marketing, in-house staff. */
+const LEAVE_TAKERS: AppUser['role'][] = ['offline_sales', 'online_sales', 'offline_marketing', 'online_marketing', 'staff']
 export default function LeaveTracker({ onBack }: Props) {
   const { t } = useTheme()
   /**
@@ -95,15 +99,18 @@ export default function LeaveTracker({ onBack }: Props) {
     const u2 = onSnapshot(collection(db, 'users'), snap => {
       setSalesUsers(snap.docs
         .map(d => ({ uid: d.id, ...d.data() } as AppUser))
-        .filter(u => u.status === 'approved' && (u.role === 'offline_sales' || u.role === 'online_sales'
+        .filter(u => u.status === 'approved' && (LEAVE_TAKERS.includes(u.role)
           || (u.role === 'sales_manager' && !viewerIsManager)))
+        // A sales manager decides leave for their own reportees, and for
+        // anyone nobody has been assigned to yet. Mirrors mayActFor.
+        .filter(u => !viewerIsManager || mayActFor(appUser, u))
         .sort((a, b) => a.name.localeCompare(b.name)))
     })
     const u3 = onSnapshot(query(collection(db, 'holidays'), orderBy('date')), snap => {
       setHolidays(snap.docs.map(d => ({ id: d.id, ...d.data() } as Holiday)))
     })
     return () => { u1(); u2(); u3() }
-  }, [viewerIsManager])
+  }, [viewerIsManager, appUser?.uid])
 
   const today = todayStr()
   const month = thisMonth()

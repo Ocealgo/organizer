@@ -230,6 +230,9 @@ test.describe('a manager verifies, an admin clears', () => {
     await expect(admin.getByText(/Meena Manager asked you to clear it/)).toBeVisible()
     await admin.getByRole('button', { name: 'Clear ₹300' }).click()
     await admin.getByRole('button', { name: 'Clear it', exact: true }).click()
+    // A paid week leaves the Submitted list it was cleared from; it is under Paid.
+    await admin.getByTestId('expenses-box').getByRole('button', { name: 'Paid', exact: true }).click()
+    await clickStable(admin.getByRole('button', { name: /Ravi Rep/ }))
     await expect(admin.getByText(/paid .* by Asha Admin/)).toBeVisible()
   })
 

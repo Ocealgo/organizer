@@ -10,6 +10,7 @@ import {
   PageHeader, Section, Field, Note, GhostButton, PrimaryButton, inputStyle,
 } from '../../components/ui'
 import PushSetting from '../../components/PushSetting'
+import { ROLE_LABELS_PLAIN, isAdminRole, reportsToAdmins } from '../../auth/permissions'
 
 /**
  * Your own account: the name on it, the number that recovers it, the password
@@ -168,6 +169,22 @@ export default function ProfilePage({ onBack }: Props) {
               <input type="email" value={appUser?.email ?? ''} disabled
                 style={{ ...inputStyle(t), color: t.text3 }} />
             </Field>
+            {appUser && (
+              <Field label="Role" hint="Your role, job title and manager are set by an admin.">
+                <input type="text" disabled data-testid="account-role"
+                  value={[ROLE_LABELS_PLAIN[appUser.role], appUser.designation].filter(Boolean).join(' · ')}
+                  style={{ ...inputStyle(t), color: t.text3 }} />
+              </Field>
+            )}
+            {appUser && !isAdminRole(appUser) && (
+              <Field label="Reports to">
+                <input type="text" disabled data-testid="account-reports-to"
+                  value={reportsToAdmins(appUser.role)
+                    ? 'Admins'
+                    : appUser.managerName || 'Not assigned yet'}
+                  style={{ ...inputStyle(t), color: t.text3 }} />
+              </Field>
+            )}
             {nameError && <Note tone="warn">{nameError}</Note>}
             {nameNote && <Note>{nameNote}</Note>}
             <div>

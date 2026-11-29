@@ -12,6 +12,7 @@ import {
   divideByProductAcrossDays, dayTotalsFromProducts,
 } from '../../types'
 import { useAuth } from '../../context/AuthContext'
+import { mayActFor } from '../../auth/permissions'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
 import CustomSelect from '../../components/CustomSelect'
@@ -138,7 +139,9 @@ export default function Planner({ onBack }: Props) {
     const u1 = onSnapshot(collection(db, 'users'), s =>
       setReps(s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
         .filter(u => u.status === 'approved'
-          && (u.role === 'offline_sales' || u.role === 'online_sales'))
+          && (u.role === 'offline_sales' || u.role === 'online_sales')
+          // A manager plans their own reportees and anyone not yet assigned.
+          && mayActFor(appUser, u))
         .sort((a, b) => a.name.localeCompare(b.name))))
     const u2 = onSnapshot(collection(db, 'sales_routes'), s =>
       setRoutes(s.docs.map(d => ({ id: d.id, ...d.data() } as SalesRoute))
@@ -155,7 +158,7 @@ export default function Planner({ onBack }: Props) {
         .filter(x => x.active)
         .sort((a, b) => a.name.localeCompare(b.name))))
     return () => { u1(); u2(); u3(); u4(); u5() }
-  }, [])
+  }, [appUser?.uid])
 
   useEffect(() => {
     setTargetError(null)

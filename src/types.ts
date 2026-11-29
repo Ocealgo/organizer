@@ -2,6 +2,8 @@ export type UserRole =
   | 'super_admin' | 'admin' | 'sales_manager'
   | 'offline_sales' | 'online_sales'
   | 'offline_marketing' | 'online_marketing'
+  /** In-house worker (designer, accountant, digital marketing executive…). What they do is their `designation`. */
+  | 'staff'
 
 export type AccountStatus = 'pending' | 'approved' | 'rejected' | 'deactivated'
 
@@ -34,6 +36,24 @@ export interface AppUser {
   passwordResetBy?: string; passwordResetByName?: string; passwordResetAt?: unknown
   createdAt: number; approvedAt?: number; approvedBy?: string
   permissions?: PermissionMap   // only meaningful for role === 'sales_manager'
+  /**
+   * Who this person reports to: a sales manager, admin or super admin.
+   * Admins and super admins have none. A sales manager reports to an admin.
+   * Absent means "not assigned yet", which keeps today's behaviour: any manager
+   * holding the permission may sign off for them.
+   */
+  managerId?: string; managerName?: string
+  /** Job title from the admin-managed `designations` list, name copied on. */
+  designationId?: string; designation?: string
+}
+
+/** A job title an admin defines, e.g. "Digital Marketing Executive". */
+export interface Designation {
+  id?: string
+  name: string
+  active: boolean
+  createdAt: number; createdBy: string
+  updatedAt?: number
 }
 
 export interface CheckIn {
@@ -555,7 +575,10 @@ export interface Alert {
     | 'leave_approved' | 'visit_share_requested' | 'expense_submitted'
     | 'duty_auto_closed' | 'party_pin_moved' | 'duty_not_started'
     | 'expense_unfiled' | 'expense_verified'
+    | 'team_changed'
   message: string; relatedId: string; read: boolean; createdAt: number
+  /** Where tapping it lands, e.g. `/?go=expenses`. Relative paths only. */
+  url?: string
 
   /**
    * Who this is for.
@@ -572,7 +595,12 @@ export interface Alert {
    * `everyone` exists for the day something genuinely is for all hands.
    */
   toUid?: string
-  toRole?: 'admin_group' | 'everyone'
+  /**
+   * `admins` = admins and super admins only, no sales managers. Used beside a
+   * `toUid` alert to the person's own manager, so a reportee's request reaches
+   * their manager and the admins, not every manager in the company.
+   */
+  toRole?: 'admin_group' | 'everyone' | 'admins'
 }
 
 // ── ALLOCATION ────────────────────────────────────────────────────────────────

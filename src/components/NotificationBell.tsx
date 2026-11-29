@@ -4,7 +4,7 @@ import { onSnapshot } from '../data/live'
 import { db } from '../firebase'
 import { Alert } from '../types'
 import { useAuth } from '../context/AuthContext'
-import { isManagement } from '../auth/permissions'
+import { isAdminRole, isManagement } from '../auth/permissions'
 import { useTheme } from '../context/ThemeContext'
 
 export default function NotificationBell() {
@@ -27,6 +27,8 @@ export default function NotificationBell() {
           // Genuinely for all hands. Nothing writes one yet; the door exists so
           // that the day something does, it does not need this rule changed.
           if (a.toRole === 'everyone') return true
+          // The admins' copy of something that went to one person's manager.
+          if (a.toRole === 'admins') return isAdminRole(appUser)
           // Everything else is company business — approvals, new accounts,
           // allocations, credit, forgotten days. This used to fall through to
           // "show it to everybody", so a rep saw every party anyone added and
@@ -39,7 +41,7 @@ export default function NotificationBell() {
         .slice(0, 20)
       setAlerts(all)
     })
-  }, [appUser?.uid, isAdmin])
+  }, [appUser?.uid, appUser?.role, isAdmin])
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {

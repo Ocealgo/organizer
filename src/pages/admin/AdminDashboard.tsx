@@ -47,6 +47,8 @@ import ProductManager from "../products/ProductManager";
 import { FilterBox, ScrollList } from "../../components/FilterBox";
 import LeaveTracker from "../sales/LeaveTracker";
 import CustomSelect from "../../components/CustomSelect";
+import Designations from "./Designations";
+import MyTeam from "./MyTeam";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -72,6 +74,7 @@ type SubScreen =
   | "reportsHome"
   | "opportunities"
   | "settings"
+  | "designations"
   | "beats"
   | "planner"
   | "managerLog";
@@ -1224,6 +1227,9 @@ export default function AdminDashboard() {
   if (subScreen === "managerLog")
     return <ManagerLog onBack={() => setSubScreen("reportsHome")} />;
 
+  if (subScreen === "designations")
+    return <Designations onBack={() => setSubScreen("dashboard")} />;
+
   const handleAdminMarkLeave = async (
     uid: string,
     name: string,
@@ -1430,6 +1436,16 @@ export default function AdminDashboard() {
         : `${visitsThisMonth} visits`,
       warn: todayDuty.filter((d: any) => d.status === "active").length > 0,
     },
+    // Job titles are an admin's to define, like Settings below: no
+    // permission grants them, so the filter lets them through by name.
+    ...(isAdminRole(appUser)
+      ? [{
+          name: "Job titles",
+          desc: "What your in-house team does",
+          screen: "designations" as SubScreen,
+          value: "—",
+        }]
+      : []),
     ...(appUser?.role === "super_admin"
       ? [{
           name: "Settings",
@@ -1439,7 +1455,8 @@ export default function AdminDashboard() {
         }]
       : []),
   ].filter(
-    (m) => m.screen === "settings" || can(appUser, SCREEN_PERMISSION[m.screen]),
+    (m) => m.screen === "settings" || m.screen === "designations"
+      || can(appUser, SCREEN_PERMISSION[m.screen]),
   );
 
   const allocWord = (s: string) =>
@@ -1611,6 +1628,10 @@ export default function AdminDashboard() {
             className="fade-in"
             style={{ display: "flex", flexDirection: "column", gap: 30 }}
           >
+            {/* The people who report to you. Renders nothing if nobody does. */}
+            <MyTeam todayDuty={todayDuty} outletVisits={outletVisits} leaveRecords={leaveRecords}
+              onOpenField={(uid) => { setFieldReportWho(uid); setSubScreen("field"); }} />
+
             {/* Stats */}
             <div className="oc-stats">
               {[

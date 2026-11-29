@@ -26,16 +26,30 @@ const INDIAN_MOBILE = /^[6-9]\d{9}$/
 /** Mirrors MAY_RESET in index.js, inverted: who may act on this person. */
 const MAY_RESET = {
   super_admin: ['admin', 'sales_manager', 'offline_sales', 'online_sales',
-    'offline_marketing', 'online_marketing'],
+    'offline_marketing', 'online_marketing', 'staff'],
   admin: ['sales_manager', 'offline_sales', 'online_sales',
-    'offline_marketing', 'online_marketing'],
+    'offline_marketing', 'online_marketing', 'staff'],
   sales_manager: ['offline_sales', 'online_sales'],
+}
+
+/**
+ * Who hears about a request. A sales manager: the admins, who they report to
+ * and who alone may reset them. Someone with a reporting manager: that
+ * manager, plus the admins. Someone without: management, as before.
+ * Mirrors signOffAudience in src/data/team.ts.
+ */
+function audiences(managerId, role) {
+  if (role === 'sales_manager') return [{ toRole: 'admins' }]
+  return managerId
+    ? [{ toUid: managerId }, { toRole: 'admins' }]
+    : [{ toRole: 'admin_group' }]
 }
 
 const ROLE_LABEL = {
   super_admin: 'Super admin', admin: 'Admin', sales_manager: 'Sales manager',
   offline_sales: 'Sales officer', online_sales: 'Online sales',
   offline_marketing: 'Marketing', online_marketing: 'Online marketing',
+  staff: 'Staff',
 }
 
 /** Every role permitted to reset somebody of this role. */
@@ -75,7 +89,9 @@ exports.requestPasswordReset = onCall(
       if (!existing.empty) return { ok: true }
 
       const helpers = rolesWhoCanHelp(user.role)
-      if (helpers.length === 0) return { ok: true }
+      // A staff member's manager can help them even though the role list
+      // alone would not say so.
+      if (helpers.length === 0 && !user.managerId) return { ok: true }
 
       const req = await db.collection('password_requests').add({
         uid: authUser.uid,
@@ -84,6 +100,7 @@ exports.requestPasswordReset = onCall(
         // Stored so the queue can be read without a second lookup per row, and
         // so a rules read can be scoped by it.
         helperRoles: helpers,
+        ...(user.managerId ? { managerId: user.managerId } : {}),
         status: 'open',
         requestedAt: Date.now(),
         createdAt: FieldValue.serverTimestamp(),
@@ -93,14 +110,16 @@ exports.requestPasswordReset = onCall(
       // reads it and a trigger pushes it — so this needs no delivery of its
       // own. `admin_group` covers admins and managers holding view_reports;
       // the request row itself is what scopes it exactly.
-      await db.collection('alerts').add({
-        type: 'password_reset_requested',
-        message: `${user.name || 'Somebody'} (${ROLE_LABEL[user.role] || user.role}) cannot sign in and has asked for a password reset`,
-        relatedId: req.id,
-        toRole: 'admin_group',
-        read: false,
-        createdAt: Date.now(),
-      })
+      for (const to of audiences(user.managerId, user.role)) {
+        await db.collection('alerts').add({
+          type: 'password_reset_requested',
+          message: `${user.name || 'Somebody'} (${ROLE_LABEL[user.role] || user.role}) cannot sign in and has asked for a password reset`,
+          relatedId: req.id,
+          ...to,
+          read: false,
+          createdAt: Date.now(),
+        })
+      }
 
       return { ok: true }
     } catch {
@@ -137,14 +156,16 @@ exports.resolveOpenRequests = async function (db, targetUid, handler) {
     // Tell the same audience who dealt with it, so nobody else picks up a job
     // that is finished — and mark the original read so the unread badge
     // clears rather than sitting there pointing at nothing.
-    await db.collection('alerts').add({
-      type: 'password_reset_requested',
-      message: `${handler.name} reset the password for ${req.name || 'a colleague'} — nothing more to do`,
-      relatedId: doc.id,
-      toRole: 'admin_group',
-      read: false,
-      createdAt: Date.now(),
-    })
+    for (const to of audiences(req.managerId, req.role)) {
+      await db.collection('alerts').add({
+        type: 'password_reset_requested',
+        message: `${handler.name} reset the password for ${req.name || 'a colleague'} — nothing more to do`,
+        relatedId: doc.id,
+        ...to,
+        read: false,
+        createdAt: Date.now(),
+      })
+    }
 
     const old = await db.collection('alerts')
       .where('relatedId', '==', doc.id)

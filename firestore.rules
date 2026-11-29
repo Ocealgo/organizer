@@ -89,8 +89,35 @@ service cloud.firestore {
      * only on who is asking. A sales manager clears the officers they
      * supervise; their own claims, and their peers', belong to an admin.
      */
+    function userDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    // Shares userDoc's read, and repeated reads of one path in a request are
+    // cached, so roleOf + managerOf on the same owner cost one get().
     function roleOf(uid) {
-      return get(/databases/$(database)/documents/users/$(uid)).data.role;
+      return userDoc(uid).role;
+    }
+
+    // ── Reporting lines ─────────────────────────────────────────────────────
+    // users/{uid}.managerId names the sales manager, admin or super admin the
+    // person reports to. Absent = not assigned yet.
+    function managerOf(uid) {
+      return userDoc(uid).get('managerId', null);
+    }
+
+    // Is the caller this person's reporting manager?
+    function isManagerOf(uid) {
+      return isSalesManager() && managerOf(uid) == request.auth.uid;
+    }
+
+    // The reporting-line half of every sign-off. Admins act for everyone. A
+    // person with a manager is acted for by that manager only. A person with
+    // no manager keeps the old rule (any manager holding the permission), so
+    // reporting lines can be filled in gradually without stalling anyone.
+    // Mirrors mayActFor in src/auth/permissions.ts.
+    function mayActFor(uid) {
+      return isAdmin() || managerOf(uid) == null || managerOf(uid) == request.auth.uid;
     }
 
     /**
@@ -106,7 +133,20 @@ service cloud.firestore {
       return isAdmin()
         || (hasPerm(perm)
             && ownerUid != request.auth.uid
-            && !(roleOf(ownerUid) in ['sales_manager', 'admin', 'super_admin']));
+            && !(roleOf(ownerUid) in ['sales_manager', 'admin', 'super_admin'])
+            && mayActFor(ownerUid));
+    }
+
+    // A valid reporting manager for a user whose (new) document is `d`, held
+    // at uid `uid`. Admins report to nobody, and a sales manager to the admins
+    // as a group, so neither carries a managerId. Everyone else reports to a
+    // sales manager or an admin. Never oneself.
+    function validManagerFor(uid, d) {
+      return !('managerId' in d)
+        || (!(d.role in ['admin', 'super_admin', 'sales_manager'])
+            && d.managerId != uid
+            && userDoc(d.managerId).status == 'approved'
+            && userDoc(d.managerId).role in ['sales_manager', 'admin', 'super_admin']);
     }
 
     function isMarketing() {
@@ -157,7 +197,11 @@ service cloud.firestore {
         && request.resource.data.role in [
              'offline_sales', 'online_sales',
              'offline_marketing', 'online_marketing'
-           ];
+           ]
+        // Reporting line and job title are set by whoever approves, never
+        // chosen by the person signing up.
+        && !request.resource.data.keys().hasAny(
+             ['managerId', 'managerName', 'designationId', 'designation']);
 
       // Self-service: display name and mobile number. Never role, status or
       // permissions.
@@ -190,8 +234,14 @@ service cloud.firestore {
         && resource.data.role != 'super_admin'
         && (resource.data.role != 'admin' || isSuperAdmin())
         && onlyChanged(['role', 'status', 'permissions',
-                        'approvedAt', 'approvedBy', 'approvedByName'])
-        && (request.resource.data.role != 'super_admin' || isSuperAdmin());
+                        'approvedAt', 'approvedBy', 'approvedByName',
+                        'managerId', 'managerName',
+                        'designationId', 'designation'])
+        && (request.resource.data.role != 'super_admin' || isSuperAdmin())
+        // Checked only when the line or the role moves, so a stale line (a
+        // manager since deactivated) never blocks an unrelated edit.
+        && ((isUnchanged('managerId') && isUnchanged('role'))
+            || validManagerFor(uid, request.resource.data));
 
       // Sales manager with approve_sales_users: may action a PENDING signup
       // only, only into offline_sales, and never their own account.
@@ -202,10 +252,15 @@ service cloud.firestore {
         && !isSelf(uid)
         && resource.data.status == 'pending'
         && onlyChanged(['role', 'status',
-                        'approvedAt', 'approvedBy', 'approvedByName'])
+                        'approvedAt', 'approvedBy', 'approvedByName',
+                        'managerId', 'managerName'])
         && request.resource.data.status in ['approved', 'rejected']
         && (request.resource.data.status != 'approved'
-            || request.resource.data.role == 'offline_sales');
+            || request.resource.data.role == 'offline_sales')
+        // A manager who approves someone becomes their manager, and may not
+        // hand them to anybody else.
+        && (!('managerId' in request.resource.data)
+            || request.resource.data.managerId == request.auth.uid);
 
       allow delete: if isSuperAdmin() && resource.data.role != 'super_admin';
     }
@@ -328,7 +383,14 @@ service cloud.firestore {
       // Whoever collected it may only ASK for a change (or its removal): the
       // request goes to someone who can sign off for them — a rep's to their
       // manager or an admin, a manager's to an admin — who makes the change.
-      allow update: if hasPerm('approve_payments')
+      // A manager confirms payments for their own reportees (or anyone not yet
+      // assigned a manager); see mayActFor. Their own collections stay theirs
+      // to confirm, as before.
+      allow update: if (hasPerm('approve_payments')
+            && (isAdmin()
+                || !('collectedBy' in resource.data)
+                || resource.data.collectedBy == request.auth.uid
+                || mayActFor(resource.data.collectedBy)))
         || (approved()
             && resource.data.collectedBy == request.auth.uid
             && resource.data.status != 'rejected'
@@ -713,7 +775,11 @@ service cloud.firestore {
 
       // Reps never write their own plan. A day a rep could assign themselves
       // is not a plan, it is a diary.
-      allow write: if hasPerm('assign_work');
+      // A manager plans only their own reportees (and anyone unassigned).
+      allow create, update: if hasPerm('assign_work')
+        && mayActFor(request.resource.data.uid);
+      allow delete: if hasPerm('assign_work')
+        && mayActFor(resource.data.uid);
     }
 
     // ── MONTHLY TARGETS ─────────────────────────────────────────────────────
@@ -748,9 +814,19 @@ service cloud.firestore {
       allow create, update: if hasPerm('assign_work')
         && request.resource.data.units >= 0
         && request.resource.data.uid is string
-        && request.resource.data.month is string;
+        && request.resource.data.month is string
+        && mayActFor(request.resource.data.uid);
 
-      allow delete: if hasPerm('assign_work');
+      allow delete: if hasPerm('assign_work')
+        && mayActFor(resource.data.uid);
+    }
+
+    // ── DESIGNATIONS ────────────────────────────────────────────────────────
+    // Job titles for in-house staff ("Digital Marketing Executive"). Everyone
+    // may read the list; only an admin defines it.
+    match /designations/{id} {
+      allow read: if approved();
+      allow write: if isAdmin();
     }
 
     // ── WHAT A MANAGER DID ──────────────────────────────────────────────────

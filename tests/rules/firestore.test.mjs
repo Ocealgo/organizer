@@ -1517,3 +1517,176 @@ describe('manager log change history', () => {
     await assertFails(deleteDoc(doc(asUser(U.admin), 'manager_activity_audit', 'a1')))
   })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Reporting lines. users/{uid}.managerId names who a person reports to. A
+// sales manager signs off only for their own reportees; admins for everyone;
+// a person with no manager keeps the old rule (every test above runs on a
+// world with no managers set, and is the proof that nothing moved for them).
+// ─────────────────────────────────────────────────────────────────────────────
+describe('reporting lines', () => {
+  const STAFF = 'staff_1'
+  // rep_1 reports to manager_1. rep_2 stays unassigned. staff_1 reports to manager_2.
+  const assign = () => seed(async (db) => {
+    await updateDoc(doc(db, 'users', U.rep), { managerId: U.mgr, managerName: 'manager_1' })
+    await setDoc(doc(db, 'users', STAFF), {
+      email: 'staff@ocealgo.test', name: STAFF, role: 'staff', status: 'approved',
+      createdAt: 1, managerId: U.mgrPlus, managerName: 'manager_2',
+    })
+  })
+  const report = (uid, over = {}) => ({
+    userId: uid, name: uid, weekStart: '2026-08-17',
+    total: 450, status: 'submitted', createdAt: 1, ...over,
+  })
+  const verify = (by) => ({
+    verifiedAt: 2, verifiedBy: by, verifiedByName: by,
+    clearRequest: { toUid: U.admin, toName: 'admin', byUid: by, byName: by, at: 2 },
+  })
+  const leave = (uid, over = {}) => ({
+    uid, name: uid, role: 'offline_sales', date: '2026-08-01',
+    leaveType: 'full_day', status: 'pending_approval',
+    markedAt: 1, markedBy: uid, markedByName: uid, ...over,
+  })
+
+  beforeEach(assign)
+
+  // ── setting the line ──
+  it('an admin CAN set a rep\'s manager to a sales manager', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', U.rep2),
+      { managerId: U.mgr, managerName: 'manager_1' }))
+  })
+
+  it('an admin CAN set a rep\'s manager to an admin', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', U.rep2), { managerId: U.admin2 }))
+  })
+
+  it('an admin CANNOT make a rep report to another rep', async () => {
+    await assertFails(updateDoc(doc(asUser(U.admin), 'users', U.rep2), { managerId: U.rep }))
+  })
+
+  it('an admin CANNOT make someone report to themselves', async () => {
+    await assertFails(updateDoc(doc(asUser(U.admin), 'users', U.rep2), { managerId: U.rep2 }))
+  })
+
+  it('a sales manager reports to the admins as a group, so nobody can be named for them', async () => {
+    await assertFails(updateDoc(doc(asUser(U.admin), 'users', U.mgr), { managerId: U.mgrPlus }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'users', U.mgr), { managerId: U.admin }))
+  })
+
+  it('making a rep a sales manager while they still have a named manager is refused', async () => {
+    await assertFails(updateDoc(doc(asUser(U.admin), 'users', U.rep), { role: 'sales_manager' }))
+  })
+
+  it('an admin CANNOT make someone report to a deactivated account', async () => {
+    await seed((db) => updateDoc(doc(db, 'users', U.off), { role: 'sales_manager' }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'users', U.rep2), { managerId: U.off }))
+  })
+
+  it('a stale line (manager since deactivated) does not block an unrelated admin edit', async () => {
+    await seed((db) => updateDoc(doc(db, 'users', U.mgr), { status: 'deactivated' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', U.rep), { status: 'deactivated' }))
+  })
+
+  it('promoting someone to admin while they still have a manager is refused', async () => {
+    await assertFails(updateDoc(doc(asUser(U.sa), 'users', U.rep), { role: 'admin' }))
+  })
+
+  it('an admin CAN set a designation', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', STAFF),
+      { designationId: 'd1', designation: 'Digital Marketing Executive' }))
+  })
+
+  it('a user CANNOT change their own manager or designation', async () => {
+    await assertFails(updateDoc(doc(asUser(U.rep), 'users', U.rep), { managerId: U.mgrPlus }))
+    await assertFails(updateDoc(doc(asUser(STAFF), 'users', STAFF), { designation: 'Boss' }))
+  })
+
+  it('a manager CANNOT reassign an approved rep', async () => {
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'users', U.rep), { managerId: U.mgrPlus }))
+  })
+
+  it('a signup CANNOT pick its own manager', async () => {
+    await assertFails(setDoc(doc(asUser('new_1', { email: 'n@ocealgo.test' }), 'users', 'new_1'), {
+      email: 'n@ocealgo.test', name: 'n', role: 'offline_sales', status: 'pending',
+      createdAt: 1, managerId: U.mgr,
+    }))
+  })
+
+  it('a manager approving a signup CAN become its manager, but not name another', async () => {
+    const approve = (by, managerId) => updateDoc(doc(asUser(by), 'users', U.pend), {
+      status: 'approved', role: 'offline_sales', approvedAt: 2, approvedBy: by, managerId,
+    })
+    await assertFails(approve(U.mgrPlus, U.mgr))
+    await assertSucceeds(approve(U.mgrPlus, U.mgrPlus))
+  })
+
+  // ── expenses ──
+  it('a rep\'s OWN manager CAN verify their week', async () => {
+    await seed(async (db) => {
+      await updateDoc(doc(db, 'users', U.mgr), { permissions: MGR_FULL })
+      await setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep))
+    })
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'expense_reports', 'er1'), verify(U.mgr)))
+  })
+
+  it('a DIFFERENT manager CANNOT verify that rep\'s week', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep)))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'expense_reports', 'er1'), verify(U.mgrPlus)))
+  })
+
+  it('any manager with the permission CAN still verify an unassigned rep', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep2)))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgrPlus), 'expense_reports', 'er1'), verify(U.mgrPlus)))
+  })
+
+  it('an admin CAN verify anyone\'s week regardless of manager', async () => {
+    await seed((db) => setDoc(doc(db, 'expense_reports', 'er1'), report(U.rep)))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'expense_reports', 'er1'), verify(U.admin)))
+  })
+
+  // ── leave ──
+  it('only the rep\'s own manager CAN approve their leave', async () => {
+    await seed(async (db) => {
+      await updateDoc(doc(db, 'users', U.mgr), { permissions: MGR_FULL })
+      await setDoc(doc(db, 'leave_records', 'lv1'), leave(U.rep))
+    })
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'leave_records', 'lv1'), { status: 'active' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'leave_records', 'lv1'), { status: 'active' }))
+  })
+
+  it('a staff member CAN request leave, and their manager CAN approve it', async () => {
+    await assertSucceeds(setDoc(doc(asUser(STAFF), 'leave_records', 'lv_s'),
+      leave(STAFF, { role: 'staff' })))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgrPlus), 'leave_records', 'lv_s'), { status: 'active' }))
+  })
+
+  // ── planning ──
+  it('a manager CAN plan their own reportee\'s day but NOT another manager\'s', async () => {
+    const plan = (uid) => ({ uid, date: '2026-08-03', routeId: 'r1', assignedBy: 'x', createdAt: 1 })
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'work_plans', `${U.rep}_2026-08-03`), plan(U.rep)))
+    await assertFails(setDoc(doc(asUser(U.mgrPlus), 'work_plans', `${U.rep}_2026-08-03`), plan(U.rep)))
+    await assertSucceeds(setDoc(doc(asUser(U.mgrPlus), 'work_plans', `${U.rep2}_2026-08-03`), plan(U.rep2)))
+  })
+
+  it('a manager CANNOT set a target for another manager\'s reportee', async () => {
+    const t = { uid: U.rep, month: '2026-08', units: 100, createdAt: 1 }
+    await assertFails(setDoc(doc(asUser(U.mgrPlus), 'sales_targets', `${U.rep}_2026-08`), t))
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'sales_targets', `${U.rep}_2026-08`), t))
+  })
+
+  // ── payments ──
+  it('a manager CANNOT confirm a payment collected by another manager\'s reportee', async () => {
+    const txn = { amount: 500, status: 'pending_approval', collectedBy: U.rep, partyId: 'p1', createdAt: 1 }
+    await seed((db) => setDoc(doc(db, 'payment_transactions', 't1'), txn))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'payment_transactions', 't1'), { status: 'confirmed' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'payment_transactions', 't1'), { status: 'confirmed' }))
+  })
+
+  // ── designations ──
+  it('anyone approved CAN read designations; only an admin CAN write them', async () => {
+    await seed((db) => setDoc(doc(db, 'designations', 'd1'), { name: 'Designer', active: true, createdAt: 1, createdBy: U.admin }))
+    await assertSucceeds(getDoc(doc(asUser(STAFF), 'designations', 'd1')))
+    await assertFails(setDoc(doc(asUser(U.mgrPlus), 'designations', 'd2'), { name: 'x', active: true }))
+    await assertSucceeds(setDoc(doc(asUser(U.admin), 'designations', 'd2'), { name: 'x', active: true, createdAt: 1, createdBy: U.admin }))
+  })
+})

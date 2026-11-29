@@ -32,6 +32,8 @@ const REGION = 'asia-south1'
  * explaining the difference. One definition, or the channel decides who hears.
  */
 const MANAGEMENT_ROLES = ['admin', 'super_admin', 'sales_manager']
+/** `toRole: 'admins'`. Must match isAdminRole() in src/auth/permissions.ts. */
+const ADMIN_ROLES = ['admin', 'super_admin']
 
 /**
  * Every live token for a set of users.
@@ -61,13 +63,15 @@ async function recipientsFor(db, alert) {
   // tag should reach fewer people rather than everybody. `everyone` is the
   // explicit opt-out of that.
   const wantsEveryone = alert.toRole === 'everyone'
+  // `admins`: the admins' copy of something sent to one person's own manager.
+  const roles = alert.toRole === 'admins' ? ADMIN_ROLES : MANAGEMENT_ROLES
 
   const users = await db.collection('users').where('status', '==', 'approved').get()
   const uids = []
   users.forEach(d => {
     const u = d.data()
     if (wantsEveryone) { uids.push(d.id); return }
-    if (MANAGEMENT_ROLES.includes(u.role)) uids.push(d.id)
+    if (roles.includes(u.role)) uids.push(d.id)
   })
   return uids
 }
@@ -131,6 +135,7 @@ function titleFor(alert) {
     case 'new_party': return 'New outlet'
     case 'visit_share_requested': return 'A visit to share'
     case 'visit_log_submitted': return 'Visit log submitted'
+    case 'team_changed': return 'Your team'
     default: return 'Ocealgo'
   }
 }

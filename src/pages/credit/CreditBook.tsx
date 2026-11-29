@@ -18,9 +18,10 @@ import {
   advanceHeld,
 } from "../../types";
 import { useAuth } from "../../context/AuthContext";
-import { can, isSalesManager } from "../../auth/permissions";
+import { can, isSalesManager, mayActFor } from "../../auth/permissions";
 import { useTheme } from "../../context/ThemeContext";
 import { useConfirm } from "../../hooks/useConfirm";
+import { addSignOffAlert, useTeam } from "../../data/team";
 import { localDateStr } from "../../utils/date";
 import DateInput from "../../components/DateInput";
 import {
@@ -174,16 +175,18 @@ export default function CreditBook({ onBack, initialPartyId, focusPaymentId, sal
    * what made this hard to read in the first place — a manager whose own number
    * is nearly always zero, sitting beside a figure that was not.
    *
-   * "The team" is everybody, because there are no reporting lines in the data:
-   * one sales team, no managerId on a user. The day somebody is assigned to a
-   * particular manager this needs to narrow, and the tooltip says "everybody"
-   * so nobody has read it as "mine" in the meantime.
+   * "The team" is the manager's own reportees, plus anybody nobody has been
+   * assigned to yet (who, until they are, any manager may act for), plus the
+   * manager's own collections. Mirrors mayActFor.
    */
   const seesTeam = isSalesManager(appUser)
+  const team = useTeam()
+  const inMyTeam = (uid: string) =>
+    uid === appUser?.uid || mayActFor(appUser, { uid, managerId: team.byUid.get(uid)?.managerId })
 
   /** Money a person carried in — never a transfer the party made to the company. */
   const collectedByHand = (p: PaymentTransaction) =>
-    seesTeam ? !!p.collectedBy : p.collectedBy === appUser?.uid
+    seesTeam ? !!p.collectedBy && inMyTeam(p.collectedBy) : p.collectedBy === appUser?.uid
 
   const collectedThisMonth = payments
     .filter(p => collectedByHand(p) && p.date?.startsWith(currentMonth) && p.status !== 'rejected')
@@ -340,10 +343,10 @@ export default function CreditBook({ onBack, initialPartyId, focusPaymentId, sal
             : { kind: "edit", amount: newAmount, paymentMethod: payEdit.paymentMethod, date: payEdit.date,
                 notes: payEdit.notes, reason: payEdit.reason.trim(), at: Date.now(), byName: appUser.name },
         });
-        await addDoc(collection(db, "alerts"), {
+        await addSignOffAlert(appUser, {
           type: "payment_change",
           message: `${appUser.name} asks to ${payEdit.mode === "remove" ? "remove" : "change"} the ₹${txn.amount.toLocaleString("en-IN")} payment from ${txn.partyName}: ${payEdit.reason.trim()}`,
-          relatedId: txn.id!, read: false, toRole: "admin_group", createdAt: Date.now(),
+          relatedId: txn.id!,
         });
       }
       setPayEdit(null);
@@ -986,8 +989,8 @@ export default function CreditBook({ onBack, initialPartyId, focusPaymentId, sal
                 ? `This month · ${money(ownCollectedThisMonth)} of it yours`
                 : "This month"}
               explain={seesTeam
-                ? "Money anybody in sales carried in from a shop this calendar month, you "
-                  + "included. Not what a party paid the company directly — a bank transfer is "
+                ? "Money your team carried in from a shop this calendar month: the people who "
+                  + "report to you, anyone not yet given a manager, and you. Not what a party paid the company directly — a bank transfer is "
                   + "nobody's collection. Counted from the day it was recorded, whether or not an "
                   + "admin has confirmed it yet."
                 : "Money you personally took from a shop this calendar month — not the team's, "
