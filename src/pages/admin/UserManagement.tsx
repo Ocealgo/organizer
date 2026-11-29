@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
-import { collection, doc, updateDoc, query, where } from 'firebase/firestore'
+import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { onSnapshot } from '../../data/live'
 import { db, functions } from '../../firebase'
-import { AppUser, UserRole, Permission, PermissionMap } from '../../types'
+import { AppUser, UserRole, Permission, PermissionMap, Designation } from '../../types'
+import CustomSelect from '../../components/CustomSelect'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
@@ -12,7 +13,7 @@ import { ScrollList } from '../../components/FilterBox'
 import {
   ROLE_LABELS_PLAIN, ASSIGNABLE_ROLES, MANAGER_ASSIGNABLE_ROLES,
   PERMISSION_GROUPS, DEFAULT_SALES_MANAGER_PERMISSIONS,
-  isAdminRole,
+  isAdminRole, managerRolesFor, reportsToAdmins,
 } from '../../auth/permissions'
 
 interface Props { onBack: () => void }
@@ -31,10 +32,14 @@ export default function UserManagement({ onBack }: Props) {
   const { appUser } = useAuth()
   const { t } = useTheme()
   const { modal, showConfirm, showDanger, showAlert } = useConfirm()
+  const chipStyle = useChip()
   const [users, setUsers] = useState<AppUser[]>([])
   const [requests, setRequests] = useState<PasswordRequest[]>([])
   const [tab, setTab] = useState<Tab>('pending')
   const [updating, setUpdating] = useState<string | null>(null)
+  const [designations, setDesignations] = useState<Designation[]>([])
+  /** Active tab: everyone, or only people with no reporting manager yet. */
+  const [onlyUnassigned, setOnlyUnassigned] = useState(false)
 
   // Admins manage everyone. A sales manager may only approve or reject a
   // pending signup, and only into the offline sales role — never create
@@ -45,6 +50,14 @@ export default function UserManagement({ onBack }: Props) {
   useEffect(() => {
     return onSnapshot(collection(db, 'users'), snap => {
       setUsers(snap.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser)))
+    })
+  }, [])
+
+  useEffect(() => {
+    return onSnapshot(collection(db, 'designations'), snap => {
+      setDesignations(snap.docs
+        .map(d => ({ id: d.id, ...d.data() } as Designation))
+        .sort((a, b) => a.name.localeCompare(b.name)))
     })
   }, [])
 
@@ -68,6 +81,16 @@ export default function UserManagement({ onBack }: Props) {
 
   const pending     = users.filter(u => u.status === 'pending')
   const active      = users.filter(u => u.status === 'approved' || u.status === 'rejected')
+  /** People who need a reporting manager and have none. Admins report to nobody. */
+  const needsManager = (u: AppUser) =>
+    u.status === 'approved' && !u.managerId && managerRolesFor(u.role).length > 0
+  const unassignedCount = active.filter(needsManager).length
+  const activeShown = onlyUnassigned ? active.filter(needsManager) : active
+  /** Approved people who may be somebody's manager. */
+  const managers = users.filter(u => u.status === 'approved'
+    && (u.role === 'sales_manager' || u.role === 'admin' || u.role === 'super_admin'))
+  const reporteesOf = (uid: string) =>
+    users.filter(u => u.managerId === uid && u.status !== 'deactivated')
   const deactivated = users.filter(u => u.status === 'deactivated')
 
   // Every write goes through here. Without it a rejected write fails silently
@@ -103,17 +126,23 @@ export default function UserManagement({ onBack }: Props) {
     }
   }
 
-  const approveUser = async (uid: string, role: UserRole) => {
+  const approveUser = async (uid: string, role: UserRole, managerId?: string, designationId?: string) => {
     if (!assignableRoles.includes(role)) {
       await showAlert('That role is not yours to assign', `You cannot approve someone as ${ROLE_LABELS_PLAIN[role]}.`)
       return
     }
+    // A manager who approves somebody becomes their manager. An admin picks.
+    const mgrId = viewerIsAdmin ? managerId : appUser!.uid
+    const mgr = mgrId ? users.find(u => u.uid === mgrId) : undefined
+    const des = designationId ? designations.find(d => d.id === designationId) : undefined
     await run(uid, 'approve this account', {
       status: 'approved',
       role,
       approvedAt: Date.now(),
       approvedBy: appUser!.uid,
       approvedByName: appUser!.name,
+      ...(mgr ? { managerId: mgr.uid, managerName: mgr.name } : {}),
+      ...(des ? { designationId: des.id, designation: des.name } : {}),
       // A new sales manager starts with full visibility and no money actions.
       ...(role === 'sales_manager' ? { permissions: DEFAULT_SALES_MANAGER_PERMISSIONS } : {}),
     }, role === 'sales_manager'
@@ -126,8 +155,58 @@ export default function UserManagement({ onBack }: Props) {
 
   // Deactivate instead of delete — keeps the Firebase Auth account intact
   const deactivateUser = async (uid: string, name: string) => {
-    if (!await showDanger('Deactivate this account?', `${name} will not be able to log in. You can bring them back at any time.`, 'Deactivate')) return
+    const team = reporteesOf(uid)
+    const teamNote = team.length > 0
+      ? `\n\n${team.length} ${team.length === 1 ? 'person reports' : 'people report'} to ${name}. `
+        + 'They will have no manager until you pick a new one, and until then any manager can sign off for them.'
+      : ''
+    if (!await showDanger('Deactivate this account?', `${name} will not be able to log in. You can bring them back at any time.${teamNote}`, 'Deactivate')) return
     await run(uid, 'deactivate this account', { status: 'deactivated' })
+    await releaseReportees(uid)
+  }
+
+  /**
+   * Somebody stopped being a manager: the people under them become
+   * unassigned rather than reporting to an account with no authority.
+   */
+  const releaseReportees = async (uid: string) => {
+    const team = reporteesOf(uid)
+    if (team.length === 0) return
+    try {
+      const batch = writeBatch(db)
+      team.forEach(u => batch.update(doc(db, 'users', u.uid),
+        { managerId: deleteField(), managerName: deleteField() }))
+      await batch.commit()
+    } catch (e: any) {
+      await showAlert('Could not move their team', e?.message || 'Pick a new manager for each of them by hand.')
+    }
+  }
+
+  /** Set (or clear, with '') who somebody reports to. */
+  const setManager = async (uid: string, managerId: string) => {
+    const target = users.find(u => u.uid === uid)
+    if (!target || (target.managerId ?? '') === managerId) return
+    const mgr = users.find(u => u.uid === managerId)
+    await run(uid, 'change who they report to', mgr
+      ? { managerId: mgr.uid, managerName: mgr.name }
+      : { managerId: deleteField(), managerName: deleteField() })
+    if (mgr && mgr.uid !== appUser!.uid) {
+      try {
+        await addDoc(collection(db, 'alerts'), {
+          type: 'team_changed',
+          message: `${target.name} now reports to you`,
+          relatedId: target.uid, toUid: mgr.uid, read: false, createdAt: Date.now(),
+        })
+      } catch { /* the line is set; a missed alert is not worth an error */ }
+    }
+  }
+
+  /** Set (or clear, with '') somebody's job title. */
+  const setDesignation = async (uid: string, designationId: string) => {
+    const des = designations.find(d => d.id === designationId)
+    await run(uid, 'change their job title', des
+      ? { designationId: des.id, designation: des.name }
+      : { designationId: deleteField(), designation: deleteField() })
   }
 
   const reactivateUser = async (uid: string, role: UserRole) =>
@@ -162,6 +241,9 @@ export default function UserManagement({ onBack }: Props) {
       role === 'sales_manager' && !current
         ? 'They start on the default manager permissions, which you can tune afterwards.'
         : '',
+      !(role === 'sales_manager' || role === 'admin' || role === 'super_admin') && reporteesOf(uid).length > 0
+        ? `${reporteesOf(uid).length} ${reporteesOf(uid).length === 1 ? 'person reports' : 'people report'} to them; they will have no manager until you pick a new one.`
+        : '',
     ].filter(Boolean).join(' ')
 
     const ask = (losingAuthority || gainingAdmin) ? showDanger : showConfirm
@@ -172,12 +254,20 @@ export default function UserManagement({ onBack }: Props) {
     )
     if (!ok) return
 
+    // Their reporting line has to stay valid for the new role: admins report
+    // to nobody, and a sales manager only to an admin.
+    const currentMgr = target.managerId ? users.find(u => u.uid === target.managerId) : undefined
+    const lineStillValid = !!currentMgr && managerRolesFor(role).includes(currentMgr.role)
     await run(uid, 'change this role', {
       role,
       // Seed defaults the first time someone becomes a manager; keep any
       // existing tuning if they already had a permission map.
       ...(role === 'sales_manager' && !current ? { permissions: DEFAULT_SALES_MANAGER_PERMISSIONS } : {}),
+      ...(target.managerId && !lineStillValid ? { managerId: deleteField(), managerName: deleteField() } : {}),
     })
+    // Someone who is no longer a manager of any kind keeps no team.
+    const stillManages = role === 'sales_manager' || role === 'admin' || role === 'super_admin'
+    if (!stillManages) await releaseReportees(uid)
   }
 
   const setPermission = async (uid: string, current: PermissionMap, key: Permission, value: boolean) =>
@@ -303,6 +393,7 @@ export default function UserManagement({ onBack }: Props) {
             <div className="oc-list-flush" style={{ borderBottom: `0.5px solid ${t.border}` }}>
               {pending.map(u => (
                 <PendingCard key={u.uid} user={u} updating={updating} roles={assignableRoles}
+                  viewerIsAdmin={viewerIsAdmin} managers={managers} designations={designations}
                   onApprove={approveUser} onReject={rejectUser} />
               ))}
             </div>
@@ -314,14 +405,29 @@ export default function UserManagement({ onBack }: Props) {
           active.length === 0 ? (
             <EmptyState title="No active accounts yet"
               body="Once you approve a signup, the account shows up here." />
-          ) : (
-            <ScrollList count={active.length} label="accounts" height={720}>
+          ) : (<>
+            {viewerIsAdmin && (unassignedCount > 0 || onlyUnassigned) && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 16 }}>
+                <button className="oc-action" onClick={() => setOnlyUnassigned(false)} style={chipStyle(!onlyUnassigned)}>
+                  Everyone
+                </button>
+                <button className="oc-action" onClick={() => setOnlyUnassigned(true)} style={chipStyle(onlyUnassigned)}>
+                  No manager ({unassignedCount})
+                </button>
+              </div>
+            )}
+            <ScrollList count={activeShown.length} label="accounts" height={720}>
             <div className="oc-list-flush" style={{ borderBottom: `0.5px solid ${t.border}` }}>
-              {active.map(u => (
+              {activeShown.map(u => (
                 <UserCard key={u.uid} user={u} updating={updating}
                   currentUser={appUser!}
                   viewerIsAdmin={viewerIsAdmin}
                   roles={assignableRoles}
+                  managers={managers}
+                  designations={designations}
+                  reporteeCount={reporteesOf(u.uid).length}
+                  onManagerChange={setManager}
+                  onDesignationChange={setDesignation}
                   onDeactivate={deactivateUser}
                   onResetPassword={resetPassword}
                   onRoleChange={changeRole}
@@ -330,7 +436,7 @@ export default function UserManagement({ onBack }: Props) {
               ))}
             </div>
             </ScrollList>
-          )
+          </>)
         )}
 
         {tab === 'deactivated' && (
@@ -375,10 +481,10 @@ function useChip() {
   })
 }
 
-function CardShell({ children }: { children: React.ReactNode }) {
+function CardShell({ children, testId }: { children: React.ReactNode; testId?: string }) {
   const { t } = useTheme()
   return (
-    <div style={{ borderTop: `0.5px solid ${t.border}`, padding: '18px 0' }}>{children}</div>
+    <div data-testid={testId} style={{ borderTop: `0.5px solid ${t.border}`, padding: '18px 0' }}>{children}</div>
   )
 }
 
@@ -396,18 +502,24 @@ function Identity({ user, note }: { user: AppUser; note?: string }) {
 }
 
 // ── PENDING ──────────────────────────────────────────────────────────────────
-function PendingCard({ user, updating, roles, onApprove, onReject }: {
+function PendingCard({ user, updating, roles, viewerIsAdmin, managers, designations, onApprove, onReject }: {
   user: AppUser; updating: string | null; roles: UserRole[]
-  onApprove: (uid: string, role: UserRole) => void
+  viewerIsAdmin: boolean; managers: AppUser[]; designations: Designation[]
+  onApprove: (uid: string, role: UserRole, managerId?: string, designationId?: string) => void
   onReject: (uid: string) => void
 }) {
   const { t } = useTheme()
   const chip = useChip()
   const [role, setRole] = useState<UserRole>(roles.includes('offline_sales') ? 'offline_sales' : roles[0])
+  const [managerId, setManagerId] = useState('')
+  const [designationId, setDesignationId] = useState('')
   const isUpdating = updating === user.uid
+  const managerChoices = managers.filter(m => managerRolesFor(role).includes(m.role))
+  // A manager picked for one role may not be allowed for the next.
+  const pickedManager = managerChoices.some(m => m.uid === managerId) ? managerId : ''
 
   return (
-    <CardShell>
+    <CardShell testId={`pending-${user.uid}`}>
       <Identity user={user} note="Waiting for approval" />
 
       <div style={{ marginTop: 14 }}>
@@ -427,8 +539,18 @@ function PendingCard({ user, updating, roles, onApprove, onReject }: {
         )}
       </div>
 
+      {viewerIsAdmin ? (
+        <ReportingFields role={role}
+          managerId={pickedManager} managers={managerChoices} onManager={setManagerId}
+          designationId={designationId} designations={designations} onDesignation={setDesignationId} />
+      ) : (
+        <div style={{ marginTop: 10, fontSize: 13, color: t.text3, lineHeight: 1.5 }}>
+          They will report to you.
+        </div>
+      )}
+
       <div className="oc-wrap" style={{ gap: 8, marginTop: 16 }}>
-        <GhostButton onClick={() => onApprove(user.uid, role)} disabled={isUpdating}>
+        <GhostButton onClick={() => onApprove(user.uid, role, pickedManager || undefined, designationId || undefined)} disabled={isUpdating}>
           Approve
         </GhostButton>
         <GhostButton onClick={() => onReject(user.uid)} disabled={isUpdating}>
@@ -549,9 +671,12 @@ function PermissionEditor({ user, onChange, onApplyNewDefaults }: {
 }
 
 // ── ACTIVE ───────────────────────────────────────────────────────────────────
-function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, onDeactivate, onResetPassword, onRoleChange, onPermissionChange, onApplyNewDefaults }: {
+function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers, designations, reporteeCount, onManagerChange, onDesignationChange, onDeactivate, onResetPassword, onRoleChange, onPermissionChange, onApplyNewDefaults }: {
   user: AppUser; updating: string | null; currentUser: AppUser
   viewerIsAdmin: boolean; roles: UserRole[]
+  managers: AppUser[]; designations: Designation[]; reporteeCount: number
+  onManagerChange: (uid: string, managerId: string) => void
+  onDesignationChange: (uid: string, designationId: string) => void
   onDeactivate: (uid: string, name: string) => void
   onResetPassword: (uid: string, name: string) => void
   onRoleChange: (uid: string, role: UserRole, current?: PermissionMap) => void
@@ -582,10 +707,27 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, onDeactiv
     && user.status === 'approved'
     && (viewerIsAdmin
         || (currentUser.role === 'sales_manager'
-            && (user.role === 'offline_sales' || user.role === 'online_sales')))
+            && (user.managerId
+                ? user.managerId === currentUser.uid
+                  && !['sales_manager', 'admin', 'super_admin'].includes(user.role)
+                : (user.role === 'offline_sales' || user.role === 'online_sales'))))
+
+  // Admins report to nobody; everyone else has a line (a sales manager's is
+  // fixed: the admins) and may carry a job title.
+  const canEditLine = viewerIsAdmin && canTouchTarget && user.status === 'approved'
+    && !isAdminRole(user)
+  const lineNote = [
+    user.designation,
+    reportsToAdmins(user.role)
+      ? 'Reports to admins'
+      : managerRolesFor(user.role).length > 0
+        ? (user.managerName ? `Reports to ${user.managerName}` : 'No manager yet')
+        : '',
+    reporteeCount > 0 ? `${reporteeCount} report${reporteeCount === 1 ? 's' : ''} to them` : '',
+  ].filter(Boolean).join(' · ')
 
   return (
-    <CardShell>
+    <CardShell testId={`user-${user.uid}`}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
         <Identity user={user}
           note={`${ROLE_LABELS_PLAIN[user.role]}${user.status === 'rejected' ? ' · turned down' : ''}`} />
@@ -602,6 +744,9 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, onDeactiv
           )}
         </div>
       </div>
+      {lineNote && (
+        <div style={{ fontSize: 13, color: t.text3, marginTop: 6 }}>{lineNote}</div>
+      )}
       {user.mustChangePassword && (
         <div style={{ fontSize: 13, color: t.text3, marginTop: 10 }}>
           Password was reset{user.passwordResetByName ? ` by ${user.passwordResetByName}` : ''}.
@@ -624,6 +769,15 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, onDeactiv
         </div>
       )}
 
+      {canEditLine && (
+        <ReportingFields role={user.role}
+          managerId={user.managerId ?? ''}
+          managers={managers.filter(m => m.uid !== user.uid && managerRolesFor(user.role).includes(m.role))}
+          onManager={id => onManagerChange(user.uid, id)}
+          designationId={user.designationId ?? ''} designations={designations}
+          onDesignation={id => onDesignationChange(user.uid, id)} />
+      )}
+
       {isSuper && (
         <div style={{ fontSize: 13, color: t.text3, marginTop: 10 }}>
           The super admin account cannot be changed from here.
@@ -642,6 +796,53 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, onDeactiv
           onApplyNewDefaults={onApplyNewDefaults} />
       )}
     </CardShell>
+  )
+}
+
+// ── REPORTING LINE ───────────────────────────────────────────────────────────
+/** "Reports to" and "Job title" pickers, shared by the pending and active cards. */
+function ReportingFields({ role, managerId, managers, onManager, designationId, designations, onDesignation }: {
+  role: UserRole
+  managerId: string; managers: AppUser[]; onManager: (uid: string) => void
+  designationId: string; designations: Designation[]; onDesignation: (id: string) => void
+}) {
+  const { t } = useTheme()
+  if (role === 'admin' || role === 'super_admin') return null
+  const desChoices = designations.filter(d => d.active || d.id === designationId)
+  return (
+    <div style={{ marginTop: 14, display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+      <div data-testid="reports-to">
+        <div style={{ marginBottom: 8 }}><Eyebrow>Reports to</Eyebrow></div>
+        {reportsToAdmins(role) ? (
+          // Fixed for a sales manager: there is nobody to pick.
+          <div style={{ fontSize: 14, color: t.text2, padding: '12px 0', lineHeight: 1.5 }}>
+            Admins
+          </div>
+        ) : (
+          <CustomSelect value={managerId} onChange={onManager} placeholder="No manager yet"
+            options={[
+              { value: '', label: 'No manager yet' },
+              ...managers
+                .slice().sort((a, b) => a.name.localeCompare(b.name))
+                .map(m => ({ value: m.uid, label: m.name, sub: ROLE_LABELS_PLAIN[m.role] })),
+            ]} />
+        )}
+      </div>
+      <div data-testid="job-title">
+        <div style={{ marginBottom: 8 }}><Eyebrow>Job title</Eyebrow></div>
+        {desChoices.length === 0 ? (
+          <div style={{ fontSize: 13, color: t.text3, lineHeight: 1.5 }}>
+            No job titles yet. Add them under Job titles on the dashboard.
+          </div>
+        ) : (
+          <CustomSelect value={designationId} onChange={onDesignation} placeholder="None"
+            options={[
+              { value: '', label: 'None' },
+              ...desChoices.map(d => ({ value: d.id!, label: d.name })),
+            ]} />
+        )}
+      </div>
+    </div>
   )
 }
 

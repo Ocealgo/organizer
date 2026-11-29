@@ -48,6 +48,8 @@ export const USERS = {
   /** A manager with every permission, including the money actions. */
   managerPlus: { uid: 'e2e_manager2', email: 'manager2@ocealgo.test', phone: '9800000005', name: 'Meena Manager', role: 'sales_manager' },
   pending: { uid: 'e2e_pending',  email: 'pending@ocealgo.test',  phone: '9800000006', name: 'Pending Person', role: 'offline_sales' },
+  /** In-house worker. No manager and no job title in the base world. */
+  staff:   { uid: 'e2e_staff',    email: 'staff@ocealgo.test',    phone: '9800000009', name: 'Sana Staff',    role: 'staff' },
 } as const
 
 /** No account uses this one. For proving the unknown-number path. */
@@ -213,9 +215,20 @@ export async function claimedExpense(
   const db = getFirestore(admin())
   const report = db.collection('expense_reports').doc()
   const total = (lines.allowance ?? 0) + (lines.fuel ?? 0)
+  // The week the app files it under: Monday to Sunday, the way getWeekStart in
+  // ExpenseLogger reckons it. This used to write the claim's own date as the
+  // week start, which the rep's screen only matched when the suite ran on a
+  // Monday; every other day the seeded claim was invisible.
+  const d = new Date(date + 'T00:00:00')
+  const mon = new Date(d)
+  mon.setDate(d.getDate() - (d.getDay() === 0 ? 6 : d.getDay() - 1))
+  const sun = new Date(mon)
+  sun.setDate(mon.getDate() + 6)
+  const ymd = (x: Date) =>
+    `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`
   await report.set({
     userId: u.uid, userName: u.name, userRole: u.role,
-    weekStart: date, weekEnd: date, status: 'draft', totalAmount: total, createdAt: testNow(),
+    weekStart: ymd(mon), weekEnd: ymd(sun), status: 'draft', totalAmount: total, createdAt: testNow(),
   })
   if (lines.allowance) {
     await db.collection('expense_entries').add({
@@ -676,6 +689,24 @@ export async function seedWorld(): Promise<void> {
 export async function closeAdmin(): Promise<void> {
   const app = getApps()[0]
   if (app) await deleteApp(app)
+}
+
+/**
+ * Put `who` under `manager`. The base world has no reporting lines at all, so
+ * every other spec runs on "unassigned", which keeps today's behaviour.
+ */
+export async function reportsTo(who: UserKey, manager: UserKey): Promise<void> {
+  const m = USERS[manager]
+  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({
+    managerId: m.uid, managerName: m.name,
+  })
+}
+
+/** A job title on the admin-managed list. */
+export async function designation(id: string, name: string): Promise<void> {
+  await getFirestore(admin()).doc(`designations/${id}`).set({
+    name, active: true, createdAt: testNow(), createdBy: USERS.admin.uid,
+  })
 }
 
 /** A leave a rep asked for that nobody has decided on yet. */

@@ -24,6 +24,7 @@ import { useAuth } from '../../context/AuthContext'
 import { can, maySignOffFor, isAdminRole } from '../../auth/permissions'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
+import { addSignOffAlert, useTeam } from '../../data/team'
 import { needsMeterReason, ABOVE_METER_MIN_REASON, roundClaim, unfiledPastWeeks } from '../../data/expenses'
 import { localDateStr, isSunday } from '../../utils/date'
 import DateInput from '../../components/DateInput'
@@ -490,10 +491,10 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
       await updateDoc(doc(db, 'expense_reports', rpt.id!), {
         status: 'submitted', totalAmount: 0, nilReturn: true, submittedAt: Date.now(),
       })
-      await addDoc(collection(db, 'alerts'), {
+      await addSignOffAlert(appUser, {
         type: 'expense_submitted',
         message: `${appUser.name} declared nothing to claim for ${weekLabel(activeWeekStart)}`,
-        relatedId: rpt.id!, read: false, toRole: 'admin_group', createdAt: Date.now(),
+        relatedId: rpt.id!,
       })
     } finally { setSubmitting(false) }
   }
@@ -507,10 +508,10 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
       await updateDoc(doc(db, 'expense_reports', report.id!), {
         status: 'submitted', totalAmount: total, nilReturn: false, submittedAt: Date.now(),
       })
-      await addDoc(collection(db, 'alerts'), {
+      await addSignOffAlert(appUser, {
         type: 'expense_submitted',
         message: `${appUser.name} submitted expenses for ${weekLabel(activeWeekStart)} — ₹${total.toLocaleString('en-IN')}`,
-        relatedId: report.id!, read: false, toRole: 'admin_group', createdAt: Date.now(),
+        relatedId: report.id!,
       })
     } finally { setSubmitting(false) }
   }
@@ -604,10 +605,10 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
       await updateDoc(doc(db, 'expense_reports', report.id!), {
         reopenRequest: { reason: reopenReason.trim(), at: Date.now(), byName: appUser.name },
       })
-      await addDoc(collection(db, 'alerts'), {
+      await addSignOffAlert(appUser, {
         type: 'expense_submitted',
         message: `${appUser.name} asks to reopen expenses for ${weekLabel(report.weekStart)}: ${reopenReason.trim()}`,
-        relatedId: report.id!, read: false, toRole: 'admin_group', createdAt: Date.now(),
+        relatedId: report.id!,
       })
       setReopenReason('')
     } finally { setAskingReopen(false) }
@@ -1241,6 +1242,7 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
     verifyNote: deleteField(), clearRequest: deleteField(),
   }
   /** Reps already reminded from this screen, so a second tap does not send a second push. */
+  const team = useTeam()
   const [reminded, setReminded] = useState<Set<string>>(new Set())
   const [clearingId, setClearingId] = useState<string | null>(null)
   const [clearNote, setClearNote] = useState('')
@@ -1323,7 +1325,7 @@ function AdminView({ onBack, appUser, onViewVisitLog }: { onBack: () => void; ap
       await showAlert('Not allowed', 'Clearing an expense report needs the “Verify expense reports” permission.')
       return
     }
-    if (!maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole })) {
+    if (!maySignOffFor(appUser, 'clear_expenses', ownerOf(r))) {
       await showAlert(
         'An admin has to clear this one',
         r.userId === appUser.uid
@@ -1377,7 +1379,7 @@ This cannot be undone.`,
     }
     // Sending back is the same authority as clearing — it decides whether
     // somebody gets paid this week — so it answers to the same question.
-    if (!maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole })) {
+    if (!maySignOffFor(appUser, 'clear_expenses', ownerOf(r))) {
       await showAlert(
         'An admin has to handle this one',
         r.userId === appUser.uid
@@ -1411,7 +1413,7 @@ This cannot be undone.`,
       await showAlert('Not allowed', 'Reopening a week needs the “Verify expense reports” permission. An admin can reopen it, or turn the permission on for you under Team → Show permissions.')
       return
     }
-    if (!maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole })) {
+    if (!maySignOffFor(appUser, 'clear_expenses', ownerOf(r))) {
       await showAlert('An admin has to handle this one',
         r.userId === appUser.uid
           ? 'You cannot reopen your own claim.'
@@ -1451,6 +1453,10 @@ This cannot be undone.`,
    * of the same admin or a different one, is the same call.
    */
   /** The pick, else whoever was asked last time, else the only admin there is. */
+  /** Whose week this is, with their reporting line, for the sign-off checks. */
+  const ownerOf = (r: ExpenseReport) =>
+    ({ uid: r.userId, role: r.userRole, managerId: team.byUid.get(r.userId)?.managerId })
+
   const chosenAdmin = (r: ExpenseReport) =>
     verifyTo || r.clearRequest?.toUid || (admins.length === 1 ? admins[0].uid : '')
 
@@ -1462,13 +1468,17 @@ This cannot be undone.`,
    * permission was shown about an ordinary rep, and rightly found baffling.
    */
   const whyCannotSignOff = (r: ExpenseReport): string | null => {
-    if (maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole })) return null
+    if (maySignOffFor(appUser, 'clear_expenses', ownerOf(r))) return null
     if (r.userId === appUser.uid) return 'This is your own claim, so an admin checks and clears it.'
     if (!can(appUser, 'clear_expenses')) {
       return 'You do not have the "Verify expense reports" permission, so an admin checks and clears this week. '
         + 'An admin can turn it on for you under Team → Active → your name → Show permissions.'
     }
-    return `${r.userName} is a manager too, and one manager's claim is checked by an admin, not by another manager.`
+    if (r.userRole === 'sales_manager' || r.userRole === 'admin' || r.userRole === 'super_admin') {
+      return `${r.userName} is a manager too, and one manager's claim is checked by an admin, not by another manager.`
+    }
+    const owner = team.byUid.get(r.userId)
+    return `${r.userName} reports to ${owner?.managerName || 'another manager'}, so they or an admin check this week.`
   }
 
   const handleVerify = async (r: ExpenseReport) => {
@@ -2069,7 +2079,7 @@ This cannot be undone.`,
                                   <Note tone="warn">
                                     {r.userName} asks to reopen this week: {r.reopenRequest.reason}
                                   </Note>
-                                  {!maySignOffFor(appUser, 'clear_expenses', { uid: r.userId, role: r.userRole }) ? (
+                                  {!maySignOffFor(appUser, 'clear_expenses', ownerOf(r)) ? (
                                     <div style={{ fontSize: 13, color: t.text3 }}>
                                       {can(appUser, 'clear_expenses')
                                         ? `${r.userName} is a manager too, so an admin decides this, not another manager.`

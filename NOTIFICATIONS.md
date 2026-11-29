@@ -30,6 +30,7 @@ An alert carries **at most one** of these:
 |---|---|---|
 | `toUid: "<uid>"` | that one person | anything about *your* record — your leave, your expenses, a colleague sharing a visit with you |
 | `toRole: "admin_group"` | admin, super admin, **every** sales manager | company business — approvals, money, exceptions |
+| `toRole: "admins"` | admin and super admin only | the admins' copy of a request sent to one person's own reporting manager (see below) |
 | `toRole: "everyone"` | every approved account | nothing yet. The door exists so that the day something is genuinely for all hands, no rule has to change |
 | *(neither)* | **admin, super admin, sales manager** | see below |
 
@@ -71,6 +72,19 @@ own reminder locally and does not use push at all.
 | `expense_submitted` | *Your expenses for w/c 8 Sep were sent back: bill missing. Please edit and submit again.* | the person who claimed | an admin rejects a week — `ExpenseLogger.tsx` |
 | `visit_share_requested` | *Ravi shared Anand Stores' visit log with you for 12 Sep* | the colleague named | a rep shares a visit — `VisitLogger.tsx` |
 | `visit_share_requested` | *Ravi edited a shared visit entry for Anand Stores* | the sharing partner | a shared entry is edited or deleted — `VisitLogger.tsx` |
+
+### Requests that follow the reporting line
+
+A request someone files for sign-off (leave, an expense week, a nil return, a
+reopen request, a payment change, a password reset) goes to **their own
+manager** (`toUid: managerId`) **plus the admins** (`toRole: "admins"`) when
+they have a reporting manager — two documents, written by `addSignOffAlert` in
+`src/data/team.ts`. Someone with no manager yet gets the single `admin_group`
+alert below, as before.
+
+| Type | Message | Goes to | Raised when |
+|---|---|---|---|
+| `team_changed` | *Ravi now reports to you* | the new manager | an admin sets somebody's "Reports to" in Team — `UserManagement.tsx` |
 
 ### Sent to management (`toRole: "admin_group"`)
 

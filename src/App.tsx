@@ -17,6 +17,7 @@ import SalesView from "./pages/sales/SalesView";
 import MarketingView from "./pages/marketing/MarketingView";
 import OnlineMarketingView from "./pages/marketing/OnlineMarketingView";
 import AdminDashboard from "./pages/admin/AdminDashboard";
+import WorkView from "./pages/staff/WorkView";
 import UserManagement from "./pages/admin/UserManagement";
 import NotificationBell from "./components/NotificationBell";
 import ListenerErrors from "./components/ListenerErrors";
@@ -256,8 +257,13 @@ function AppContent() {
               <ManagerModeSwitch value={managerMode} onChange={setManagerMode} />
             )}
             {(isSales || isManagerInField) && <SalesView name={appUser.name} />}
-            {appUser.role === "offline_marketing" && <MarketingView />}
-            {appUser.role === "online_marketing" && <OnlineMarketingView />}
+            {appUser.role === "offline_marketing" && (
+              <WorkView primary={{ title: "Marketing plan", desc: "Planned activity in the field", node: <MarketingView /> }} />
+            )}
+            {appUser.role === "online_marketing" && (
+              <WorkView primary={{ title: "Content calendar", desc: "This month's posts and their status", node: <OnlineMarketingView /> }} />
+            )}
+            {appUser.role === "staff" && <WorkView />}
             {management && !isManagerInField && <AdminDashboard />}
           </>
         )}

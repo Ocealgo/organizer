@@ -79,13 +79,39 @@ const MAY_RESET = {
     'admin', 'sales_manager',
     'offline_sales', 'online_sales',
     'offline_marketing', 'online_marketing',
+    'staff',
   ],
   admin: [
     'sales_manager',
     'offline_sales', 'online_sales',
     'offline_marketing', 'online_marketing',
+    'staff',
   ],
+  // For people with no reporting manager yet. Once someone has a manager,
+  // mayReset below decides instead.
   sales_manager: ['offline_sales', 'online_sales'],
+}
+
+/** Roles a sales manager may reset when the person reports to them. */
+const MANAGER_MAY_RESET_REPORTEE = [
+  'offline_sales', 'online_sales',
+  'offline_marketing', 'online_marketing',
+  'staff',
+]
+
+/**
+ * May `caller` (uid `callerUid`) reset `target`'s password?
+ *
+ * Admins: by role, as before. A sales manager: their own reportees of any
+ * non-management role; for someone with no manager yet, the old role list;
+ * never somebody who reports to another manager.
+ */
+function mayReset(caller, callerUid, target) {
+  if (caller.role !== 'sales_manager') return (MAY_RESET[caller.role] ?? []).includes(target.role)
+  if (target.managerId) {
+    return target.managerId === callerUid && MANAGER_MAY_RESET_REPORTEE.includes(target.role)
+  }
+  return MAY_RESET.sales_manager.includes(target.role)
 }
 
 /**
@@ -137,8 +163,7 @@ exports.adminResetPassword = onCall(
     if (caller.status !== 'approved') {
       throw new HttpsError('permission-denied', 'Not allowed.')
     }
-    const allowed = MAY_RESET[caller.role] ?? []
-    if (!allowed.includes(target.role)) {
+    if (!mayReset(caller, callerUid, target)) {
       throw new HttpsError('permission-denied',
         'Your role cannot reset that account\'s password.')
     }
