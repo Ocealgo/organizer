@@ -877,20 +877,99 @@ service cloud.firestore {
       return isAdmin() || (approved() && request.auth.uid in t.data.viewerUids);
     }
 
+    // ── MONTHLY PLANS ───────────────────────────────────────────────────────
+    // monthly_plans/{uid_YYYY-MM}. The worker builds and submits it; their
+    // manager (or, for someone with no manager, any manager) or an admin
+    // approves it, sends it back, and at month end closes it. Never yourself.
+    function mayReviewPlan(uid) {
+      return uid != request.auth.uid
+        && (isAdmin()
+            || (isSalesManager()
+                && (managerOf(uid) == request.auth.uid
+                    || (managerOf(uid) == null
+                        && !(roleOf(uid) in ['sales_manager', 'admin', 'super_admin'])))));
+    }
+
+    function planTaskOk(d) {
+      return d.planId is string
+        && getAfter(/databases/$(database)/documents/monthly_plans/$(d.planId)).data.status in ['approved', 'month_submitted']
+        && getAfter(/databases/$(database)/documents/monthly_plans/$(d.planId)).data.uid == d.assigneeUid
+        && mayReviewPlan(d.assigneeUid);
+    }
+
+    match /monthly_plans/{id} {
+      // A worker asking for their own month that does not exist yet reads
+      // nothing, rather than being refused (same idea as work_plans).
+      allow read: if isAdmin()
+        || (resource == null && id.matches(request.auth.uid + '_.*'))
+        || (resource != null && approved()
+            && (resource.data.uid == request.auth.uid
+                || resource.data.managerId == request.auth.uid
+                || (resource.data.managerId == null && isSalesManager())));
+
+      allow create: if approved()
+        && !isFieldRole(userData().role)
+        && request.resource.data.uid == request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.month
+        && request.resource.data.status == 'draft'
+        && request.resource.data.managerId == managerOf(request.auth.uid)
+        && request.resource.data.rows is list;
+
+      // The worker: edit and submit while it is theirs to change; submit the
+      // month once it is approved. Never approve, return or close.
+      allow update: if approved()
+        && resource.data.uid == request.auth.uid
+        && ((resource.data.status in ['draft', 'returned']
+             && request.resource.data.status in ['draft', 'submitted']
+             && onlyChanged(['rows', 'lines', 'status', 'submittedAt', 'updatedAt', 'managerId'])
+             && request.resource.data.managerId == managerOf(request.auth.uid))
+            || (resource.data.status == 'approved'
+                && request.resource.data.status == 'month_submitted'
+                && onlyChanged(['status', 'monthSubmittedAt', 'updatedAt'])));
+
+      // The reviewer: may tidy the rows while deciding, approve or send back a
+      // submitted plan, and close or send back a submitted month. An admin may
+      // also reopen a closed month.
+      allow update: if approved()
+        && mayReviewPlan(resource.data.uid)
+        && isUnchanged('uid') && isUnchanged('month') && isUnchanged('createdAt')
+        && ((resource.data.status == 'submitted'
+             && request.resource.data.status in ['submitted', 'approved', 'returned'])
+            || (resource.data.status == 'month_submitted'
+                && request.resource.data.status in ['closed', 'approved'])
+            || (resource.data.status == 'closed' && isAdmin()
+                && request.resource.data.status == 'approved'));
+
+      allow delete: if isAdmin()
+        || (resource.data.uid == request.auth.uid && resource.data.status == 'draft');
+
+      match /history/{h} {
+        allow read: if isAdmin()
+          || get(/databases/$(database)/documents/monthly_plans/$(id)).data.uid == request.auth.uid
+          || mayReviewPlan(get(/databases/$(database)/documents/monthly_plans/$(id)).data.uid);
+        allow create: if request.resource.data.by == request.auth.uid
+          && (getAfter(/databases/$(database)/documents/monthly_plans/$(id)).data.uid == request.auth.uid
+              || mayReviewPlan(getAfter(/databases/$(database)/documents/monthly_plans/$(id)).data.uid));
+        allow update, delete: if false;
+      }
+    }
+
     match /tasks/{id} {
       allow read: if isAdmin()
         || (approved() && request.auth.uid in resource.data.viewerUids);
 
-      // Hand-made tasks only for now; ones made from a monthly plan arrive
-      // with that feature, so planId cannot be set yet.
+      // Hand-made, or made by approving a monthly plan. A plan task must point
+      // at an approved plan belonging to its assignee, created by someone who
+      // may review that plan, so nobody can forge work into a person's month.
       allow create: if approved()
         && !isFieldRole(userData().role)
         && request.resource.data.reporterUid == request.auth.uid
         && taskShapeOk(request.resource.data)
         && request.resource.data.commentCount == 0
-        && !request.resource.data.keys().hasAny(['planId', 'planLineKey'])
         && mayAssignTask(request.resource.data.assigneeUid)
-        && viewersOk(request.resource.data);
+        && viewersOk(request.resource.data)
+        && (!request.resource.data.keys().hasAny(['planId', 'planLineKey'])
+            || planTaskOk(request.resource.data));
 
       // The person doing it moves it along, and nothing else.
       allow update: if approved()

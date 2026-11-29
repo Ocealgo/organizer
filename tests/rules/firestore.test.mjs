@@ -1771,7 +1771,7 @@ describe('tasks', () => {
     await assertFails(put(O1, 't2', { ...task(O1, O1), viewerUids: [O1, U.mgr, U.mgrPlus] }))
   })
 
-  it('a hand-made task CANNOT claim to come from a plan yet', async () => {
+  it('a hand-made task CANNOT claim to come from a plan that does not exist', async () => {
     await assertFails(put(O1, 't1', task(O1, O1, { planId: `${O1}_2026-12` })))
   })
 
@@ -1839,5 +1839,117 @@ describe('tasks', () => {
     await assertFails(setDoc(doc(asUser(U.mgrPlus), 'tasks', 't1', 'history', 'h2'), { action: 'edited', by: U.mgrPlus, byName: 'x', at: 2 }))
     await assertFails(updateDoc(doc(asUser(U.admin), 'tasks', 't1', 'history', 'h1'), { to: 'todo' }))
     await assertFails(deleteDoc(doc(asUser(U.admin), 'tasks', 't1', 'history', 'h1')))
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Monthly plans. The worker builds and submits; their manager or an admin
+// approves (which creates the tasks), sends back, and closes the month.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('monthly plans', () => {
+  const O1 = 'office_1', O2 = 'office_2', O3 = 'office_3'
+  const M = '2026-12'
+  beforeEach(() => seed(async (db) => {
+    const mk = (uid, managerId) => setDoc(doc(db, 'users', uid), {
+      email: `${uid}@ocealgo.test`, name: uid, role: 'staff', status: 'approved', createdAt: 1,
+      ...(managerId ? { managerId, managerName: managerId } : {}),
+    })
+    await Promise.all([mk(O1, U.mgr), mk(O2, U.mgrPlus), mk(O3)])
+  }))
+  const mgrOf = { [O1]: U.mgr, [O2]: U.mgrPlus }
+  const plan = (uid, over = {}) => ({
+    uid, name: uid, month: M, managerId: mgrOf[uid] ?? null, status: 'draft',
+    rows: [{ key: 'r1', date: '2026-12-02', title: 'Instagram post', duty: 'Instagram post', priority: 'medium' }],
+    lines: [{ key: 'instagram-post', title: 'Instagram post', target: 1 }],
+    createdAt: 1, ...over,
+  })
+  const pid = (uid) => `${uid}_${M}`
+  const seedPlan = (uid, over) => seed((db) => setDoc(doc(db, 'monthly_plans', pid(uid)), plan(uid, over)))
+  const planTask = (assignee, reporter, over = {}) => ({
+    title: 'Instagram post', date: '2026-12-02', status: 'todo', priority: 'medium',
+    assigneeUid: assignee, assigneeName: assignee, reporterUid: reporter, reporterName: reporter,
+    viewerUids: [...new Set([assignee, reporter, ...(mgrOf[assignee] ? [mgrOf[assignee]] : [])])],
+    commentCount: 0, createdAt: 1, planId: pid(assignee), planLineKey: 'instagram-post', ...over,
+  })
+
+  it('a worker CAN start their own plan as a draft; a Field worker CANNOT', async () => {
+    await assertSucceeds(setDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), plan(O1)))
+    await assertFails(setDoc(doc(asUser(U.rep), 'monthly_plans', `${U.rep}_${M}`), { ...plan(U.rep), managerId: null }))
+  })
+
+  it('a plan CANNOT be started for somebody else, or already approved, or with the wrong manager', async () => {
+    await assertFails(setDoc(doc(asUser(O1), 'monthly_plans', pid(O2)), plan(O2)))
+    await assertFails(setDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), plan(O1, { status: 'approved' })))
+    await assertFails(setDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), plan(O1, { managerId: U.mgrPlus })))
+  })
+
+  it('a worker CAN reach their own month before it exists', async () => {
+    await assertSucceeds(getDoc(doc(asUser(O1), 'monthly_plans', pid(O1))))
+  })
+
+  it('a worker CAN submit, and CANNOT approve their own plan', async () => {
+    await seedPlan(O1)
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { status: 'submitted', submittedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { status: 'approved' }))
+  })
+
+  it('a submitted plan is locked to its worker', async () => {
+    await seedPlan(O1, { status: 'submitted' })
+    await assertFails(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { rows: [] }))
+  })
+
+  it('their own manager CAN approve or send back; another manager CANNOT', async () => {
+    await seedPlan(O1, { status: 'submitted' })
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'monthly_plans', pid(O1)), { status: 'approved' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'monthly_plans', pid(O1)),
+      { status: 'returned', returnNote: 'Add the brochure', returnedAt: 2 }))
+  })
+
+  it('any manager CAN review the plan of someone with no manager; an admin CAN review anyone\'s', async () => {
+    await seedPlan(O3, { status: 'submitted' })
+    await assertSucceeds(updateDoc(doc(asUser(U.mgrPlus), 'monthly_plans', pid(O3)), { status: 'approved', approvedAt: 2 }))
+    await seedPlan(O2, { status: 'submitted' })
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'monthly_plans', pid(O2)), { status: 'approved', approvedAt: 2 }))
+  })
+
+  it('a manager CAN list their team\'s plans, and CANNOT read another manager\'s', async () => {
+    await seedPlan(O1); await seedPlan(O2)
+    await assertSucceeds(getDocs(query(collection(asUser(U.mgr), 'monthly_plans'), where('managerId', '==', U.mgr))))
+    await assertFails(getDoc(doc(asUser(U.mgr), 'monthly_plans', pid(O2))))
+  })
+
+  it('approving CAN create the plan\'s tasks; a task CANNOT be forged into an unapproved plan', async () => {
+    await seedPlan(O1, { status: 'submitted' })
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r1'), planTask(O1, U.mgr)))
+    await seed((db) => updateDoc(doc(db, 'monthly_plans', pid(O1)), { status: 'approved' }))
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r1'), planTask(O1, U.mgr)))
+  })
+
+  it('a plan task CANNOT point at somebody else\'s plan, or be made by the worker themselves', async () => {
+    await seedPlan(O1, { status: 'approved' })
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 't1'), planTask(O3, U.mgr, { planId: pid(O1) })))
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 't2'), planTask(O1, O1)))
+  })
+
+  it('the worker CAN submit the month; only the reviewer CAN close it', async () => {
+    await seedPlan(O1, { status: 'approved' })
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { status: 'month_submitted', monthSubmittedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { status: 'closed' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'monthly_plans', pid(O1)),
+      { status: 'closed', closedAt: 3, achieved: { 'instagram-post': 1 } }))
+  })
+
+  it('only an admin CAN reopen a closed month', async () => {
+    await seedPlan(O1, { status: 'closed' })
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'monthly_plans', pid(O1)), { status: 'approved' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'monthly_plans', pid(O1)), { status: 'approved' }))
+  })
+
+  it('plan history CANNOT be edited or deleted', async () => {
+    await seedPlan(O1)
+    const h = doc(asUser(O1), 'monthly_plans', pid(O1), 'history', 'h1')
+    await assertSucceeds(setDoc(h, { action: 'submitted', by: O1, byName: O1, at: 2 }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'monthly_plans', pid(O1), 'history', 'h1'), { action: 'x' }))
+    await assertFails(deleteDoc(doc(asUser(U.admin), 'monthly_plans', pid(O1), 'history', 'h1')))
   })
 })

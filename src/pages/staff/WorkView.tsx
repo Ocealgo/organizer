@@ -9,7 +9,9 @@ import { PageHeader, RowGroup, ListRow, Section } from '../../components/ui'
 import LeaveHistory from '../sales/LeaveHistory'
 import TasksTab from '../tasks/TasksTab'
 import { useTasks } from '../../data/tasks'
-import { localDateStr } from '../../utils/date'
+import { localDateStr, localMonthStr } from '../../utils/date'
+import MyPlan from '../plans/MyPlan'
+import { usePlan, PLAN_STATUS_LABEL } from '../../data/plans'
 
 /**
  * Home for everybody who works in the office rather than the field: in-house
@@ -24,10 +26,11 @@ export default function WorkView({ primary }: {
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
-  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks'>('home')
+  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
   const today = localDateStr()
   const { tasks: todays } = useTasks(appUser, today, today)
+  const { plan } = usePlan(appUser?.uid, localMonthStr())
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
 
   useEffect(() => {
@@ -42,6 +45,7 @@ export default function WorkView({ primary }: {
   useEffect(() => {
     const go = new URLSearchParams(window.location.search).get('go')
     if (go === 'leaves') setScreen('leave')
+    if (go === 'plan') setScreen('plan')
     if (go === 'tasks') {
       setTaskId(new URLSearchParams(window.location.search).get('task') || undefined)
       setScreen('tasks')
@@ -51,6 +55,7 @@ export default function WorkView({ primary }: {
   if (!appUser) return null
 
   if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} onBack={() => setScreen('home')} />
+  if (screen === 'plan') return <MyPlan onBack={() => setScreen('home')} onOpenTasks={() => setScreen('tasks')} />
   if (screen === 'tasks') return <TasksTab initialTaskId={taskId} onBack={() => { setTaskId(undefined); setScreen('home') }} />
   if (screen === 'primary' && primary) {
     return (
@@ -86,6 +91,12 @@ export default function WorkView({ primary }: {
                 ? 'Nothing planned for today. Add a task, or plan your month.'
                 : open === 0 ? 'All done for today' : `${open} still to do`}
               onClick={() => setScreen('tasks')} />
+            <ListRow title="My plan"
+              desc={plan
+                ? `${new Date(plan.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long' })} · ${PLAN_STATUS_LABEL[plan.status]}`
+                : 'Plan this month: type it in or upload the Excel template'}
+              warn={plan?.status === 'returned'}
+              onClick={() => setScreen('plan')} />
             {primary && (
               <ListRow title={primary.title} desc={primary.desc} onClick={() => setScreen('primary')} />
             )}

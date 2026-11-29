@@ -577,6 +577,7 @@ export interface Alert {
     | 'expense_unfiled' | 'expense_verified'
     | 'team_changed'
     | 'task_assigned' | 'task_status' | 'task_comment'
+    | 'plan_submitted' | 'plan_returned' | 'plan_approved' | 'month_submitted' | 'month_closed'
   message: string; relatedId: string; read: boolean; createdAt: number
   /** Where tapping it lands, e.g. `/?go=expenses`. Relative paths only. */
   url?: string
@@ -2045,3 +2046,51 @@ export interface TaskHistory {
   by: string; byName: string
   at: number
 }
+
+// ── MONTHLY PLANS ─────────────────────────────────────────────────────────────
+/**
+ * An Office worker's month, made of the tasks they mean to do.
+ *
+ * One row is one task on one day. Rows sharing a `duty` make a plan line
+ * ("Instagram post" × 20). The worker builds it (typed or uploaded from Excel)
+ * and submits it; their manager or an admin approves it, which creates the
+ * tasks. At month end the worker submits the month and it is closed, which
+ * freezes how much was achieved.
+ */
+export type PlanStatus = 'draft' | 'submitted' | 'returned' | 'approved' | 'month_submitted' | 'closed'
+
+export interface PlanRow {
+  key: string
+  date: string
+  title: string
+  duty?: string
+  priority: TaskPriority
+  notes?: string
+}
+
+export interface PlanLine {
+  key: string
+  title: string
+  target: number
+}
+
+export interface MonthlyPlan {
+  id?: string
+  uid: string; name: string
+  month: string
+  /** Copied from the user at creation, so a manager's list query can be proved. */
+  managerId: string | null
+  status: PlanStatus
+  rows: PlanRow[]
+  lines: PlanLine[]
+  createdAt: number; updatedAt?: number
+  submittedAt?: number
+  returnNote?: string; returnedAt?: number; returnedByName?: string
+  approvedBy?: string; approvedByName?: string; approvedAt?: number
+  monthSubmittedAt?: number
+  closedBy?: string; closedByName?: string; closedAt?: number
+  /** Done counts per line key, frozen when the month is closed. */
+  achieved?: Record<string, number>
+}
+
+export const monthlyPlanId = (uid: string, month: string) => `${uid}_${month}`

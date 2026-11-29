@@ -155,6 +155,11 @@ function titleFor(alert) {
     case 'task_assigned': return 'New task'
     case 'task_status': return 'Task updated'
     case 'task_comment': return 'New comment'
+    case 'plan_submitted': return 'Plan to approve'
+    case 'plan_returned': return 'Plan sent back'
+    case 'plan_approved': return 'Plan approved'
+    case 'month_submitted': return 'Month to close'
+    case 'month_closed': return 'Month closed'
     default: return 'Ocealgo'
   }
 }

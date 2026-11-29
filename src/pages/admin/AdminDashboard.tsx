@@ -51,6 +51,9 @@ import Designations from "./Designations";
 import { useTeam, useCanSee } from "../../data/team";
 import MyTeam from "./MyTeam";
 import TasksTab from "../tasks/TasksTab";
+import PlanReview from "../plans/PlanReview";
+import OfficeMonitor from "../reports/OfficeMonitor";
+import { usePlansForMonth } from "../../data/plans";
 import { useTasks } from "../../data/tasks";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
@@ -79,6 +82,8 @@ type SubScreen =
   | "settings"
   | "designations"
   | "tasks"
+  | "plans"
+  | "officeMonitor"
   | "beats"
   | "planner"
   | "managerLog";
@@ -333,9 +338,12 @@ export default function AdminDashboard() {
   const { tasks: tasksToday } = useTasks(appUser, todayIso, todayIso);
   const myTasksToday = tasksToday.filter((x) => x.assigneeUid === appUser?.uid);
   const teamTasksToday = tasksToday.filter((x) => x.assigneeUid !== appUser?.uid && sees(x.assigneeUid));
+  const plansThisMonth = usePlansForMonth(appUser, localMonthStr());
+  const plansWaiting = plansThisMonth.filter((p) => (p.status === "submitted" || p.status === "month_submitted") && p.uid !== appUser?.uid).length;
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     if (p.get("go") === "tasks") { setTaskToOpen(p.get("task") || undefined); setSubScreen("tasks"); }
+    if (p.get("go") === "plans") setSubScreen("plans");
   }, []);
   useEffect(() => {
     const today = localDateStr();
@@ -1210,6 +1218,7 @@ export default function AdminDashboard() {
         onOpenSales={() => setSubScreen("reports")}
         onOpenOpportunities={() => setSubScreen("opportunities")}
         onOpenMonitor={() => setSubScreen("monitor")}
+        onOpenOfficeMonitor={() => setSubScreen("officeMonitor")}
         onOpenManagers={isAdminRole(appUser) ? () => setSubScreen("managerLog") : undefined}
       />
     );
@@ -1268,6 +1277,13 @@ export default function AdminDashboard() {
   if (subScreen === "tasks")
     return <TasksTab focusUid={tasksFor} initialTaskId={taskToOpen}
       onBack={() => { setTasksFor(undefined); setTaskToOpen(undefined); setSubScreen("dashboard"); }} />;
+
+  if (subScreen === "plans")
+    return <PlanReview onBack={() => setSubScreen("dashboard")} />;
+
+  if (subScreen === "officeMonitor")
+    return <OfficeMonitor onBack={() => setSubScreen("reportsHome")}
+      onOpenPerson={(uid) => { setTasksFor(uid); setSubScreen("tasks"); }} />;
 
   if (subScreen === "designations")
     return <Designations onBack={() => setSubScreen("dashboard")} />;
@@ -1478,6 +1494,14 @@ export default function AdminDashboard() {
         : `${visitsThisMonth} visits`,
       warn: todayDuty.filter((d: any) => d.status === "active").length > 0,
     },
+    // Office staff's monthly plans, for their manager (or an admin) to approve.
+    {
+      name: "Team plans",
+      desc: "Approve monthly plans and close the month",
+      screen: "plans" as SubScreen,
+      value: plansWaiting > 0 ? `${plansWaiting} to review` : "—",
+      warn: plansWaiting > 0,
+    },
     // Everyone in management has tasks of their own and their team's.
     {
       name: "Tasks",
@@ -1504,7 +1528,7 @@ export default function AdminDashboard() {
         }]
       : []),
   ].filter(
-    (m) => m.screen === "settings" || m.screen === "designations" || m.screen === "tasks"
+    (m) => m.screen === "settings" || m.screen === "designations" || m.screen === "tasks" || m.screen === "plans"
       || can(appUser, SCREEN_PERMISSION[m.screen]),
   );
 
