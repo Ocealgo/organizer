@@ -1976,3 +1976,53 @@ describe('office day', () => {
     await assertFails(setDoc(doc(asUser(O), 'duty_sessions', 'd2'), day(U.rep)))
   })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Only a task's owner (whoever created it) edits it; links on a task.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('task ownership and links', () => {
+  const O1 = 'own_office_1' // reports to manager_1
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'users', O1), { email: 'o@ocealgo.test', name: O1, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr, managerName: 'manager_1' })
+  }))
+  const task = (reporter, over = {}) => ({
+    title: 'Poster', date: '2026-12-07', status: 'todo', priority: 'medium',
+    assigneeUid: O1, assigneeName: O1, reporterUid: reporter, reporterName: reporter,
+    viewerUids: [...new Set([O1, reporter, U.mgr])], commentCount: 0, createdAt: 1, ...over,
+  })
+  const seedTask = (data) => seed((db) => setDoc(doc(db, 'tasks', 't1'), data))
+
+  it('the owner CAN edit; the assignee\'s manager and an admin CANNOT edit somebody else\'s task', async () => {
+    await seedTask(task(O1))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { title: 'Poster v2', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { title: 'Manager edit' }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), { title: 'Admin edit' }))
+  })
+
+  it('the assignee of a task someone else owns CAN still move it, not edit it', async () => {
+    await seedTask(task(U.mgr))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2, completedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { priority: 'urgent' }))
+  })
+
+  it('an admin CAN do the housekeeping: who may see it, and handing it over', async () => {
+    await seedTask(task(O1))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), { viewerUids: [O1, U.mgr], updatedAt: 2 }))
+  })
+
+  it('anyone on the task CAN add a link; an outsider CANNOT; a link must be a web address', async () => {
+    await seedTask(task(O1))
+    const link = (by, url, id) => setDoc(doc(asUser(by), 'tasks', 't1', 'links', id), { url, label: 'Draft', byUid: by, byName: by, at: 2 })
+    await assertSucceeds(link(O1, 'https://drive.google.com/x', 'l1'))
+    await assertSucceeds(link(U.mgr, 'https://canva.com/y', 'l2'))
+    await assertFails(link(U.mgrPlus, 'https://canva.com/z', 'l3'))
+    await assertFails(link(O1, 'javascript:alert(1)', 'l4'))
+  })
+
+  it('a link CAN be removed by whoever added it or the task owner, by nobody else', async () => {
+    await seedTask(task(U.admin, { viewerUids: [O1, U.admin, U.mgr] }))
+    await seed((db) => setDoc(doc(db, 'tasks', 't1', 'links', 'l1'), { url: 'https://x.test', byUid: O1, byName: O1, at: 2 }))
+    await assertFails(deleteDoc(doc(asUser(U.mgr), 'tasks', 't1', 'links', 'l1')))
+    await assertSucceeds(deleteDoc(doc(asUser(O1), 'tasks', 't1', 'links', 'l1')))
+  })
+})

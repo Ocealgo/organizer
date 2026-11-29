@@ -841,8 +841,8 @@ export default function ReportsHome({
               desc="Field activity, the end of each day, and a report ranking the reps"
               onClick={onOpenMonitor} />
             {onOpenOfficeMonitor && (
-              <ListRow title="Monitor office"
-                desc="Office staff: tasks done, open and overdue, and how each monthly plan stands"
+              <ListRow title="Monitor office staff"
+                desc="Attendance, tasks done, open and overdue, and each monthly plan, by day, week or month"
                 onClick={onOpenOfficeMonitor} />
             )}
             {/* Its own screen, not a tab of Monitor reps: other people, an admin's

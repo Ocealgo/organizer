@@ -2042,10 +2042,19 @@ export interface TaskComment {
   editedAt?: number
 }
 
+/** A link on a task: the work itself (a Drive folder, a design, the post). */
+export interface TaskLink {
+  id?: string
+  url: string
+  label?: string
+  byUid: string; byName: string
+  at: number
+}
+
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked'
   from?: string
   to?: string
   by: string; byName: string

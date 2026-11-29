@@ -9,18 +9,23 @@ import { useTeam } from '../../data/team'
 import { useTasks } from '../../data/tasks'
 import { usePlansForMonth, achievedFrom, PLAN_STATUS_LABEL } from '../../data/plans'
 import { reviewableStaff } from '../plans/PlanReview'
-import { PageHeader, ChipGroup, EmptyState, StatGrid, StatCard } from '../../components/ui'
+import { PageHeader, ChipGroup, EmptyState, StatGrid, StatCard, Field } from '../../components/ui'
+import DateInput from '../../components/DateInput'
+import DayPicker from '../../components/DayPicker'
+import WeekPicker from '../../components/WeekPicker'
 import { localDateStr, localMonthStr } from '../../utils/date'
 
-type Period = 'today' | 'week' | 'month'
+type Period = 'day' | 'week' | 'month' | 'custom'
 
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return localDateStr(d) }
 const mondayOf = (s: string) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return localDateStr(d) }
 
 /**
- * The Office side of Monitor reps: one row per Office worker the viewer may
- * see, with their tasks for today, this week or this month (done, open,
- * overdue) and how their monthly plan stands. A manager sees their own team.
+ * Monitor office staff, beside Monitor reps: one row per Office worker the
+ * viewer may see, for a day, a week, a month or a custom range (today, this
+ * week and this month by default, and any other one picked): in/out, tasks
+ * done, open and overdue, and how their monthly plan stands. A manager sees
+ * their own team.
  */
 export default function OfficeMonitor({ onBack, onOpenPerson }: {
   onBack: () => void
@@ -31,15 +36,24 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
   const { t } = useTheme()
   const team = useTeam()
   const today = localDateStr()
-  const month = localMonthStr()
-  const [period, setPeriod] = useState<Period>('today')
+  const [period, setPeriod] = useState<Period>('day')
+  const [day, setDay] = useState(today)
+  const [week, setWeek] = useState(mondayOf(today))
+  const [monthSel, setMonthSel] = useState(localMonthStr())
+  const [from, setFrom] = useState(addDays(today, -6))
+  const [to, setTo] = useState(today)
 
   const range = useMemo(() => {
-    if (period === 'today') return { from: today, to: today }
-    if (period === 'week') { const m = mondayOf(today); return { from: m, to: addDays(m, 6) } }
-    const d = new Date(today + 'T00:00:00')
-    return { from: `${month}-01`, to: localDateStr(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }
-  }, [period, today, month])
+    if (period === 'day') return { from: day, to: day }
+    if (period === 'week') return { from: week, to: addDays(week, 6) }
+    if (period === 'month') {
+      const [y, m] = monthSel.split('-').map(Number)
+      return { from: `${monthSel}-01`, to: localDateStr(new Date(y, m, 0)) }
+    }
+    return from <= to ? { from, to } : { from: to, to: from }
+  }, [period, day, week, monthSel, from, to])
+  // The plan shown is the one for the month the chosen stretch starts in.
+  const month = period === 'month' ? monthSel : range.from.slice(0, 7)
 
   const { tasks } = useTasks(appUser, range.from, range.to)
   // Office start/end of day in the range (the same records field days use).
@@ -62,7 +76,7 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
     const ach = plan ? (plan.status === 'closed' ? plan.achieved ?? {} : achievedFrom(plan, monthTasks)) : {}
     const planDone = Object.values(ach).reduce((a, b) => a + b, 0)
     const theirDays = days.filter(d => d.uid === u.uid)
-    const attendance = period === 'today'
+    const attendance = period === 'day'
       ? (theirDays[0]
           ? (theirDays[0].status === 'active' ? `In ${clock(theirDays[0].startAt)}` : `${clock(theirDays[0].startAt)} – ${clock(theirDays[0].endAt)}`)
           : 'Not started')
@@ -71,16 +85,31 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
   })
   const sum = (k: 'total' | 'done' | 'overdue' | 'blocked') => rows.reduce((n, r) => n + r[k], 0)
   const inNow = days.filter(d => d.date === today && d.status === 'active').length
+  const rangeName = period === 'day' ? (day === today ? 'Today' : new Date(day + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }))
+    : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${new Date(week + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`)
+    : period === 'month' ? (monthSel === localMonthStr() ? 'This month' : new Date(monthSel + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }))
+    : `${range.from} to ${range.to}`
 
   return (
     <div data-testid="office-monitor" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
-      <PageHeader eyebrow="Reports" title="Monitor office" subtitle="Tasks and monthly plans for your Office staff" onBack={onBack} />
+      <PageHeader eyebrow="Reports" title="Monitor office staff" subtitle={`${rangeName} · attendance, tasks and monthly plans`} onBack={onBack} />
       <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 20 }}>
-        <ChipGroup value={period} onChange={setPeriod}
-          options={[{ id: 'today', label: 'Today' }, { id: 'week', label: 'This week' }, { id: 'month', label: 'This month' }]} />
+        <div data-testid="office-period" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <ChipGroup value={period} onChange={setPeriod}
+            options={[{ id: 'day', label: 'Day' }, { id: 'week', label: 'Week' }, { id: 'month', label: 'Month' }, { id: 'custom', label: 'Custom' }]} />
+          {period === 'day' && <div style={{ maxWidth: 360 }}><DayPicker value={day} onChange={setDay} ariaLabel="Day" /></div>}
+          {period === 'week' && <div style={{ maxWidth: 420 }}><WeekPicker value={week} onChange={setWeek} ariaLabel="Week" /></div>}
+          {period === 'month' && <div data-testid="office-month" style={{ maxWidth: 220 }}><DateInput type="month" value={monthSel} onChange={setMonthSel} ariaLabel="Month" /></div>}
+          {period === 'custom' && (
+            <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', maxWidth: 420 }}>
+              <Field label="From"><DateInput type="date" value={from} onChange={setFrom} /></Field>
+              <Field label="To"><DateInput type="date" value={to} onChange={setTo} /></Field>
+            </div>
+          )}
+        </div>
 
         <StatGrid>
-          <StatCard value={`${sum('done')} / ${sum('total')}`} label="Tasks done" context={period === 'today' ? 'Today' : period === 'week' ? 'This week' : 'This month'} />
+          <StatCard value={`${sum('done')} / ${sum('total')}`} label="Tasks done" context={rangeName} />
           <StatCard value={sum('overdue')} label="Overdue" context="Past their day, not done" />
           <StatCard value={inNow} label="In now" context="Office staff who started today" />
           <StatCard value={plans.filter(p => p.status === 'submitted' || p.status === 'month_submitted').length}
@@ -94,7 +123,7 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
             <table data-testid="office-monitor-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14, minWidth: 640 }}>
               <thead>
                 <tr style={{ color: t.text3, fontSize: 12, textAlign: 'left' }}>
-                  {['Person', period === 'today' ? 'In / out' : 'Attendance', 'Done', 'Open', 'Overdue', 'Month plan'].map(h => (
+                  {['Person', period === 'day' ? 'In / out' : 'Attendance', 'Done', 'Open', 'Overdue', 'Month plan'].map(h => (
                     <th key={h} style={{ fontWeight: 400, padding: '8px 8px 8px 0', borderBottom: `0.5px solid ${t.border}` }}>{h}</th>
                   ))}
                 </tr>

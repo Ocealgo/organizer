@@ -158,3 +158,34 @@ export async function refreshTaskViewers(person: Pick<AppUser, 'uid' | 'managerI
     await batch.commit()
   }
 }
+
+/** "drive.google.com" from a full address, for showing a link with no label. */
+export const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return url } }
+
+/** A web address as typed, made whole: "canva.com/x" → "https://canva.com/x". Null if it is not one. */
+export function normaliseUrl(raw: string): string | null {
+  const s = raw.trim()
+  if (!s) return null
+  const withScheme = /^https?:\/\//i.test(s) ? s : `https://${s}`
+  try { const u = new URL(withScheme); return u.hostname.includes('.') ? u.toString() : null } catch { return null }
+}
+
+export async function addLink(by: AppUser, t: Task, url: string, label?: string) {
+  const now = Date.now()
+  const batch = writeBatch(db)
+  batch.set(doc(collection(db, 'tasks', t.id!, 'links')), {
+    url, ...(label?.trim() ? { label: label.trim().slice(0, 120) } : {}), byUid: by.uid, byName: by.name, at: now,
+  })
+  historyLine(batch, t.id!, { action: 'linked', to: label?.trim() || hostOf(url), by: by.uid, byName: by.name, at: now })
+  for (const uid of new Set([t.assigneeUid, t.reporterUid])) {
+    if (uid !== by.uid) alertTo(batch, uid, 'task_comment', `${by.name} added a link to "${t.title}": ${label?.trim() || hostOf(url)}`, t.id!)
+  }
+  await batch.commit()
+}
+
+export async function removeLink(by: AppUser, t: Task, link: { id?: string; url: string; label?: string }) {
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'tasks', t.id!, 'links', link.id!))
+  historyLine(batch, t.id!, { action: 'unlinked', to: link.label || hostOf(link.url), by: by.uid, byName: by.name, at: Date.now() })
+  await batch.commit()
+}

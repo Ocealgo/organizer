@@ -977,15 +977,22 @@ service cloud.firestore {
         && onlyChanged(['status', 'updatedAt', 'completedAt'])
         && taskShapeOk(request.resource.data);
 
-      // Whoever set it, the assignee's manager, or an admin, may edit it.
-      // Reassigning is checked like a new assignment.
+      // Only the task's owner (whoever created it) edits it: title, day,
+      // priority, notes, who it is for. Reassigning is checked like a new
+      // assignment.
       allow update: if approved()
-        && (resource.data.reporterUid == request.auth.uid
-            || isAdmin()
-            || isManagerOf(resource.data.assigneeUid))
+        && resource.data.reporterUid == request.auth.uid
         && isUnchanged('reporterUid') && isUnchanged('createdAt')
         && isUnchanged('planId') && isUnchanged('planLineKey')
         && taskShapeOk(request.resource.data)
+        && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
+        && viewersOk(request.resource.data);
+
+      // Housekeeping an admin does when people move, never the content: hand a
+      // task to someone else (a person moved to Field), or update who may see
+      // it (a person's manager changed).
+      allow update: if isAdmin()
+        && onlyChanged(['assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);
 
@@ -1003,6 +1010,22 @@ service cloud.firestore {
         allow update: if resource.data.byUid == request.auth.uid
           && onlyChanged(['text', 'editedAt']);
         allow delete: if isAdmin() || resource.data.byUid == request.auth.uid;
+      }
+
+      // Links: the work itself (a Drive folder, a Canva design, the post).
+      // Anyone on the task may add one; it is removed by whoever added it, the
+      // task's owner, or an admin. Never edited, only replaced.
+      match /links/{l} {
+        allow read: if seesTask(get(/databases/$(database)/documents/tasks/$(id)));
+        allow create: if request.resource.data.byUid == request.auth.uid
+          && request.resource.data.url is string
+          && request.resource.data.url.size() <= 2000
+          && request.resource.data.url.matches('^https?://.+')
+          && seesTask(getAfter(/databases/$(database)/documents/tasks/$(id)));
+        allow update: if false;
+        allow delete: if resource.data.byUid == request.auth.uid
+          || isAdmin()
+          || get(/databases/$(database)/documents/tasks/$(id)).data.reporterUid == request.auth.uid;
       }
 
       // Append-only, like manager_activity_audit: nobody rewrites what happened.

@@ -120,3 +120,29 @@ test('another manager sees none of it, and cannot pick that reportee', async ({ 
   await expect(page.getByTestId('task-form')).toBeVisible()
   await expect(page.getByTestId('task-form').getByText('Sana Staff')).toHaveCount(0)
 })
+
+test('only the owner edits a task; the assignee moves it and adds links', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  const id = await task('staff', 'manager', dayFromToday(0), 'Diwali carousel')
+  await loginAs('staff')
+  await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Diwali carousel/ }).click()
+  const detail = page.getByTestId('task-detail')
+  // Manoj set it, so Manoj edits it; Sana works it.
+  await expect(detail.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
+  await expect(detail.getByTestId('move-to')).toBeVisible()
+
+  const links = detail.getByTestId('task-links')
+  await links.getByLabel('Link', { exact: true }).fill('drive.google.com/drive/folders/abc')
+  await links.getByLabel('Link name').fill('Draft slides')
+  await links.getByRole('button', { name: 'Add link' }).click()
+  await expect(links.getByRole('link', { name: 'Draft slides' })).toHaveAttribute('href', 'https://drive.google.com/drive/folders/abc')
+  await expect(detail.getByTestId('task-history')).toContainText('added a link: Draft slides')
+
+  // Manoj, the owner, can edit it and sees the link.
+  const mgr = await asAlso('manager')
+  await mgr.getByRole('button', { name: /^Tasks/ }).first().click()
+  await mgr.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
+  await mgr.getByRole('button', { name: /Diwali carousel/ }).click()
+  await expect(mgr.getByTestId('task-detail').getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
+  await expect(mgr.getByTestId('task-links').getByRole('link', { name: 'Draft slides' })).toBeVisible()
+})

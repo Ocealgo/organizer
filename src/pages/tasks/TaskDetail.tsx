@@ -8,9 +8,9 @@ import { isAdminRole } from '../../auth/permissions'
 import type { Team } from '../../data/team'
 import {
   STATUS_LABEL, STATUS_ORDER, PRIORITY_LABEL,
-  moveTask, editTask, reassignTask, addComment,
+  moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
 } from '../../data/tasks'
-import type { Task, TaskComment, TaskHistory, TaskPriority } from '../../types'
+import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
 import { PageHeader, Field, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
@@ -27,6 +27,9 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   const [missing, setMissing] = useState(false)
   const [comments, setComments] = useState<TaskComment[]>([])
   const [history, setHistory] = useState<TaskHistory[]>([])
+  const [links, setLinks] = useState<TaskLink[]>([])
+  const [linkUrl, setLinkUrl] = useState('')
+  const [linkLabel, setLinkLabel] = useState('')
   const [comment, setComment] = useState('')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState({ title: '', date: '', priority: 'medium' as TaskPriority, notes: '' })
@@ -39,6 +42,8 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   }), [id])
   useEffect(() => onSnapshot(collection(db, 'tasks', id, 'comments'), snap =>
     setComments(snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskComment)).sort((a, b) => a.at - b.at))), [id])
+  useEffect(() => onSnapshot(collection(db, 'tasks', id, 'links'), snap =>
+    setLinks(snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskLink)).sort((a, b) => a.at - b.at))), [id])
   useEffect(() => onSnapshot(collection(db, 'tasks', id, 'history'), snap =>
     setHistory(snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskHistory)).sort((a, b) => b.at - a.at))), [id])
 
@@ -50,12 +55,12 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   )
   if (!task) return null
 
-  // Mirrors firestore.rules: the assignee moves it; whoever set it, the
-  // assignee's manager or an admin may change everything.
+  // Mirrors firestore.rules: only the owner (whoever created it) edits it;
+  // the assignee moves it along; anyone on it comments and adds links.
   const isAssignee = task.assigneeUid === appUser.uid
-  const canEdit = task.reporterUid === appUser.uid || isAdminRole(appUser)
-    || (appUser.role === 'sales_manager' && team.byUid.get(task.assigneeUid)?.managerId === appUser.uid)
-  const canMove = isAssignee || canEdit
+  const isOwner = task.reporterUid === appUser.uid
+  const canEdit = isOwner
+  const canMove = isAssignee || isOwner
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setError('')
@@ -71,6 +76,8 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
       case 'assigned': return `gave it to ${h.to} (was ${h.from})`
       case 'edited': return `changed the ${h.to}`
       case 'commented': return 'commented'
+      case 'linked': return `added a link: ${h.to}`
+      case 'unlinked': return `removed a link: ${h.to}`
     }
   }
 
@@ -151,6 +158,39 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
         )}
 
         {error && <Note tone="warn">{error}</Note>}
+
+        <div data-testid="task-links">
+          <div style={{ marginBottom: 10 }}><Eyebrow>Links · {links.length}</Eyebrow></div>
+          {links.map(l => (
+            <div key={l.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12,
+              borderTop: `0.5px solid ${t.border}`, padding: '9px 0' }}>
+              <span style={{ minWidth: 0 }}>
+                <a href={l.url} target="_blank" rel="noopener noreferrer"
+                  style={{ display: 'block', fontSize: 14, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {l.label || hostOf(l.url)}
+                </a>
+                <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                  {hostOf(l.url)} · {l.byName} · {when(l.at)}
+                </span>
+              </span>
+              {(l.byUid === appUser.uid || isOwner || isAdminRole(appUser)) && (
+                <GhostButton ariaLabel={`Remove link ${l.label || hostOf(l.url)}`} disabled={busy}
+                  onClick={() => run(() => removeLink(appUser, task, l))}>Remove</GhostButton>
+              )}
+            </div>
+          ))}
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <input value={linkUrl} onChange={e => setLinkUrl(e.target.value)} placeholder="Paste a link (Drive, Canva, the post…)"
+              aria-label="Link" inputMode="url" style={{ ...inputStyle(t), flex: '2 1 220px', width: 'auto' }} />
+            <input value={linkLabel} onChange={e => setLinkLabel(e.target.value)} placeholder="Name (optional)"
+              aria-label="Link name" style={{ ...inputStyle(t), flex: '1 1 140px', width: 'auto' }} />
+            <GhostButton disabled={busy || !linkUrl.trim()} onClick={() => run(async () => {
+              const url = normaliseUrl(linkUrl)
+              if (!url) { setError('That does not look like a web address.'); return }
+              await addLink(appUser, task, url, linkLabel); setLinkUrl(''); setLinkLabel('')
+            })}>Add link</GhostButton>
+          </div>
+        </div>
 
         <div data-testid="task-comments">
           <div style={{ marginBottom: 10 }}><Eyebrow>Comments · {comments.length}</Eyebrow></div>
