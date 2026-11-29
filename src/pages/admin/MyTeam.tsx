@@ -8,7 +8,7 @@ import { can, ROLE_LABELS_PLAIN, isFieldStaff } from '../../auth/permissions'
 import { useTeam } from '../../data/team'
 import { unfiledPastWeeks } from '../../data/expenses'
 import { localDateStr } from '../../utils/date'
-import type { AppUser, ExpenseReport, LeaveRecord } from '../../types'
+import type { AppUser, ExpenseReport, LeaveRecord, Task } from '../../types'
 
 
 /**
@@ -18,12 +18,16 @@ import type { AppUser, ExpenseReport, LeaveRecord } from '../../types'
  * Shown only to someone who has reportees. Reads what the dashboard already
  * holds (today's duty, visits, leave) and adds only the expense weeks.
  */
-export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenField }: {
+export default function MyTeam({ todayDuty, outletVisits, leaveRecords, tasksToday = [], onOpenField, onOpenTasks }: {
   todayDuty: any[]
   outletVisits: any[]
   leaveRecords: LeaveRecord[]
+  /** Today's tasks this viewer can see, for the Office rows. */
+  tasksToday?: Task[]
   /** Open a field rep's day in Field activity. */
   onOpenField: (uid: string) => void
+  /** Open an Office worker's tasks. */
+  onOpenTasks?: (uid: string) => void
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
@@ -49,8 +53,10 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenFi
     const onLeave = leaveRecords.some(l => l.uid === u.uid && l.date === today && l.status === 'active')
     const visits = outletVisits.filter((v: any) => v.uid === u.uid && v.date === today && v.status !== 'abandoned').length
 
+    const theirs = tasksToday.filter(x => x.assigneeUid === u.uid)
+    const openTasks = theirs.filter(x => x.status !== 'done').length
     const status = onLeave ? 'On leave'
-      : !field ? (u.designation || ROLE_LABELS_PLAIN[u.role])
+      : !field ? (theirs.length === 0 ? 'No tasks today' : openTasks === 0 ? `${theirs.length} tasks · all done` : `${openTasks} of ${theirs.length} tasks open`)
       : duty.some((d: any) => d.status === 'active') ? 'Out now'
       : duty.length > 0 ? 'Day closed'
       : 'Not started'
@@ -109,9 +115,10 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenFi
             width: '100%', textAlign: 'left' as const, background: 'none', border: 'none',
             padding: '11px 0', borderTop: `0.5px solid ${t.border}`, minHeight: 44,
           }
-          return r.field ? (
+          const open = r.field ? () => onOpenField(r.u.uid) : onOpenTasks ? () => onOpenTasks(r.u.uid) : undefined
+          return open ? (
             <button key={r.u.uid} className="oc-row" data-testid={`my-team-${r.u.uid}`}
-              onClick={() => onOpenField(r.u.uid)} style={{ ...style, cursor: 'pointer' }}>
+              onClick={open} style={{ ...style, cursor: 'pointer' }}>
               {inner}
             </button>
           ) : (

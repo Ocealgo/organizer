@@ -830,6 +830,111 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // ── TASKS ───────────────────────────────────────────────────────────────
+    // Office work, dated to the day it shows up on. Office staff, managers and
+    // admins have tasks; Field staff never do: the field app already tracks
+    // their day, so a task can neither be made by one nor given to one.
+    //
+    // viewerUids = [assignee, reporter, assignee's manager if any] is copied
+    // onto every task. It is what lets a list query be proved here, and it is
+    // what keeps a manager to their own team's work.
+    function isFieldRole(r) {
+      return r == 'offline_sales';
+    }
+
+    // A manager may give work to their own reportees, and to staff nobody has
+    // been assigned to yet (the same people they may act for elsewhere).
+    function managesForTasks(uid) {
+      return isSalesManager()
+        && (managerOf(uid) == request.auth.uid
+            || (managerOf(uid) == null
+                && !(roleOf(uid) in ['sales_manager', 'admin', 'super_admin'])));
+    }
+
+    function mayAssignTask(uid) {
+      return userDoc(uid).status == 'approved'
+        && !isFieldRole(roleOf(uid))
+        && (uid == request.auth.uid || isAdmin() || managesForTasks(uid));
+    }
+
+    function viewersOk(d) {
+      return d.viewerUids is list
+        && d.viewerUids.hasAll([d.assigneeUid, d.reporterUid])
+        && (managerOf(d.assigneeUid) == null
+              ? d.viewerUids.hasOnly([d.assigneeUid, d.reporterUid])
+              : (d.viewerUids.hasAll([managerOf(d.assigneeUid)])
+                 && d.viewerUids.hasOnly([d.assigneeUid, d.reporterUid, managerOf(d.assigneeUid)])));
+    }
+
+    function taskShapeOk(d) {
+      return d.title is string && d.title.size() > 0 && d.title.size() <= 300
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.status in ['todo', 'in_progress', 'in_review', 'blocked', 'done']
+        && d.priority in ['low', 'medium', 'high', 'urgent'];
+    }
+
+    function seesTask(t) {
+      return isAdmin() || (approved() && request.auth.uid in t.data.viewerUids);
+    }
+
+    match /tasks/{id} {
+      allow read: if isAdmin()
+        || (approved() && request.auth.uid in resource.data.viewerUids);
+
+      // Hand-made tasks only for now; ones made from a monthly plan arrive
+      // with that feature, so planId cannot be set yet.
+      allow create: if approved()
+        && !isFieldRole(userData().role)
+        && request.resource.data.reporterUid == request.auth.uid
+        && taskShapeOk(request.resource.data)
+        && request.resource.data.commentCount == 0
+        && !request.resource.data.keys().hasAny(['planId', 'planLineKey'])
+        && mayAssignTask(request.resource.data.assigneeUid)
+        && viewersOk(request.resource.data);
+
+      // The person doing it moves it along, and nothing else.
+      allow update: if approved()
+        && resource.data.assigneeUid == request.auth.uid
+        && onlyChanged(['status', 'updatedAt', 'completedAt'])
+        && taskShapeOk(request.resource.data);
+
+      // Whoever set it, the assignee's manager, or an admin, may edit it.
+      // Reassigning is checked like a new assignment.
+      allow update: if approved()
+        && (resource.data.reporterUid == request.auth.uid
+            || isAdmin()
+            || isManagerOf(resource.data.assigneeUid))
+        && isUnchanged('reporterUid') && isUnchanged('createdAt')
+        && isUnchanged('planId') && isUnchanged('planLineKey')
+        && taskShapeOk(request.resource.data)
+        && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
+        && viewersOk(request.resource.data);
+
+      // Anyone who can see it may bump the comment count when they comment.
+      allow update: if seesTask(resource)
+        && onlyChanged(['commentCount', 'updatedAt']);
+
+      allow delete: if isAdmin();
+
+      match /comments/{c} {
+        allow read: if seesTask(get(/databases/$(database)/documents/tasks/$(id)));
+        allow create: if request.resource.data.byUid == request.auth.uid
+          && request.resource.data.text is string && request.resource.data.text.size() > 0
+          && seesTask(getAfter(/databases/$(database)/documents/tasks/$(id)));
+        allow update: if resource.data.byUid == request.auth.uid
+          && onlyChanged(['text', 'editedAt']);
+        allow delete: if isAdmin() || resource.data.byUid == request.auth.uid;
+      }
+
+      // Append-only, like manager_activity_audit: nobody rewrites what happened.
+      match /history/{h} {
+        allow read: if seesTask(get(/databases/$(database)/documents/tasks/$(id)));
+        allow create: if request.resource.data.by == request.auth.uid
+          && seesTask(getAfter(/databases/$(database)/documents/tasks/$(id)));
+        allow update, delete: if false;
+      }
+    }
+
     // ── WHAT A MANAGER DID ──────────────────────────────────────────────────
     // Meetings, days out with a rep, days at the desk — the parts of a
     // manager's day nothing else records.

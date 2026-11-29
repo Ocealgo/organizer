@@ -4,17 +4,19 @@ import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
-import { ROLE_LABELS_PLAIN } from '../../auth/permissions'
 import type { LeaveRecord } from '../../types'
 import { PageHeader, RowGroup, ListRow, Section } from '../../components/ui'
 import LeaveHistory from '../sales/LeaveHistory'
+import TasksTab from '../tasks/TasksTab'
+import { useTasks } from '../../data/tasks'
+import { localDateStr } from '../../utils/date'
 
 /**
  * Home for everybody who works in the office rather than the field: in-house
  * staff, and the marketing roles, whose existing screen sits inside as one
  * row. Reps have SalesView; managers the dashboard.
  *
- * The task board and the monthly plan land here as further rows.
+ * Tasks are the first row: what is on today. The monthly plan lands here next.
  */
 export default function WorkView({ primary }: {
   /** The role's own screen, e.g. the content calendar for online marketing. */
@@ -22,7 +24,10 @@ export default function WorkView({ primary }: {
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
-  const [screen, setScreen] = useState<'home' | 'primary' | 'leave'>('home')
+  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks'>('home')
+  const [taskId, setTaskId] = useState<string | undefined>()
+  const today = localDateStr()
+  const { tasks: todays } = useTasks(appUser, today, today)
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
 
   useEffect(() => {
@@ -37,11 +42,16 @@ export default function WorkView({ primary }: {
   useEffect(() => {
     const go = new URLSearchParams(window.location.search).get('go')
     if (go === 'leaves') setScreen('leave')
+    if (go === 'tasks') {
+      setTaskId(new URLSearchParams(window.location.search).get('task') || undefined)
+      setScreen('tasks')
+    }
   }, [])
 
   if (!appUser) return null
 
   if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} onBack={() => setScreen('home')} />
+  if (screen === 'tasks') return <TasksTab initialTaskId={taskId} onBack={() => { setTaskId(undefined); setScreen('home') }} />
   if (screen === 'primary' && primary) {
     return (
       <div>
@@ -57,10 +67,13 @@ export default function WorkView({ primary }: {
   }
 
   const pendingLeave = leaves.filter(l => l.status === 'pending_approval').length
+  // Job title, not role: roles are an admin's concern (see accountTag).
   const who = [
-    appUser.designation || ROLE_LABELS_PLAIN[appUser.role],
+    appUser.designation,
     appUser.managerName ? `Reports to ${appUser.managerName}` : 'No manager assigned yet',
-  ].join(' · ')
+  ].filter(Boolean).join(' · ')
+  const mine = todays.filter(x => x.assigneeUid === appUser.uid)
+  const open = mine.filter(x => x.status !== 'done').length
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
@@ -68,6 +81,11 @@ export default function WorkView({ primary }: {
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28 }}>
         <Section label="Today">
           <RowGroup>
+            <ListRow title={`Today's tasks · ${mine.length}`}
+              desc={mine.length === 0
+                ? 'Nothing planned for today. Add a task, or plan your month.'
+                : open === 0 ? 'All done for today' : `${open} still to do`}
+              onClick={() => setScreen('tasks')} />
             {primary && (
               <ListRow title={primary.title} desc={primary.desc} onClick={() => setScreen('primary')} />
             )}

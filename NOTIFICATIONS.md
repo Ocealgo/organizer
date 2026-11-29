@@ -85,6 +85,11 @@ alert below, as before.
 | Type | Message | Goes to | Raised when |
 |---|---|---|---|
 | `team_changed` | *Ravi now reports to you* | the new manager | an admin sets somebody's "Reports to" in Team — `UserManagement.tsx` |
+| `task_assigned` | *Manoj gave you a task for 2026-12-05: Design the Diwali poster* | the assignee (not when you set your own) | a task is created or reassigned — `src/data/tasks.ts` |
+| `task_status` | *Divya moved "Diwali poster" to In review* | whoever set the task | the assignee moves it to In review, Blocked or Done |
+| `task_comment` | *Manoj on "Diwali poster": use the gold palette* | the assignee and whoever set it, except the writer | a comment is posted |
+
+Task alerts carry `url: "/?go=tasks&task=<id>"`; the work screen and the dashboard open that task.
 
 ### Sent to management (`toRole: "admin_group"`)
 

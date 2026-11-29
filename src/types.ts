@@ -576,6 +576,7 @@ export interface Alert {
     | 'duty_auto_closed' | 'party_pin_moved' | 'duty_not_started'
     | 'expense_unfiled' | 'expense_verified'
     | 'team_changed'
+    | 'task_assigned' | 'task_status' | 'task_comment'
   message: string; relatedId: string; read: boolean; createdAt: number
   /** Where tapping it lands, e.g. `/?go=expenses`. Relative paths only. */
   url?: string
@@ -1988,4 +1989,59 @@ export interface ManagerActivityAudit {
   at: number
   before?: ManagerActivitySnapshot
   after?: ManagerActivitySnapshot
+}
+
+// ── TASKS ─────────────────────────────────────────────────────────────────────
+/**
+ * Office work, one task per day it is meant to be done on.
+ *
+ * Office staff, managers and admins have tasks; Field staff never do (the
+ * field app already tracks their day), and the rules refuse one for them.
+ * A task comes from a monthly plan (planId) or is added by hand.
+ */
+export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done'
+export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
+
+export interface Task {
+  id?: string
+  title: string
+  notes?: string
+  /** The day it shows up on, YYYY-MM-DD. */
+  date: string
+  status: TaskStatus
+  priority: TaskPriority
+  assigneeUid: string; assigneeName: string
+  reporterUid: string; reporterName: string
+  /**
+   * Who may read it: [assignee, reporter, assignee's manager if any]. Copied
+   * onto the task so a list query can be proved by the rules, and so a
+   * manager only ever sees their own team's work.
+   */
+  viewerUids: string[]
+  /** Set when the task was created by approving a monthly plan. */
+  planId?: string
+  /** Which line of that plan it counts toward. */
+  planLineKey?: string
+  commentCount: number
+  createdAt: number
+  updatedAt?: number
+  completedAt?: number
+}
+
+export interface TaskComment {
+  id?: string
+  text: string
+  byUid: string; byName: string
+  at: number
+  editedAt?: number
+}
+
+/** Append-only: one line per change to a task. */
+export interface TaskHistory {
+  id?: string
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented'
+  from?: string
+  to?: string
+  by: string; byName: string
+  at: number
 }

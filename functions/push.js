@@ -152,6 +152,9 @@ function titleFor(alert) {
     case 'visit_share_requested': return 'A visit to share'
     case 'visit_log_submitted': return 'Visit log submitted'
     case 'team_changed': return 'Your team'
+    case 'task_assigned': return 'New task'
+    case 'task_status': return 'Task updated'
+    case 'task_comment': return 'New comment'
     default: return 'Ocealgo'
   }
 }
