@@ -64,6 +64,55 @@ test('an uploaded sheet is checked row by row, sent for approval, and can be sen
   await expect(page.getByTestId('plan-row')).toHaveCount(3)
 })
 
+test('a content calendar (Week, Day, Format, Content idea) becomes dated tasks and lines', async ({ page, loginAs }) => {
+  await loginAs('staff')
+  await openMyPlan(page)
+  // The marketing team's calendar, as it is laid out: a heading per week, then rows.
+  const csv = [
+    'Day,Format,Content idea',
+    'WEEK 1 — Brand introduction & awareness,,',
+    'Mon,Regular reel,Product based',
+    'Wed,poster,Brand introduction: a clear visual explaining what OCEALGO offers.',
+    'Sat,Carousel 1,4-slide brand introduction',
+    'WEEK 2 — Product education,,',
+    'Mon,poster,Baby wipes showcase',
+    'Wed,Influencer reel,Influencer first-look',
+    'Sat,Carousel 2,4-slide how-to-use guide',
+    'Funday,Carousel 3,Not a real day',
+  ].join('\n')
+  await page.getByTestId('plan-file').setInputFiles({ name: 'calendar.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+
+  const preview = page.getByTestId('plan-preview')
+  await expect(preview).toContainText('6 rows ready · 1 skipped')
+  await expect(preview).toContainText('"Funday" is not a day of the week')
+  // "Carousel 1" and "Carousel 2" both count toward one Carousel line.
+  await expect(preview.getByTestId('plan-summary')).toContainText('Carousel · 2')
+  await expect(preview.getByTestId('plan-summary')).toContainText('Poster · 2')
+  await preview.getByRole('button', { name: 'Use these rows' }).click()
+  await expect(page.getByTestId('plan-week-1').getByTestId('plan-row')).toHaveCount(3)
+  await expect(page.getByTestId('plan-week-2').getByTestId('plan-row')).toHaveCount(3)
+})
+
+test('a repeating task fills every chosen day of the month', async ({ page, loginAs }) => {
+  await loginAs('staff')
+  await openMyPlan(page)
+  const m = month()
+  const days = new Date(+m.slice(0, 4), +m.slice(5), 0).getDate()
+  await page.getByRole('button', { name: 'Add a repeating task' }).click()
+  const form = page.getByTestId('repeat-form')
+  await form.getByLabel('Repeating task').fill('Stories (3 frames)')
+  await form.getByLabel('Repeating line').fill('Stories')
+  await form.getByRole('button', { name: `Add ${days} tasks` }).click()
+  await expect(page.getByTestId('plan-row')).toHaveCount(days)
+  await expect(page.getByTestId('plan-summary')).toContainText(`Stories · ${days}`)
+
+  // Priority is a pill: one tap moves it on.
+  const pill = page.getByTestId('plan-row').first().getByTestId('priority-pill')
+  await expect(pill).toHaveText('Medium')
+  await pill.click()
+  await expect(pill).toHaveText('High')
+})
+
 test('approving creates the tasks on their days, Done counts toward the plan, and the month is closed', async ({ page, loginAs, asAlso }) => {
   await monthlyPlan('staff', 'submitted', [
     [0, 'Instagram post: launch', 'Instagram post'],

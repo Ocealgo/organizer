@@ -217,6 +217,72 @@ export interface ParsedPlan {
  * found in the first ten rows of any sheet, so a title above it is fine.
  * Every row that cannot be used is named, with its line number.
  */
+// ── Weeks of a month ─────────────────────────────────────────────────────────
+// Week 1 is the 1st–7th, week 2 the 8th–14th, and so on; week 5 is whatever
+// is left. "Mon of week 1" is the Monday that falls in the 1st–7th, so a
+// weekly pattern never spills into the month before or after.
+
+export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split('-').map(Number)
+  return new Date(y, m, 0).getDate()
+}
+
+export const weekOfMonth = (date: string) => Math.ceil(Number(date.slice(8, 10)) / 7)
+export const weekdayOf = (date: string) => new Date(date + 'T00:00:00').getDay()
+
+/** The date of `weekday` (0 = Sun) in week `week` of the month, or null if that week has none. */
+export function dateFor(month: string, week: number, weekday: number): string | null {
+  const last = daysInMonth(month)
+  for (let d = (week - 1) * 7 + 1; d <= Math.min(week * 7, last); d++) {
+    const iso = `${month}-${pad(d)}`
+    if (weekdayOf(iso) === weekday) return iso
+  }
+  return null
+}
+
+/** Every date in the month that falls on one of `weekdays`. */
+export function datesOn(month: string, weekdays: number[]): string[] {
+  const out: string[] = []
+  for (let d = 1; d <= daysInMonth(month); d++) {
+    const iso = `${month}-${pad(d)}`
+    if (weekdays.includes(weekdayOf(iso))) out.push(iso)
+  }
+  return out
+}
+
+function readWeekday(v: unknown): number | null {
+  const s = String(v ?? '').trim().toLowerCase().slice(0, 3)
+  const i = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(s)
+  return i >= 0 ? i : null
+}
+
+function readWeek(v: unknown): number | null {
+  const m = String(v ?? '').match(/(\d)/)
+  const n = m ? Number(m[1]) : NaN
+  return n >= 1 && n <= 5 ? n : null
+}
+
+/** "Carousel 3" → "Carousel", "poster" → "Poster": the line a format counts toward. */
+export function lineFromFormat(f: string): string {
+  const t = f.trim().replace(/\s*\d+$/, '').trim()
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : ''
+}
+
+/**
+ * Read a plan sheet. Two layouts are understood:
+ *
+ *   Date | Task | Duty | Priority | Notes          (the template)
+ *   Week | Day | Format | Content idea            (a content calendar)
+ *
+ * In the second, the date comes from the week and the weekday, the format
+ * ("Carousel 2") becomes the line ("Carousel"), and the content idea the
+ * task. The header row is found in the first ten rows of any sheet, so a
+ * title above it is fine, and a "WEEK 2 — Product education" line above a
+ * block of rows sets the week for the rows below it. Every row that cannot be
+ * used is named, with its line number.
+ */
 export async function parsePlanFile(file: File, month: string): Promise<ParsedPlan> {
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true })
   for (const name of wb.SheetNames) {
@@ -224,11 +290,61 @@ export async function parsePlanFile(file: File, month: string): Promise<ParsedPl
     for (let h = 0; h < Math.min(10, grid.length); h++) {
       const head = (grid[h] || []).map(c => norm(String(c ?? '')))
       const col = (...names: string[]) => head.findIndex(x => names.includes(x))
-      const cDate = col('date', 'day'), cTask = col('task', 'title', 'work', 'activity')
-      if (cDate < 0 || cTask < 0) continue
-      const cDuty = col('duty', 'category', 'type', 'kra'), cPri = col('priority'), cNotes = col('notes', 'note', 'remarks', 'details')
+      const cPri = col('priority'), cNotes = col('notes', 'note', 'remarks', 'details')
       const rows: PlanRow[] = []
       const problems: ParsedPlan['problems'] = []
+      const priorityOf = (r: unknown[], line: number): TaskPriority | null => {
+        const p = cPri >= 0 ? String(r[cPri] ?? '').trim().toLowerCase() : ''
+        if (p && !PRIORITIES.includes(p as TaskPriority)) {
+          problems.push({ line, message: `Priority "${p}" should be low, medium, high or urgent` })
+          return null
+        }
+        return (p || 'medium') as TaskPriority
+      }
+      const notesOf = (r: unknown[]) =>
+        cNotes >= 0 && String(r[cNotes] ?? '').trim() ? { notes: String(r[cNotes]).trim() } : {}
+
+      // ── Week | Day | Format | Content idea ──
+      const cWeek = col('week', 'weekno', 'weeknumber')
+      const cWday = col('day', 'weekday')
+      const cFormat = col('format', 'type', 'duty', 'category')
+      const cIdea = col('contentidea', 'idea', 'content', 'task', 'title')
+      const calendar = cWday >= 0 && (cFormat >= 0 || cIdea >= 0) && col('date') < 0
+      if (calendar) {
+        let week: number | null = null
+        grid.slice(h + 1).forEach((r, i) => {
+          const line = h + i + 2
+          const cells = r.map(c => String(c ?? '').trim())
+          // A "WEEK 2 — …" heading row, or a repeated header row, between blocks.
+          const heading = cells.find(Boolean) ?? ''
+          if (/^week\s*\d/i.test(heading) && cells.filter(Boolean).length <= 2) { week = readWeek(heading); return }
+          if (norm(cells[cWday] ?? '') === 'day') return
+          if (cWeek >= 0 && cells[cWeek]) week = readWeek(cells[cWeek]) ?? week
+          const wd = readWeekday(cells[cWday])
+          const format = cFormat >= 0 ? cells[cFormat] : ''
+          const idea = cIdea >= 0 ? cells[cIdea] : ''
+          if (!format && !idea && !cells[cWday]) return
+          if (wd === null) return problems.push({ line, message: `"${cells[cWday]}" is not a day of the week` })
+          if (!week) return problems.push({ line, message: 'No week given (add a Week column, or a "Week 1" line above the rows)' })
+          if (!format && !idea) return problems.push({ line, message: 'No format or content written' })
+          const date = dateFor(month, week, wd)
+          if (!date) return problems.push({ line, message: `Week ${week} has no ${WEEKDAYS[wd]} this month` })
+          const pr = priorityOf(r, line)
+          if (!pr) return
+          const duty = lineFromFormat(format)
+          rows.push({
+            key: `r${line}`, date, priority: pr,
+            title: (format && idea ? `${format}: ${idea}` : format || idea).slice(0, 300),
+            ...(duty ? { duty } : {}), ...notesOf(r),
+          })
+        })
+        return { rows: rows.sort((a, b) => a.date.localeCompare(b.date)), problems }
+      }
+
+      // ── Date | Task | Duty | Priority | Notes ──
+      const cDate = col('date'), cTask = col('task', 'title', 'work', 'activity')
+      if (cDate < 0 || cTask < 0) continue
+      const cDuty = col('duty', 'category', 'type', 'kra', 'format')
       grid.slice(h + 1).forEach((r, i) => {
         const line = h + i + 2
         const title = String(r[cTask] ?? '').trim()
@@ -238,32 +354,57 @@ export async function parsePlanFile(file: File, month: string): Promise<ParsedPl
         if (!title) return problems.push({ line, message: 'No task written' })
         if (!date) return problems.push({ line, message: `"${String(rawDate)}" is not a date` })
         if (!date.startsWith(month)) return problems.push({ line, message: `${date} is not in this month` })
-        const p = cPri >= 0 ? String(r[cPri] ?? '').trim().toLowerCase() : ''
-        if (p && !PRIORITIES.includes(p as TaskPriority)) return problems.push({ line, message: `Priority "${p}" should be low, medium, high or urgent` })
+        const pr = priorityOf(r, line)
+        if (!pr) return
         rows.push({
-          key: `r${line}`, date, title: title.slice(0, 300), priority: (p || 'medium') as TaskPriority,
+          key: `r${line}`, date, title: title.slice(0, 300), priority: pr,
           ...(cDuty >= 0 && String(r[cDuty] ?? '').trim() ? { duty: String(r[cDuty]).trim() } : {}),
-          ...(cNotes >= 0 && String(r[cNotes] ?? '').trim() ? { notes: String(r[cNotes]).trim() } : {}),
+          ...notesOf(r),
         })
       })
       return { rows: rows.sort((a, b) => a.date.localeCompare(b.date)), problems }
     }
   }
-  return { rows: [], problems: [{ line: 0, message: 'No sheet has a header row with Date and Task columns. Use the template.' }] }
+  return { rows: [], problems: [{ line: 0, message: 'No sheet has a header row with Date and Task, or Week, Day and Format. Use the template.' }] }
 }
 
-/** The template: headers and three example rows for the month. */
+/**
+ * Carry a plan's pattern into another month: each row keeps its week of the
+ * month and its weekday (the 2nd Wednesday stays the 2nd Wednesday). Rows
+ * whose week has no such day in the new month are dropped.
+ */
+export function carryPattern(rows: PlanRow[], toMonth: string, newKey: () => string): PlanRow[] {
+  const out: PlanRow[] = []
+  for (const r of rows) {
+    const date = dateFor(toMonth, weekOfMonth(r.date), weekdayOf(r.date))
+    if (date) out.push({ ...r, key: newKey(), date })
+  }
+  return out
+}
+
+/** The template: the date layout, and a second sheet in the calendar layout. */
 export function downloadTemplate(month: string) {
   const d = (n: number) => `${month}-${pad(n)}`
-  const ws = XLSX.utils.aoa_to_sheet([
+  const byDate = XLSX.utils.aoa_to_sheet([
     ['Date', 'Task', 'Duty', 'Priority', 'Notes'],
     [d(2), 'Instagram post: new 72s pack', 'Instagram post', 'medium', ''],
     [d(4), 'Instagram post: customer review', 'Instagram post', 'medium', ''],
     [d(10), 'Diwali campaign poster', '', 'high', 'Gold palette, logo top right'],
   ])
-  ws['!cols'] = [{ wch: 12 }, { wch: 40 }, { wch: 20 }, { wch: 10 }, { wch: 30 }]
+  byDate['!cols'] = [{ wch: 12 }, { wch: 40 }, { wch: 20 }, { wch: 10 }, { wch: 30 }]
+  const byWeek = XLSX.utils.aoa_to_sheet([
+    ['Week', 'Day', 'Format', 'Content idea', 'Priority'],
+    [1, 'Mon', 'Regular reel', 'Product based', 'medium'],
+    [1, 'Wed', 'Poster', 'Brand introduction', 'medium'],
+    [1, 'Sat', 'Carousel 1', '4-slide brand introduction', 'medium'],
+    [2, 'Mon', 'Poster', 'Baby wipes showcase', 'medium'],
+  ])
+  byWeek['!cols'] = [{ wch: 6 }, { wch: 6 }, { wch: 16 }, { wch: 50 }, { wch: 10 }]
   const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, 'Plan')
+  // Whichever sheet comes first and has its headers is the one read, so the
+  // calendar layout goes second: delete the first sheet to use it.
+  XLSX.utils.book_append_sheet(wb, byDate, 'By date')
+  XLSX.utils.book_append_sheet(wb, byWeek, 'By week (calendar)')
   XLSX.writeFile(wb, `plan-${month}.xlsx`)
 }
 
