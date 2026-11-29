@@ -7,6 +7,8 @@ import {
   SalesTarget, SalesRoute, Party, Holiday, WorkPlan, Product,
 } from '../../types'
 import { useTheme } from '../../context/ThemeContext'
+import { useCanSee } from '../../data/team'
+import { useAuth } from '../../context/AuthContext'
 import DateInput from '../../components/DateInput'
 import DayPicker, { HolidayNote } from '../../components/DayPicker'
 import { FilterBox } from '../../components/FilterBox'
@@ -119,10 +121,10 @@ export default function ReportsHome({
     }
   }, [preset, from, to])
 
-  const [users, setUsers] = useState<AppUser[]>([])
-  const [visits, setVisits] = useState<OutletVisit[]>([])
-  const [allocations, setAllocations] = useState<UnifiedAllocation[]>([])
-  const [payments, setPayments] = useState<PaymentTransaction[]>([])
+  const [usersRaw, setUsers] = useState<AppUser[]>([])
+  const [visitsRaw, setVisits] = useState<OutletVisit[]>([])
+  const [allocationsRaw, setAllocations] = useState<UnifiedAllocation[]>([])
+  const [paymentsRaw, setPayments] = useState<PaymentTransaction[]>([])
   const [loading, setLoading] = useState(true)
   const [readError, setReadError] = useState<string | null>(null)
 
@@ -130,10 +132,23 @@ export default function ReportsHome({
   // Pace is always the current month — a target is set by the month — so these
   // reads do not follow the window above. Coverage does, from the reads below.
   const thisMonth = localDateStr().slice(0, 7)
-  const [targets, setTargets] = useState<SalesTarget[]>([])
-  const [monthAllocs, setMonthAllocs] = useState<UnifiedAllocation[]>([])
-  const [monthVisits, setMonthVisits] = useState<OutletVisit[]>([])
-  const [monthPlans, setMonthPlans] = useState<WorkPlan[]>([])
+  const [targetsRaw, setTargets] = useState<SalesTarget[]>([])
+  const [monthAllocsRaw, setMonthAllocs] = useState<UnifiedAllocation[]>([])
+  const [monthVisitsRaw, setMonthVisits] = useState<OutletVisit[]>([])
+  const [monthPlansRaw, setMonthPlans] = useState<WorkPlan[]>([])
+  // A manager sees their own team here: their reportees, staff nobody is
+  // assigned to yet, and themselves; never another manager or their people.
+  // Admins see everyone. See canSee in data/team.ts.
+  const seesViewer = useAuth().appUser
+  const sees = useCanSee(seesViewer)
+  const users = useMemo(() => usersRaw.filter((x: any) => sees(x.uid)), [usersRaw, sees])
+  const visits = useMemo(() => visitsRaw.filter((x: any) => sees(x.uid)), [visitsRaw, sees])
+  const allocations = useMemo(() => allocationsRaw.filter((x: any) => (!x.createdBy || sees(x.createdBy))), [allocationsRaw, sees])
+  const payments = useMemo(() => paymentsRaw.filter((x: any) => (!x.collectedBy || sees(x.collectedBy))), [paymentsRaw, sees])
+  const targets = useMemo(() => targetsRaw.filter((x: any) => sees(x.uid)), [targetsRaw, sees])
+  const monthAllocs = useMemo(() => monthAllocsRaw.filter((x: any) => (!x.createdBy || sees(x.createdBy))), [monthAllocsRaw, sees])
+  const monthVisits = useMemo(() => monthVisitsRaw.filter((x: any) => sees(x.uid)), [monthVisitsRaw, sees])
+  const monthPlans = useMemo(() => monthPlansRaw.filter((x: any) => sees(x.uid)), [monthPlansRaw, sees])
   const [routes, setRoutes] = useState<SalesRoute[]>([])
   const [parties, setParties] = useState<Party[]>([])
   const [holidays, setHolidays] = useState<Holiday[]>([])

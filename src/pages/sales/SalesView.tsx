@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { accountTag } from '../../auth/permissions'
 import { collection, query, where, updateDoc, doc, addDoc } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
@@ -600,8 +601,8 @@ export default function SalesView({ name }: Props) {
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg }}>
       {/* Attention line */}
       <div style={{ padding: '30px 20px 24px', maxWidth: 720 }}>
-        <div style={{ marginBottom: 10 }}>
-          <Eyebrow>{name} · Offline sales</Eyebrow>
+        <div style={{ marginBottom: 10 }} data-testid="field-greeting">
+          <Eyebrow>{[name, accountTag(appUser)].filter(Boolean).join(' · ')}</Eyebrow>
         </div>
         <p style={{ fontSize: 21, lineHeight: 1.5, fontWeight: 400, color: t.text, margin: 0 }}>
           {attention}

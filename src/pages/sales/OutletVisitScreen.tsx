@@ -422,7 +422,7 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
     await addDoc(collection(db, 'alerts'), {
       type: 'credit_settlement',
       message: `₹${amount.toLocaleString('en-IN')} collected from ${party.name} by ${appUser.name} during a visit`,
-      relatedId: party.id!, toRole: 'admin_group',
+      relatedId: party.id!, toRole: 'admin_group', aboutUid: appUser.uid,
       read: false, createdAt: Date.now(),
     })
 

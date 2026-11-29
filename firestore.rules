@@ -244,7 +244,7 @@ service cloud.firestore {
             || validManagerFor(uid, request.resource.data));
 
       // Sales manager with approve_sales_users: may action a PENDING signup
-      // only, only into offline_sales, and never their own account.
+      // only, only as staff (Field or Office), and never their own account.
       // 'permissions' is deliberately absent from the allowed key list, so a
       // manager can never widen anyone's access — including their own.
       allow update: if hasPerm('approve_sales_users')
@@ -255,8 +255,9 @@ service cloud.firestore {
                         'approvedAt', 'approvedBy', 'approvedByName',
                         'managerId', 'managerName'])
         && request.resource.data.status in ['approved', 'rejected']
+        // Staff only, on either dashboard: Field (offline_sales) or Office (staff).
         && (request.resource.data.status != 'approved'
-            || request.resource.data.role == 'offline_sales')
+            || request.resource.data.role in ['offline_sales', 'staff'])
         // A manager who approves someone becomes their manager, and may not
         // hand them to anybody else.
         && (!('managerId' in request.resource.data)

@@ -21,11 +21,11 @@ test.describe('asking for location on opening the app', () => {
     // A request, never a lock.
     await gate.getByRole('button', { name: 'Not now' }).click()
     await expect(gate).toHaveCount(0)
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toBeVisible()
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toBeVisible()
 
     // Skipped for this opening only — a reload within it does not ask again.
     await page.reload()
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toBeVisible()
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toBeVisible()
     await expect(gate).toHaveCount(0)
   })
 
@@ -40,7 +40,7 @@ test.describe('asking for location on opening the app', () => {
     await context.grantPermissions(['geolocation'])
     await gate.getByRole('button', { name: 'Turn on location' }).click()
     await expect(gate).toHaveCount(0)
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toBeVisible()
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toBeVisible()
   })
 
   test('a manager is asked too', async ({ page, context, loginAs }) => {
@@ -58,7 +58,7 @@ test.describe('asking for location on opening the app', () => {
 
   test('a rep whose location already works sees nothing', async ({ page, loginAs }) => {
     await loginAs('rep')
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toBeVisible()
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toBeVisible()
     await expect(page.getByTestId('location-gate')).toHaveCount(0)
   })
 })

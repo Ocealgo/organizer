@@ -189,6 +189,7 @@ export async function closeAbandonedSessions(uid: string, name: string): Promise
         message: `${name} did not end their day on ${session.date} — closed automatically, no distance claimed`,
         relatedId: session.id!,
         toRole: 'admin_group',
+        aboutUid: session.uid,
         read: false,
         createdAt: Date.now(),
       })

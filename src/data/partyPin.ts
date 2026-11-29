@@ -63,6 +63,7 @@ export async function setPartyPin(
       message: `${by.name} moved ${party.name}'s registered position by ${movedM} m`,
       relatedId: party.id,
       toRole: 'admin_group',
+      aboutUid: by.uid,
       read: false,
       createdAt: Date.now(),
     })

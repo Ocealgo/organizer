@@ -5,6 +5,7 @@ import { onSnapshot } from '../../data/live'
 import { db, functions } from '../../firebase'
 import { AppUser, UserRole, Permission, PermissionMap, Designation } from '../../types'
 import CustomSelect from '../../components/CustomSelect'
+import { canSee } from '../../data/team'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
@@ -14,6 +15,7 @@ import {
   ROLE_LABELS_PLAIN, ASSIGNABLE_ROLES, MANAGER_ASSIGNABLE_ROLES,
   PERMISSION_GROUPS, DEFAULT_SALES_MANAGER_PERMISSIONS,
   isAdminRole, managerRolesFor, reportsToAdmins,
+  levelOf, roleFor, dashboardOf, isOfficeStaff, isFieldStaff, LEGACY_ROLES, type Dashboard,
 } from '../../auth/permissions'
 
 interface Props { onBack: () => void }
@@ -24,6 +26,7 @@ interface PasswordRequest {
   uid: string
   name: string
   role: string
+  managerId?: string
   requestedAt: number
 }
 type Tab = 'pending' | 'active' | 'deactivated'
@@ -79,8 +82,15 @@ export default function UserManagement({ onBack }: Props) {
     )
   }, [])
 
+  /**
+   * Whose cards this viewer gets. A manager sees their own reportees and staff
+   * nobody has been assigned to yet, and themselves; not other managers, the
+   * admins, or anyone who reports to someone else. See canSee in data/team.ts.
+   */
+  const onMyTeam = (u: AppUser) => viewerIsAdmin
+    || (canSee(appUser, u) && !isAdminRole(u))
   const pending     = users.filter(u => u.status === 'pending')
-  const active      = users.filter(u => u.status === 'approved' || u.status === 'rejected')
+  const active      = users.filter(u => (u.status === 'approved' || u.status === 'rejected') && onMyTeam(u))
   /** People who need a reporting manager and have none. Admins report to nobody. */
   const needsManager = (u: AppUser) =>
     u.status === 'approved' && !u.managerId && managerRolesFor(u.role).length > 0
@@ -91,7 +101,29 @@ export default function UserManagement({ onBack }: Props) {
     && (u.role === 'sales_manager' || u.role === 'admin' || u.role === 'super_admin'))
   const reporteesOf = (uid: string) =>
     users.filter(u => u.managerId === uid && u.status !== 'deactivated')
-  const deactivated = users.filter(u => u.status === 'deactivated')
+  /** Accounts still on a retired role (online sales, marketing). */
+  const onOldRoles = users.filter(u => LEGACY_ROLES.includes(u.role) && u.status !== 'rejected')
+
+  /** Move everyone on a retired role to Staff · Office, which is where they already land. */
+  const moveOldRoles = async () => {
+    if (onOldRoles.length === 0) return
+    if (!await showConfirm(
+      `Move ${onOldRoles.length} ${onOldRoles.length === 1 ? 'person' : 'people'} to Staff · Office?`,
+      `${onOldRoles.map(u => u.name).join(', ')}. They already see the work screen; this puts them on the current role so they can be managed like everyone else. Their past records are untouched.`,
+      'Move them',
+    )) return
+    try {
+      const batch = writeBatch(db)
+      onOldRoles.forEach(u => batch.update(doc(db, 'users', u.uid), { role: 'staff' }))
+      await batch.commit()
+    } catch (e: any) {
+      await showAlert('Could not move them', e?.message || 'Try again, or change each one on their card.')
+    }
+  }
+  const deactivated = users.filter(u => u.status === 'deactivated' && onMyTeam(u))
+  /** Lock-outs this viewer can do something about: the same people as their cards. */
+  const shownRequests = requests.filter(r => viewerIsAdmin
+    || onMyTeam({ uid: r.uid, role: r.role as UserRole, managerId: r.managerId } as AppUser))
 
   // Every write goes through here. Without it a rejected write fails silently
   // and the card just sits there, which is indistinguishable from "nothing
@@ -146,7 +178,7 @@ export default function UserManagement({ onBack }: Props) {
       // A new sales manager starts with full visibility and no money actions.
       ...(role === 'sales_manager' ? { permissions: DEFAULT_SALES_MANAGER_PERMISSIONS } : {}),
     }, role === 'sales_manager'
-      ? 'Approving as Sales manager also writes a permissions map. Rules deployed before the sales manager feature reject that field.'
+      ? 'Approving as Manager also writes a permissions map. Rules deployed before the sales manager feature reject that field.'
       : undefined)
   }
 
@@ -231,8 +263,14 @@ export default function UserManagement({ onBack }: Props) {
     const losingAuthority = target.role === 'admin' || target.role === 'sales_manager'
     const gainingAdmin = role === 'admin' || role === 'super_admin'
 
+    const switchingDashboard = levelOf(target.role) === 'staff' && levelOf(role) === 'staff'
     const detail = [
       `They are ${ROLE_LABELS_PLAIN[target.role]} now.`,
+      switchingDashboard
+        ? (role === 'staff'
+            ? 'Their home screen changes from the field app to the work screen (monthly plan, tasks, leave).'
+            : 'Their home screen changes to the field app (punch in, beats, visits, orders).')
+        : '',
       gainingAdmin
         ? 'An admin can approve accounts, change roles and reset passwords.'
         : losingAuthority
@@ -248,9 +286,11 @@ export default function UserManagement({ onBack }: Props) {
 
     const ask = (losingAuthority || gainingAdmin) ? showDanger : showConfirm
     const ok = await ask(
-      `Make ${target.name} ${ROLE_LABELS_PLAIN[role]}?`,
+      switchingDashboard
+        ? `Move ${target.name} to the ${role === 'staff' ? 'Office' : 'Field'} dashboard?`
+        : `Make ${target.name} ${ROLE_LABELS_PLAIN[role]}?`,
       detail,
-      'Change role',
+      switchingDashboard ? 'Move' : 'Change role',
     )
     if (!ok) return
 
@@ -336,15 +376,15 @@ export default function UserManagement({ onBack }: Props) {
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       {/* Waiting on somebody here. Above the tabs because it is the only thing
           on this screen where a person is currently unable to work. */}
-      {requests.length > 0 && (
+      {shownRequests.length > 0 && (
         <div style={{ padding: '16px 20px 0' }}>
           <div style={{ background: t.tint, borderRadius: 6, padding: '13px 15px' }}>
             <div style={{ fontSize: 14, fontWeight: 500, color: t.warn }}>
-              {requests.length === 1
+              {shownRequests.length === 1
                 ? 'Somebody cannot sign in'
-                : `${requests.length} people cannot sign in`}
+                : `${shownRequests.length} people cannot sign in`}
             </div>
-            {requests.map(r => (
+            {shownRequests.map(r => (
               <div key={r.id} style={{ fontSize: 13, color: t.text3, marginTop: 4, lineHeight: 1.5 }}>
                 {r.name || 'Somebody'} · {ROLE_LABELS_PLAIN[r.role as keyof typeof ROLE_LABELS_PLAIN] ?? r.role}
                 {' · asked '}
@@ -360,12 +400,28 @@ export default function UserManagement({ onBack }: Props) {
         </div>
       )}
 
+      {viewerIsAdmin && onOldRoles.length > 0 && (
+        <div style={{ padding: '16px 20px 0' }} data-testid="old-roles">
+          <div style={{ background: t.tint, borderRadius: 6, padding: '13px 15px' }}>
+            <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>
+              {onOldRoles.length} {onOldRoles.length === 1 ? 'person is' : 'people are'} on an old role
+            </div>
+            <div style={{ fontSize: 13, color: t.text3, marginTop: 4, lineHeight: 1.5 }}>
+              Online sales and marketing are now Staff · Office. {onOldRoles.map(u => u.name).join(', ')}.
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <GhostButton onClick={moveOldRoles}>Move them to Office</GhostButton>
+            </div>
+          </div>
+        </div>
+      )}
+
       <PageHeader
-        eyebrow={viewerIsAdmin ? 'Admin' : 'Sales manager'}
+        eyebrow={viewerIsAdmin ? 'Admin' : 'Manager'}
         title="Team"
         subtitle={viewerIsAdmin
           ? 'Accounts are deactivated rather than deleted, so the same email can be brought back later.'
-          : 'You can approve or reject new signups into offline sales. Role changes and deactivation stay with an admin.'}
+          : 'You can approve or reject new signups as Field or Office staff. Role changes and deactivation stay with an admin.'}
         onBack={onBack}
         divider={false}
       />
@@ -523,14 +579,7 @@ function PendingCard({ user, updating, roles, viewerIsAdmin, managers, designati
       <Identity user={user} note="Waiting for approval" />
 
       <div style={{ marginTop: 14 }}>
-        <div style={{ marginBottom: 8 }}><Eyebrow>Give them the role of</Eyebrow></div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {roles.map(r => (
-            <button key={r} className="oc-action" onClick={() => setRole(r)} style={chip(role === r)}>
-              {ROLE_LABELS_PLAIN[r]}
-            </button>
-          ))}
-        </div>
+        <RolePicker label="Give them the role of" value={role} roles={roles} onPick={setRole} />
         {role === 'sales_manager' && (
           <div style={{ marginTop: 10, fontSize: 13, color: t.text3, lineHeight: 1.5 }}>
             Starts with full visibility and no money actions. Fine-tune their access
@@ -710,7 +759,7 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
             && (user.managerId
                 ? user.managerId === currentUser.uid
                   && !['sales_manager', 'admin', 'super_admin'].includes(user.role)
-                : (user.role === 'offline_sales' || user.role === 'online_sales'))))
+                : (isFieldStaff(user) || isOfficeStaff(user)))))
 
   // Admins report to nobody; everyone else has a line (a sales manager's is
   // fixed: the admins) and may carry a job title.
@@ -756,16 +805,8 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
 
       {canEditRole && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ marginBottom: 8 }}><Eyebrow>Role</Eyebrow></div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {roles.map(r => (
-              <button key={r} className="oc-action" disabled={isUpdating}
-                onClick={() => onRoleChange(user.uid, r, user.permissions)}
-                style={chip(user.role === r)}>
-                {ROLE_LABELS_PLAIN[r]}
-              </button>
-            ))}
-          </div>
+          <RolePicker label="Role" value={user.role} roles={roles} disabled={isUpdating}
+            onPick={r => onRoleChange(user.uid, r, user.permissions)} />
         </div>
       )}
 
@@ -796,6 +837,76 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
           onApplyNewDefaults={onApplyNewDefaults} />
       )}
     </CardShell>
+  )
+}
+
+// ── ROLE PICKER ──────────────────────────────────────────────────────────────
+/**
+ * Role as two choices: the level (Admin, Manager, Staff), and for Staff which
+ * dashboard (Field or Office). `roles` are the stored roles this viewer may
+ * assign; only the levels and dashboards they cover are offered.
+ */
+function RolePicker({ label, value, roles, onPick, disabled }: {
+  label: string; value: UserRole; roles: UserRole[]
+  onPick: (role: UserRole) => void; disabled?: boolean
+}) {
+  const { t } = useTheme()
+  const chip = useChip()
+  const level = levelOf(value)
+  const LEVELS: { id: 'admin' | 'manager' | 'staff'; label: string }[] = [
+    { id: 'admin', label: 'Admin' },
+    { id: 'manager', label: 'Manager' },
+    { id: 'staff', label: 'Staff' },
+  ]
+  const levels = LEVELS.filter(l => roles.some(r => levelOf(r) === l.id))
+  const dashboards: { id: Dashboard; label: string; hint: string }[] = ([
+    { id: 'field', label: 'Field', hint: 'Field app: punch in, beats, shop visits, orders and expenses.' },
+    { id: 'office', label: 'Office', hint: 'Work screen: monthly plan, task board and leave. No field visits.' },
+  ] as const).filter(d => roles.includes(roleFor('staff', d.id)))
+  const dash = dashboardOf(value)
+
+  const pickLevel = (l: 'admin' | 'manager' | 'staff') => {
+    if (l === level) return
+    // Staff keeps the dashboard they had; otherwise the first one on offer.
+    onPick(roleFor(l, l === 'staff' ? (dash ?? dashboards[0]?.id ?? 'field') : 'field'))
+  }
+
+  return (
+    <div data-testid="role-picker">
+      <div style={{ marginBottom: 8 }}><Eyebrow>{label}</Eyebrow></div>
+      {value === 'super_admin' ? (
+        <div style={{ fontSize: 14, color: t.text2 }}>Super admin</div>
+      ) : (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {levels.map(l => (
+            <button key={l.id} className="oc-action" disabled={disabled}
+              aria-pressed={level === l.id} onClick={() => pickLevel(l.id)} style={chip(level === l.id)}>
+              {l.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {level === 'staff' && dashboards.length > 0 && (
+        <div style={{ marginTop: 12 }} data-testid="dashboard-picker">
+          <div style={{ marginBottom: 8 }}><Eyebrow>Dashboard</Eyebrow></div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {dashboards.map(d => (
+              <button key={d.id} className="oc-action" disabled={disabled}
+                aria-pressed={dash === d.id && value === roleFor('staff', d.id)}
+                onClick={() => { if (value !== roleFor('staff', d.id)) onPick(roleFor('staff', d.id)) }}
+                style={chip(dash === d.id)}>
+                {d.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ marginTop: 8, fontSize: 13, color: t.text3, lineHeight: 1.5 }}>
+            {LEGACY_ROLES.includes(value)
+              ? 'On an old role. Pick Office to move them onto the current one.'
+              : dashboards.find(d => d.id === dash)?.hint}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -854,7 +965,9 @@ function DeactivatedCard({ user, updating, roles, canReactivate, onReactivate }:
   const { t } = useTheme()
   const chip = useChip()
   const [role, setRole] = useState<UserRole>(
-    roles.includes(user.role) ? user.role : (roles.includes('offline_sales') ? 'offline_sales' : roles[0]),
+    roles.includes(user.role) ? user.role
+      : (isOfficeStaff(user) && roles.includes('staff')) ? 'staff'
+      : (roles.includes('offline_sales') ? 'offline_sales' : roles[0]),
   )
   const isUpdating = updating === user.uid
 
@@ -865,14 +978,7 @@ function DeactivatedCard({ user, updating, roles, canReactivate, onReactivate }:
       {canReactivate ? (
         <>
           <div style={{ marginTop: 14 }}>
-            <div style={{ marginBottom: 8 }}><Eyebrow>Bring back as</Eyebrow></div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {roles.map(r => (
-                <button key={r} className="oc-action" onClick={() => setRole(r)} style={chip(role === r)}>
-                  {ROLE_LABELS_PLAIN[r]}
-                </button>
-              ))}
-            </div>
+            <RolePicker label="Bring back as" value={role} roles={roles} onPick={setRole} />
           </div>
           <div style={{ marginTop: 16 }}>
             <GhostButton onClick={() => onReactivate(user.uid, role)} disabled={isUpdating}>

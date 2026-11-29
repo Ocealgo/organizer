@@ -1,4 +1,4 @@
-import { useState, useEffect, ReactNode } from "react";
+import { useState, useEffect, useMemo, ReactNode } from "react";
 import DateInput from "../../components/DateInput";
 import {
   collection,
@@ -24,7 +24,7 @@ import {
   CheckIn, AppUser, Party, LeaveRecord, Permission, Product,
   ManagerActivityKind, MANAGER_ACTIVITY_LABEL,
 } from "../../types";
-import { can, isAdminRole, ROLE_LABELS_PLAIN } from "../../auth/permissions";
+import { can, isAdminRole, ROLE_LABELS_PLAIN, isFieldStaff } from "../../auth/permissions";
 import { survey, resetPerson, ResetSurvey, ResetProgress } from "../../data/resetPerson";
 import SalesReport from "../reports/SalesReport";
 import RepMonitor from "../reports/RepMonitor";
@@ -48,6 +48,7 @@ import { FilterBox, ScrollList } from "../../components/FilterBox";
 import LeaveTracker from "../sales/LeaveTracker";
 import CustomSelect from "../../components/CustomSelect";
 import Designations from "./Designations";
+import { useTeam, useCanSee } from "../../data/team";
 import MyTeam from "./MyTeam";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
@@ -93,7 +94,7 @@ export default function AdminDashboard() {
   /** Set when Field activity is opened from a person's row, so it lands filtered. */
   const [fieldReportWho, setFieldReportWho] = useState<string | undefined>();
   const [allocations, setAllocations] = useState<any[]>([]);
-  const [visitLogs, setVisitLogs] = useState<any[]>([]);
+  const [visitLogsRaw, setVisitLogs] = useState<any[]>([]);
   /**
    * Shop visits from the field app, this month.
    *
@@ -103,14 +104,14 @@ export default function AdminDashboard() {
    * everything here asks about today or this month, and the whole team's
    * history is not something a dashboard should stream.
    */
-  const [outletVisits, setOutletVisits] = useState<any[]>([]);
-  const [revisitLogs, setRevisitLogs] = useState<any[]>([]);
-  const [pendingPayments, setPendingPayments] = useState<any[]>([]);
-  const [allAdminPayments, setAllAdminPayments] = useState<any[]>([])
-  const [allExpenses, setAllExpenses] = useState<any[]>([])
+  const [outletVisitsRaw, setOutletVisits] = useState<any[]>([]);
+  const [revisitLogsRaw, setRevisitLogs] = useState<any[]>([]);
+  const [pendingPaymentsRaw, setPendingPayments] = useState<any[]>([]);
+  const [allAdminPaymentsRaw, setAllAdminPayments] = useState<any[]>([])
+  const [allExpensesRaw, setAllExpenses] = useState<any[]>([])
   const [expandedAdminDays, setExpandedAdminDays] = useState<Set<string>>(new Set([localDateStr()]))
   const [collapsedAdminSections, setCollapsedAdminSections] = useState<Set<string>>(new Set())
-  const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([]);
+  const [leaveRecordsRaw, setLeaveRecords] = useState<LeaveRecord[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [routeCount, setRouteCount] = useState(0);
@@ -123,7 +124,7 @@ export default function AdminDashboard() {
   const { config } = useStockConfig();
 
   // Sales filters
-  const [salesUsers, setSalesUsers] = useState<AppUser[]>([]);
+  const [salesUsersRaw, setSalesUsers] = useState<AppUser[]>([]);
   const [selectedUser, setSelectedUser] = useState<string>("all");
   const [dateMode, setDateMode] = useState<"day" | "month" | "period">("day");
   const [expandedAllocPerson, setExpandedAllocPerson] = useState<string | null>(null);
@@ -155,7 +156,7 @@ export default function AdminDashboard() {
   // Which roles are swept, and who is individually let off. Exemptions are
   // stored as the people excluded rather than included, so somebody hired next
   // month is covered from their first day instead of quietly escaping.
-  const [attRoles, setAttRoles] = useState<string[]>(['offline_sales', 'online_sales', 'sales_manager']);
+  const [attRoles, setAttRoles] = useState<string[]>(['offline_sales', 'sales_manager']);
   const [attExempt, setAttExempt] = useState<string[]>([]);
   const [attSaving, setAttSaving] = useState(false);
   const [attSaved, setAttSaved] = useState(false);
@@ -276,7 +277,7 @@ export default function AdminDashboard() {
         .filter((u) => u.status === "approved");
       setSalesUsers(
         approved.filter(
-          (u) => u.role === "offline_sales" || u.role === "online_sales",
+          (u) => isFieldStaff(u),
         ),
       );
       // Everybody, for the attendance exemption list — which has to be able to
@@ -298,7 +299,29 @@ export default function AdminDashboard() {
   }, []);
 
   // Who is out in the field right now. Scoped to today so it stays cheap.
-  const [todayDuty, setTodayDuty] = useState<any[]>([]);
+  const [todayDutyRaw, setTodayDuty] = useState<any[]>([]);
+
+  /**
+   * What this viewer is shown. A sales manager sees their own team (their
+   * reportees, staff nobody is assigned to yet, and themselves), never another
+   * manager or another manager's people. Filtered once here, so every count,
+   * list and picker on the dashboard agrees. Admins see everything.
+   * Records with no person on them (a party's bank transfer) stay.
+   */
+  const team = useTeam();
+  const sees = useCanSee(appUser, team);
+  const seesOpt = (uid?: string | null) => !uid || sees(uid);
+  const visitLogs = useMemo(() => visitLogsRaw.filter((l: any) => sees(l.salesPersonId)), [visitLogsRaw, sees]);
+  const outletVisits = useMemo(() => outletVisitsRaw.filter((v: any) => sees(v.uid)), [outletVisitsRaw, sees]);
+  const revisitLogs = useMemo(() => revisitLogsRaw.filter((r: any) => sees(r.salesPersonId)), [revisitLogsRaw, sees]);
+  const pendingPayments = useMemo(() => pendingPaymentsRaw.filter((p: any) => seesOpt(p.collectedBy)), [pendingPaymentsRaw, sees]);
+  const allAdminPayments = useMemo(() => allAdminPaymentsRaw.filter((p: any) => seesOpt(p.collectedBy)), [allAdminPaymentsRaw, sees]);
+  const allExpenses = useMemo(() => allExpensesRaw.filter((e: any) => sees(e.userId)), [allExpensesRaw, sees]);
+  const leaveRecords = useMemo(() => leaveRecordsRaw.filter(l => sees(l.uid)), [leaveRecordsRaw, sees]);
+  const salesUsers = useMemo(() => salesUsersRaw.filter(u => sees(u.uid)), [salesUsersRaw, sees]);
+  const todayDuty = useMemo(() => todayDutyRaw.filter((d: any) => sees(d.uid)), [todayDutyRaw, sees]);
+  /** Orders raised by people this viewer may see; company figures use `allocations`. */
+  const allocationsByVisible = useMemo(() => allocations.filter((a: any) => seesOpt(a.createdBy)), [allocations, sees]);
   useEffect(() => {
     const today = localDateStr();
     return onSnapshot(
@@ -319,7 +342,10 @@ export default function AdminDashboard() {
       if (a.fullDayAt) setAttFull(a.fullDayAt);
       if (typeof a.warnMinutes === 'number') setAttWarn(String(a.warnMinutes));
       if (a.halfDayResumeAt) setAttResume(a.halfDayResumeAt);
-      if (Array.isArray(a.roles) && a.roles.length) setAttRoles(a.roles);
+      // Only roles with a punch-in button are offered now; an older saved
+      // list may still name online sales or marketing, which are Office.
+      if (Array.isArray(a.roles) && a.roles.length)
+        setAttRoles(a.roles.filter((r: string) => r === 'offline_sales' || r === 'sales_manager'));
       if (Array.isArray(a.exemptUids)) setAttExempt(a.exemptUids);
     }).catch(() => {});
   }, [appUser?.role]);
@@ -577,15 +603,12 @@ export default function AdminDashboard() {
 
                 <Field
                   label="Roles this applies to"
-                  hint="Admins and super admins are never marked, whatever is chosen here."
+                  hint="Admins and Office staff are never marked: they have no punch-in button."
                 >
                   <div className="oc-wrap" style={{ gap: 8 }}>
                     {([
-                      ['offline_sales', 'Sales officer'],
-                      ['online_sales', 'Online sales'],
-                      ['sales_manager', 'Sales manager'],
-                      ['offline_marketing', 'Marketing'],
-                      ['online_marketing', 'Online marketing'],
+                      ['offline_sales', 'Staff · Field'],
+                      ['sales_manager', 'Manager'],
                     ] as [string, string][]).map(([role, label]) => {
                       const on = attRoles.includes(role);
                       // Marketing has no punch-in screen at all, so anyone in
@@ -2162,7 +2185,7 @@ export default function AdminDashboard() {
                     string,
                     { count: number; total: number; packets: number; allocs: any[] }
                   > = {};
-                  allocations
+                  allocationsByVisible
                     .filter((a: any) => {
                       if (selectedUser !== "all" && a.createdByName !== selectedUser) return false;
                       const createdDate = a.createdAt ? localDateStr(new Date(a.createdAt)) : "";

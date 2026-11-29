@@ -180,7 +180,7 @@ export default function QuickAddParty({ parties, coordinates, onCancel, onCreate
       await addDoc(collection(db, 'alerts'), {
         type: 'new_party',
         message: `${appUser.name} added ${type}: ${data.name} during a field visit`,
-        relatedId: ref.id, toRole: 'admin_group',
+        relatedId: ref.id, toRole: 'admin_group', aboutUid: appUser.uid,
         read: false, createdAt: Date.now(),
       })
 

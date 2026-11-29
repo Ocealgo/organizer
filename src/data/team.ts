@@ -65,3 +65,46 @@ export async function addSignOffAlert(
     await addDoc(collection(db, 'alerts'), { ...alert, ...to, read: false, createdAt: at })
   }
 }
+
+// ── Who a manager may see ────────────────────────────────────────────────────
+
+/**
+ * May `viewer` see `person` (and their records) on screen?
+ *
+ * Only sales managers are narrowed. A manager sees themselves, the people who
+ * report to them, staff nobody has been assigned to yet (any manager may act
+ * for those), and admins, whose names appear on shared company records. Not
+ * other managers, and not anyone who reports to another manager.
+ *
+ * Everyone else is unaffected: admins see everyone, and staff screens already
+ * show only their own records.
+ *
+ * Presentation only. The rules still let a manager read these collections.
+ */
+export function canSee(
+  viewer: AppUser | null | undefined,
+  person: Pick<AppUser, 'uid' | 'role' | 'managerId'> | undefined,
+  uid?: string,
+): boolean {
+  if (!viewer || viewer.role !== 'sales_manager') return true
+  const id = person?.uid ?? uid
+  if (id && id === viewer.uid) return true
+  if (!person) return false
+  if (person.role === 'admin' || person.role === 'super_admin') return true
+  if (person.role === 'sales_manager') return false
+  return !person.managerId || person.managerId === viewer.uid
+}
+
+/**
+ * `sees(uid)` for the signed-in viewer. Until users have loaded, a manager
+ * sees only their own records, rather than briefly everybody's.
+ */
+export function useCanSee(viewer: AppUser | null | undefined, team?: Team) {
+  const own = useTeam()
+  const t = team ?? own
+  return useMemo(() => {
+    const sees = (uid: string | undefined | null) =>
+      !uid ? !viewer || viewer.role !== 'sales_manager' : canSee(viewer, t.byUid.get(uid), uid)
+    return sees
+  }, [viewer, t])
+}

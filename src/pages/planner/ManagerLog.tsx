@@ -11,8 +11,9 @@ import { Day, dayOf, statusOf } from '../../attendance/attendance'
 import { useHolidays } from '../../data/useHolidays'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
+import { useCanSee } from '../../data/team'
 import { useConfirm } from '../../hooks/useConfirm'
-import { isAdminRole } from '../../auth/permissions'
+import { isAdminRole, isFieldStaff } from '../../auth/permissions'
 import CustomSelect from '../../components/CustomSelect'
 import DateInput from '../../components/DateInput'
 import DayPicker, { HolidayNote } from '../../components/DayPicker'
@@ -134,7 +135,13 @@ export default function ManagerLog({ onBack }: Props) {
   const today = localDateStr()
 
   const [entries, setEntries] = useState<ManagerActivity[]>([])
-  const [reps, setReps] = useState<AppUser[]>([])
+  const [repsRaw, setReps] = useState<AppUser[]>([])
+  // A manager sees their own team here: their reportees, staff nobody is
+  // assigned to yet, and themselves; never another manager or their people.
+  // Admins see everyone. See canSee in data/team.ts.
+  const seesViewer = useAuth().appUser
+  const sees = useCanSee(seesViewer)
+  const reps = useMemo(() => repsRaw.filter((x: any) => sees(x.uid)), [repsRaw, sees])
   const [mgrs, setMgrs] = useState<AppUser[]>([])
   const [sessions, setSessions] = useState<DutySession[]>([])
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
@@ -187,7 +194,7 @@ export default function ManagerLog({ onBack }: Props) {
       const users = s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
         .filter(u => u.status === 'approved')
         .sort((a, b) => a.name.localeCompare(b.name))
-      setReps(users.filter(u => u.role === 'offline_sales' || u.role === 'online_sales'))
+      setReps(users.filter(u => isFieldStaff(u)))
       setMgrs(users.filter(u => u.role === 'sales_manager'))
     })
     const u2 = onSnapshot(collection(db, 'parties'), s =>

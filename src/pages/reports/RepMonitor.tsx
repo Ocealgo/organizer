@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { isFieldStaff } from '../../auth/permissions'
 import { collection, query, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
@@ -9,6 +10,8 @@ import {
 } from '../../types'
 import { dayOf, statusOf, summaryOf, Summary } from '../../attendance/attendance'
 import { useTheme } from '../../context/ThemeContext'
+import { useCanSee } from '../../data/team'
+import { useAuth } from '../../context/AuthContext'
 import CustomSelect from '../../components/CustomSelect'
 import DateInput from '../../components/DateInput'
 import DayPicker, { HolidayNote } from '../../components/DayPicker'
@@ -180,16 +183,26 @@ interface Eod {
 export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
   const { t } = useTheme()
 
-  const [reps, setReps] = useState<AppUser[]>([])
-  const [visits, setVisits] = useState<OutletVisit[]>([])
-  const [sessions, setSessions] = useState<DutySession[]>([])
+  const [repsRaw, setReps] = useState<AppUser[]>([])
+  const [visitsRaw, setVisits] = useState<OutletVisit[]>([])
+  const [sessionsRaw, setSessions] = useState<DutySession[]>([])
   const [plans, setPlans] = useState<WorkPlan[]>([])
   const [routes, setRoutes] = useState<SalesRoute[]>([])
   /** Declared holidays, so a day off reads as one on the cards and in the report. */
   const [holidays, setHolidays] = useState<Holiday[]>([])
   const holidayOn = useMemo(() => new Map(holidays.map(h => [h.date, h.name])), [holidays])
-  const [targets, setTargets] = useState<SalesTarget[]>([])
-  const [allocations, setAllocations] = useState<UnifiedAllocation[]>([])
+  const [targetsRaw, setTargets] = useState<SalesTarget[]>([])
+  const [allocationsRaw, setAllocations] = useState<UnifiedAllocation[]>([])
+  // A manager sees their own team here: their reportees, staff nobody is
+  // assigned to yet, and themselves; never another manager or their people.
+  // Admins see everyone. See canSee in data/team.ts.
+  const seesViewer = useAuth().appUser
+  const sees = useCanSee(seesViewer)
+  const reps = useMemo(() => repsRaw.filter((x: any) => sees(x.uid)), [repsRaw, sees])
+  const visits = useMemo(() => visitsRaw.filter((x: any) => sees(x.uid)), [visitsRaw, sees])
+  const sessions = useMemo(() => sessionsRaw.filter((x: any) => sees(x.uid)), [sessionsRaw, sees])
+  const targets = useMemo(() => targetsRaw.filter((x: any) => sees(x.uid)), [targetsRaw, sees])
+  const allocations = useMemo(() => allocationsRaw.filter((x: any) => (!x.createdBy || sees(x.createdBy))), [allocationsRaw, sees])
   const [expenses, setExpenses] = useState<ExpenseEntry[]>([])
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
   const [parties, setParties] = useState<Party[]>([])
@@ -275,7 +288,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
     const u1 = onSnapshot(collection(db, 'users'), s =>
       setReps(s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
         .filter(u => u.status === 'approved'
-          && (u.role === 'offline_sales' || u.role === 'online_sales'))
+          && isFieldStaff(u))
         .sort((a, b) => a.name.localeCompare(b.name))))
     const u2h = onSnapshot(collection(db, 'holidays'), s =>
       setHolidays(s.docs.map(d => ({ id: d.id, ...d.data() } as Holiday))))

@@ -12,7 +12,7 @@ import { USERS, PASSWORD, UNKNOWN_PHONE, latestSmsCode } from './fixtures/seed'
 test.describe('signing in', () => {
   test('a rep lands on their own field screen, not the dashboard', async ({ page, loginAs }) => {
     await loginAs('rep')
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toBeVisible()
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toBeVisible()
     await expect(page.getByRole('heading', { name: /needs you today/i })).toHaveCount(0)
   })
 
@@ -42,7 +42,7 @@ test.describe('signing in', () => {
     await page.getByPlaceholder(/^your password$/i).fill('not-the-password')
     await page.getByRole('button', { name: /^sign in$/i }).click()
 
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toHaveCount(0)
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toHaveCount(0)
   })
 
   test('signing out returns to the login screen', async ({ page, loginAs, isMobile }) => {
@@ -67,7 +67,7 @@ test.describe('the same account, either username', () => {
     // The same uid and the same role as the email door opens. A lookup that
     // landed on a different account would look almost identical right up until
     // none of the rep's own data was there.
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toBeVisible()
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toBeVisible()
   })
 
   test('a number nobody registered is refused', async ({ page }) => {
@@ -133,7 +133,7 @@ test.describe('forgetting a password', () => {
     await page.getByPlaceholder('you@example.com').fill(USERS.rep.email)
     await page.getByPlaceholder(/^your password$/i).fill(NEW_PASSWORD)
     await page.getByRole('button', { name: /^sign in$/i }).click()
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toBeVisible()
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toBeVisible()
   })
 
   test('the old password stops working once it has been changed', async ({ page }) => {
@@ -143,7 +143,7 @@ test.describe('forgetting a password', () => {
     await page.getByPlaceholder(/^your password$/i).fill(PASSWORD)
     await page.getByRole('button', { name: /^sign in$/i }).click()
 
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toHaveCount(0)
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toHaveCount(0)
   })
 
   test('an email address is offered a link instead of a code', async ({ page }) => {
@@ -241,7 +241,7 @@ test.describe('a password reset by somebody else', () => {
     await page.getByPlaceholder('Type it again').fill('Chosen123!')
     await page.getByRole('button', { name: /save and carry on/i }).click()
 
-    await expect(page.getByText(`${USERS.rep.name} · Offline sales`)).toBeVisible()
+    await expect(page.getByTestId('field-greeting').filter({ hasText: USERS.rep.name })).toBeVisible()
   })
 
   test('a sales manager cannot reset an admin', async ({ page, loginAs, isMobile }) => {

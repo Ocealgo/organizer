@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, ReactNode } from "react";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { can, isManagement, ROLE_LABELS_PLAIN } from "./auth/permissions";
+import { can, isManagement, isFieldStaff, isOfficeStaff, accountTag } from "./auth/permissions";
 import {
   ThemeProvider, useTheme,
   TextScale, TEXT_SCALE_VALUE, TEXT_SCALE_LABEL,
@@ -14,8 +14,6 @@ import AddPhoneGate from "./pages/auth/AddPhoneGate";
 import ChangePasswordGate from "./pages/auth/ChangePasswordGate";
 import ProfilePage from "./pages/profile/ProfilePage";
 import SalesView from "./pages/sales/SalesView";
-import MarketingView from "./pages/marketing/MarketingView";
-import OnlineMarketingView from "./pages/marketing/OnlineMarketingView";
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import WorkView from "./pages/staff/WorkView";
 import UserManagement from "./pages/admin/UserManagement";
@@ -218,8 +216,10 @@ function AppContent() {
   // inside it is decided per-permission, not per-role.
   const management = isManagement(appUser);
   const canViewUsers = can(appUser, "view_users");
-  const isSales =
-    appUser.role === "offline_sales" || appUser.role === "online_sales";
+  // Two staff dashboards: Field staff get the field app, Office staff the
+  // work screen. Retired roles (online sales, marketing) count as Office.
+  const isSales = isFieldStaff(appUser);
+  const isOffice = isOfficeStaff(appUser);
   const isManagerInField =
     appUser.role === "sales_manager" && managerMode === "field";
 
@@ -232,7 +232,7 @@ function AppContent() {
     <LocationGateIf when={locatesTheirDay}>
     <div style={{ background: t.bg, minHeight: "var(--oc-screen)" }}>
       <TopBar
-        roleLabel={ROLE_LABELS_PLAIN[appUser.role]}
+        roleLabel={accountTag(appUser)}
         showUsers={canViewUsers}
         theme={theme}
         onThemeToggle={toggle}
@@ -257,13 +257,7 @@ function AppContent() {
               <ManagerModeSwitch value={managerMode} onChange={setManagerMode} />
             )}
             {(isSales || isManagerInField) && <SalesView name={appUser.name} />}
-            {appUser.role === "offline_marketing" && (
-              <WorkView primary={{ title: "Marketing plan", desc: "Planned activity in the field", node: <MarketingView /> }} />
-            )}
-            {appUser.role === "online_marketing" && (
-              <WorkView primary={{ title: "Content calendar", desc: "This month's posts and their status", node: <OnlineMarketingView /> }} />
-            )}
-            {appUser.role === "staff" && <WorkView />}
+            {isOffice && <WorkView />}
             {management && !isManagerInField && <AdminDashboard />}
           </>
         )}
@@ -405,7 +399,7 @@ function TopBar({
           >
             Ocealgo
           </span>
-          <span
+          {roleLabel && <span
             className="oc-md-up"
             style={{
               fontSize: 11,
@@ -420,7 +414,7 @@ function TopBar({
             }}
           >
             {roleLabel}
-          </span>
+          </span>}
         </div>
 
         <nav
@@ -556,7 +550,7 @@ function HeaderMenu({
             zIndex: 1000,
           }}
         >
-          <div
+          {roleLabel && <div
             style={{
               padding: "11px 16px",
               fontSize: 12,
@@ -565,7 +559,7 @@ function HeaderMenu({
             }}
           >
             {roleLabel}
-          </div>
+          </div>}
           {showUsers && item("Team", onUsers)}
           {item("Account", onProfile)}
           {item(theme === "dark" ? "Light theme" : "Dark theme", onThemeToggle)}

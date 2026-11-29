@@ -4,13 +4,12 @@ import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
-import { can, ROLE_LABELS_PLAIN } from '../../auth/permissions'
+import { can, ROLE_LABELS_PLAIN, isFieldStaff } from '../../auth/permissions'
 import { useTeam } from '../../data/team'
 import { unfiledPastWeeks } from '../../data/expenses'
 import { localDateStr } from '../../utils/date'
 import type { AppUser, ExpenseReport, LeaveRecord } from '../../types'
 
-const FIELD_ROLES: AppUser['role'][] = ['offline_sales', 'online_sales']
 
 /**
  * The people who report to you, one row each, with what they are doing today
@@ -45,7 +44,7 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenFi
   const today = localDateStr()
 
   const rowFor = (u: AppUser) => {
-    const field = FIELD_ROLES.includes(u.role)
+    const field = isFieldStaff(u)
     const duty = todayDuty.filter((d: any) => d.uid === u.uid)
     const onLeave = leaveRecords.some(l => l.uid === u.uid && l.date === today && l.status === 'active')
     const visits = outletVisits.filter((v: any) => v.uid === u.uid && v.date === today && v.status !== 'abandoned').length

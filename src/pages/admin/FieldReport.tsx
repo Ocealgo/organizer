@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, ReactNode } from 'react'
+import { isFieldStaff } from '../../auth/permissions'
 import { collection, query, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
@@ -9,6 +10,8 @@ import {
 } from '../../types'
 import { useHolidays } from '../../data/useHolidays'
 import { useTheme } from '../../context/ThemeContext'
+import { useCanSee } from '../../data/team'
+import { useAuth } from '../../context/AuthContext'
 import CustomSelect from '../../components/CustomSelect'
 import DateInput from '../../components/DateInput'
 import DayPicker, { HolidayNote } from '../../components/DayPicker'
@@ -107,11 +110,21 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
     return { from, to }
   }, [mode, day, week, month, from, to])
 
-  const [users, setUsers] = useState<AppUser[]>([])
-  const [sessions, setSessions] = useState<DutySession[]>([])
-  const [visits, setVisits] = useState<OutletVisit[]>([])
-  const [contacts, setContacts] = useState<RemoteContact[]>([])
-  const [leaves, setLeaves] = useState<LeaveRecord[]>([])
+  const [usersRaw, setUsers] = useState<AppUser[]>([])
+  const [sessionsRaw, setSessions] = useState<DutySession[]>([])
+  const [visitsRaw, setVisits] = useState<OutletVisit[]>([])
+  const [contactsRaw, setContacts] = useState<RemoteContact[]>([])
+  const [leavesRaw, setLeaves] = useState<LeaveRecord[]>([])
+  // A manager sees their own team here: their reportees, staff nobody is
+  // assigned to yet, and themselves; never another manager or their people.
+  // Admins see everyone. See canSee in data/team.ts.
+  const seesViewer = useAuth().appUser
+  const sees = useCanSee(seesViewer)
+  const users = useMemo(() => usersRaw.filter((x: any) => sees(x.uid)), [usersRaw, sees])
+  const sessions = useMemo(() => sessionsRaw.filter((x: any) => sees(x.uid)), [sessionsRaw, sees])
+  const visits = useMemo(() => visitsRaw.filter((x: any) => sees(x.uid)), [visitsRaw, sees])
+  const contacts = useMemo(() => contactsRaw.filter((x: any) => sees(x.uid)), [contactsRaw, sees])
+  const leaves = useMemo(() => leavesRaw.filter((x: any) => sees(x.uid)), [leavesRaw, sees])
   const [loading, setLoading] = useState(true)
   const [readError, setReadError] = useState<string | null>(null)
 
@@ -175,7 +188,7 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
   const attendance = useMemo(() => {
     const today = localDateStr()
     const reps = users
-      .filter(u => u.role === 'offline_sales' || u.role === 'online_sales')
+      .filter(u => isFieldStaff(u))
       .filter(u => who === 'all' || u.uid === who)
       .sort((a, b) => a.name.localeCompare(b.name))
     const dates: string[] = []

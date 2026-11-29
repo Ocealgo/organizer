@@ -67,11 +67,27 @@ async function recipientsFor(db, alert) {
   const roles = alert.toRole === 'admins' ? ADMIN_ROLES : MANAGEMENT_ROLES
 
   const users = await db.collection('users').where('status', '==', 'approved').get()
+  // About one person: a sales manager hears only about their own team.
+  // Mirrors canSee in src/data/team.ts.
+  let about = null
+  if (alert.aboutUid) {
+    const snap = await db.doc(`users/${alert.aboutUid}`).get()
+    about = snap.exists ? { uid: snap.id, ...snap.data() } : { uid: alert.aboutUid }
+  }
+  const managerSees = (mgrUid) => {
+    if (!about) return true
+    if (about.uid === mgrUid) return true
+    if (about.role === 'admin' || about.role === 'super_admin') return true
+    if (!about.role || about.role === 'sales_manager') return false
+    return !about.managerId || about.managerId === mgrUid
+  }
   const uids = []
   users.forEach(d => {
     const u = d.data()
     if (wantsEveryone) { uids.push(d.id); return }
-    if (roles.includes(u.role)) uids.push(d.id)
+    if (!roles.includes(u.role)) return
+    if (u.role === 'sales_manager' && !managerSees(d.id)) return
+    uids.push(d.id)
   })
   return uids
 }

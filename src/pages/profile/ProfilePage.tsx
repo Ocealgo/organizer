@@ -10,7 +10,7 @@ import {
   PageHeader, Section, Field, Note, GhostButton, PrimaryButton, inputStyle,
 } from '../../components/ui'
 import PushSetting from '../../components/PushSetting'
-import { ROLE_LABELS_PLAIN, isAdminRole, reportsToAdmins } from '../../auth/permissions'
+import { accountTag, isAdminRole, reportsToAdmins } from '../../auth/permissions'
 
 /**
  * Your own account: the name on it, the number that recovers it, the password
@@ -169,13 +169,19 @@ export default function ProfilePage({ onBack }: Props) {
               <input type="email" value={appUser?.email ?? ''} disabled
                 style={{ ...inputStyle(t), color: t.text3 }} />
             </Field>
-            {appUser && (
-              <Field label="Role" hint="Your role, job title and manager are set by an admin.">
+            {appUser && (isAdminRole(appUser) ? (
+              <Field label="Role">
                 <input type="text" disabled data-testid="account-role"
-                  value={[ROLE_LABELS_PLAIN[appUser.role], appUser.designation].filter(Boolean).join(' · ')}
+                  value={accountTag(appUser)}
                   style={{ ...inputStyle(t), color: t.text3 }} />
               </Field>
-            )}
+            ) : (
+              <Field label="Job title" hint="Your job title and manager are set by an admin.">
+                <input type="text" disabled data-testid="account-job-title"
+                  value={appUser.designation || 'Not set yet'}
+                  style={{ ...inputStyle(t), color: t.text3 }} />
+              </Field>
+            ))}
             {appUser && !isAdminRole(appUser) && (
               <Field label="Reports to">
                 <input type="text" disabled data-testid="account-reports-to"

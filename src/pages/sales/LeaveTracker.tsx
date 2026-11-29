@@ -568,7 +568,7 @@ export default function LeaveTracker({ onBack }: Props) {
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>
                             {u.name}
-                            {u.role === 'sales_manager' && <span style={{ fontSize: 12, fontWeight: 400, color: t.text3 }}> · Sales manager</span>}
+                            {u.role === 'sales_manager' && <span style={{ fontSize: 12, fontWeight: 400, color: t.text3 }}> · Manager</span>}
                           </div>
                           <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
                             {dd(monthLeaves)} this month · {dd(total)} in total
@@ -638,7 +638,7 @@ export default function LeaveTracker({ onBack }: Props) {
                           <tr key={r.user.uid} data-testid={`leave-report-${r.user.uid}`}>
                             <td style={reportCell(t, 'left')}>
                               <span style={{ fontWeight: 500, color: t.text }}>{r.user.name}</span>
-                              {r.user.role === 'sales_manager' && <span style={{ fontSize: 12, color: t.text3 }}> · Sales manager</span>}
+                              {r.user.role === 'sales_manager' && <span style={{ fontSize: 12, color: t.text3 }}> · Manager</span>}
                             </td>
                             <td style={reportCell(t)}>{workingDays ?? '—'}</td>
                             <td style={{ ...reportCell(t), fontWeight: 600, color: r.taken ? t.text : t.text3 }}>{fmtDays(r.taken)}</td>

@@ -601,6 +601,12 @@ export interface Alert {
    * their manager and the admins, not every manager in the company.
    */
   toRole?: 'admin_group' | 'everyone' | 'admins'
+  /**
+   * Whom a management alert is about (the rep who collected, closed a day,
+   * added a shop). A sales manager is shown it only if that person is on
+   * their team; see canSee in data/team.ts and recipientsFor in push.js.
+   */
+  aboutUid?: string
 }
 
 // ── ALLOCATION ────────────────────────────────────────────────────────────────

@@ -29,7 +29,7 @@ const MAY_RESET = {
     'offline_marketing', 'online_marketing', 'staff'],
   admin: ['sales_manager', 'offline_sales', 'online_sales',
     'offline_marketing', 'online_marketing', 'staff'],
-  sales_manager: ['offline_sales', 'online_sales'],
+  sales_manager: ['offline_sales', 'online_sales', 'staff'],
 }
 
 /**
@@ -46,10 +46,9 @@ function audiences(managerId, role) {
 }
 
 const ROLE_LABEL = {
-  super_admin: 'Super admin', admin: 'Admin', sales_manager: 'Sales manager',
-  offline_sales: 'Sales officer', online_sales: 'Online sales',
-  offline_marketing: 'Marketing', online_marketing: 'Online marketing',
-  staff: 'Staff',
+  super_admin: 'Super admin', admin: 'Admin', sales_manager: 'Manager',
+  offline_sales: 'Staff · Field', staff: 'Staff · Office',
+  online_sales: 'Staff · Office', offline_marketing: 'Staff · Office', online_marketing: 'Staff · Office',
 }
 
 /** Every role permitted to reset somebody of this role. */

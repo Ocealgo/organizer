@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, CSSProperties } from 'react'
+import { isFieldStaff } from '../../auth/permissions'
 import * as XLSX from 'xlsx'
 import { collection, query, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
@@ -9,6 +10,8 @@ import {
 } from '../../types'
 import { isProductive } from './salesInsights'
 import { useTheme } from '../../context/ThemeContext'
+import { useCanSee } from '../../data/team'
+import { useAuth } from '../../context/AuthContext'
 import CustomSelect from '../../components/CustomSelect'
 import DateInput from '../../components/DateInput'
 import DayPicker, { HolidayNote } from '../../components/DayPicker'
@@ -126,17 +129,25 @@ export default function SalesReport({ onBack }: Props) {
   }, [mode, day, week, month, customFrom, customTo])
 
   // ── data ───────────────────────────────────────────────────────────────────
-  const [salesUsers, setSalesUsers] = useState<AppUser[]>([])
+  const [salesUsersRaw, setSalesUsers] = useState<AppUser[]>([])
   const [visitLogs, setVisitLogs] = useState<any[]>([])
   // The field app writes here; visit_logs is the older flow. Both are counted
   // so nothing silently disappears while the two coexist.
   const [outletVisits, setOutletVisits] = useState<any[]>([])
   const [newParties, setNewParties] = useState<any[]>([])
   const [revisitLogs, setRevisitLogs] = useState<any[]>([])
-  const [allocations, setAllocations] = useState<any[]>([])
+  const [allocationsRaw, setAllocations] = useState<any[]>([])
   /** The month's targets. What counts toward them is already in `allocations`. */
   const [monthTargets, setMonthTargets] = useState<SalesTarget[]>([])
-  const [payments, setPayments] = useState<any[]>([])
+  const [paymentsRaw, setPayments] = useState<any[]>([])
+  // A manager sees their own team here: their reportees, staff nobody is
+  // assigned to yet, and themselves; never another manager or their people.
+  // Admins see everyone. See canSee in data/team.ts.
+  const seesViewer = useAuth().appUser
+  const sees = useCanSee(seesViewer)
+  const salesUsers = useMemo(() => salesUsersRaw.filter((x: any) => sees(x.uid)), [salesUsersRaw, sees])
+  const allocations = useMemo(() => allocationsRaw.filter((x: any) => (!x.createdBy || sees(x.createdBy))), [allocationsRaw, sees])
+  const payments = useMemo(() => paymentsRaw.filter((x: any) => (!x.collectedBy || sees(x.collectedBy))), [paymentsRaw, sees])
   const [expenses, setExpenses] = useState<any[]>([])
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
   const [holidays, setHolidays] = useState<Holiday[]>([])
@@ -147,7 +158,7 @@ export default function SalesReport({ onBack }: Props) {
       setSalesUsers(
         snap.docs
           .map(d => ({ uid: d.id, ...d.data() }) as AppUser)
-          .filter(u => u.status === 'approved' && (u.role === 'offline_sales' || u.role === 'online_sales'))
+          .filter(u => u.status === 'approved' && isFieldStaff(u))
           .sort((a, b) => a.name.localeCompare(b.name)),
       )
     })
