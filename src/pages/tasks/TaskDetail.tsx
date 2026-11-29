@@ -55,12 +55,11 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   )
   if (!task) return null
 
-  // Mirrors firestore.rules: only the owner (whoever created it) edits it;
-  // the assignee moves it along; anyone on it comments and adds links.
-  const isAssignee = task.assigneeUid === appUser.uid
+  // Mirrors firestore.rules: only the owner (whoever created it) moves it or
+  // edits it; anyone on it comments and adds links.
   const isOwner = task.reporterUid === appUser.uid
   const canEdit = isOwner
-  const canMove = isAssignee || isOwner
+  const canMove = isOwner
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setError('')

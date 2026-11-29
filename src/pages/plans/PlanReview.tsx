@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { isOfficeStaff } from '../../auth/permissions'
@@ -9,9 +9,14 @@ import {
 } from '../../data/plans'
 import { useTasks, PRIORITY_LABEL } from '../../data/tasks'
 import type { AppUser, MonthlyPlan } from '../../types'
-import { PageHeader, Field, GhostButton, PrimaryButton, Note, Eyebrow, EmptyState, inputStyle } from '../../components/ui'
+import { PageHeader, Field, GhostButton, PrimaryButton, Note, Eyebrow, EmptyState, ChipGroup, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
-import { localMonthStr } from '../../utils/date'
+import CustomSelect from '../../components/CustomSelect'
+import PeriodPicker, { usePeriod } from '../../components/PeriodPicker'
+import TaskDetail from '../tasks/TaskDetail'
+import { STATUS_LABEL, STATUS_ORDER } from '../../data/tasks'
+import type { Task } from '../../types'
+import { localDateStr, localMonthStr } from '../../utils/date'
 import { useConfirm } from '../../hooks/useConfirm'
 
 const monthEnd = (m: string) => {
@@ -38,11 +43,21 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
   const team = useTeam()
   const { modal, showConfirm, showAlert } = useConfirm()
   const fromLink = initialPlanId?.match(/^(.+)_(\d{4}-\d{2})$/)
-  const [month, setMonth] = useState(fromLink ? fromLink[2] : localMonthStr())
+  // The stretch being looked at; Month (this month) to start. The plans shown
+  // are for the month it starts in; the board shows the tasks inside it.
+  const period = usePeriod('month')
+  const month = period.month
+  const setMonth = (m: string) => { period.setKind('month'); period.setMonth(m) }
+  useEffect(() => { if (fromLink) setMonth(fromLink[2]) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [view, setView] = useState<'plans' | 'board'>('plans')
+  /** Office staff shown; null means everyone. */
+  const [chosen, setChosen] = useState<string[] | null>(null)
+  const [taskOpen, setTaskOpen] = useState<string | undefined>()
   const [openUid, setOpenUid] = useState<string | undefined>(fromLink ? fromLink[1] : initialUid)
   const pending = usePendingPlans(appUser)
   const plans = usePlansForMonth(appUser, month)
   const { tasks } = useTasks(appUser, `${month}-01`, monthEnd(month))
+  const { tasks: rangeTasks } = useTasks(appUser, period.range.from, period.range.to)
   const [note, setNote] = useState('')
   const [removing, setRemoving] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
@@ -50,6 +65,13 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
   const people = useMemo(() => appUser ? reviewableStaff(appUser, team.approved).sort((a, b) => a.name.localeCompare(b.name)) : [],
     [appUser, team.approved])
   const planOf = (uid: string) => plans.find(p => p.uid === uid)
+  const shownPeople = chosen ? people.filter(u => chosen.includes(u.uid)) : people
+  const toggle = (uid: string) => {
+    if (uid === '__all') { setChosen(chosen ? null : []); return }
+    const cur = chosen ?? people.map(u => u.uid)
+    const next = cur.includes(uid) ? cur.filter(x => x !== uid) : [...cur, uid]
+    setChosen(next.length === people.length ? null : next)
+  }
   const waiting = pending.length
   const when = (at?: number) => at ? new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
   if (!appUser) return null
@@ -60,6 +82,8 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
       await showAlert('Could not save that', e?.code === 'permission-denied' ? 'That change was refused.' : (e?.message || 'Try again.'))
     } finally { setBusy(false) }
   }
+
+  if (taskOpen) return <TaskDetail id={taskOpen} team={team} onBack={() => setTaskOpen(undefined)} />
 
   // ── One person's plan ──
   if (openUid) {
@@ -203,16 +227,41 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
             </div>
           </div>
         )}
-        <div style={{ maxWidth: 220 }}><Field label="Team for month"><DateInput type="month" value={month} onChange={setMonth} /></Field></div>
+        <div data-testid="plans-filters" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <PeriodPicker p={period} testId="plans-period" />
+          {people.length > 0 && (
+            <div data-testid="plans-people" style={{ maxWidth: 420 }}>
+              <Field label="Office staff">
+                <CustomSelect value="" onChange={() => {}} placeholder="Nobody chosen"
+                  values={chosen === null ? ['__all', ...people.map(u => u.uid)] : chosen}
+                  onToggle={toggle}
+                  options={[
+                    { value: '__all', label: `Everyone (${people.length})` },
+                    ...people.map(u => ({ value: u.uid, label: u.name, sub: u.designation || 'Office' })),
+                  ]} />
+              </Field>
+            </div>
+          )}
+          <ChipGroup value={view} onChange={setView}
+            options={[{ id: 'plans', label: 'Plans' }, { id: 'board', label: 'Board' }]} />
+        </div>
         {people.length === 0 ? (
           <EmptyState title="No office staff on your team" body="Plans come from Office staff who report to you, or who have no manager yet." />
+        ) : view === 'board' ? (
+          <TeamBoard tasks={rangeTasks.filter(x => shownPeople.some(u => u.uid === x.assigneeUid))}
+            label={period.label} onOpen={setTaskOpen} />
         ) : (
           <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-            {people.map(u => {
+            <div style={{ fontSize: 12, color: t.text3, paddingBottom: 6 }}>
+              Plans for {monthTitle(month)} · tasks done: {period.label}
+            </div>
+            {shownPeople.map(u => {
               const p = planOf(u.uid)
               const ach = p ? achievedFrom(p, tasks) : {}
               const d = Object.values(ach).reduce((a, b) => a + b, 0)
               const needsYou = p && (p.status === 'submitted' || p.status === 'month_submitted')
+              const inRange = rangeTasks.filter(x => x.assigneeUid === u.uid)
+              const inRangeDone = inRange.filter(x => x.status === 'done').length
               return (
                 <button key={u.uid} className="oc-row" data-testid={`plan-of-${u.uid}`} onClick={() => setOpenUid(u.uid)}
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%',
@@ -220,7 +269,9 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
                     padding: '11px 0', cursor: 'pointer', minHeight: 44 }}>
                   <span>
                     <span style={{ display: 'block', fontSize: 14, color: t.text }}>{u.name}</span>
-                    <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>{u.designation || 'Office'}</span>
+                    <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                      {u.designation || 'Office'} · {inRangeDone} of {inRange.length} tasks done
+                    </span>
                   </span>
                   <span style={{ textAlign: 'right', fontSize: 13, color: needsYou ? t.warn : t.text2, whiteSpace: 'nowrap' }}>
                     {p ? PLAN_STATUS_LABEL[p.status] : 'Not started'}
@@ -235,6 +286,48 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
         )}
       </div>
       {modal}
+    </div>
+  )
+}
+
+/**
+ * The team's tasks as a board: one column per status, a card per task with
+ * who it is for and its day. Moving is done from the task itself (only its
+ * owner may), so the board is for seeing where everything stands.
+ */
+function TeamBoard({ tasks, label, onOpen }: { tasks: Task[]; label: string; onOpen: (id: string) => void }) {
+  const { t } = useTheme()
+  const today = localDateStr()
+  const short = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
+  if (tasks.length === 0) {
+    return <EmptyState title="No tasks in this stretch" body={`Nobody chosen has tasks for ${label}.`} />
+  }
+  return (
+    <div className="oc-scroll-x" data-testid="team-board"
+      style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(210px, 1fr))', gap: 12 }}>
+      {STATUS_ORDER.map(s => {
+        const col = tasks.filter(x => x.status === s).sort((a, b) => a.date.localeCompare(b.date))
+        return (
+          <div key={s} data-testid={`board-col-${s}`} style={{ background: t.tint, borderRadius: 6, padding: '10px 10px 12px', minHeight: 140 }}>
+            <div style={{ fontSize: 12, color: t.text3, marginBottom: 8 }}>{STATUS_LABEL[s]} · {col.length}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {col.map(x => {
+                const late = x.status !== 'done' && x.date < today
+                return (
+                  <button key={x.id} type="button" className="oc-row" data-testid={`card-${x.id}`} onClick={() => onOpen(x.id!)}
+                    style={{ textAlign: 'left', background: t.bg, border: `0.5px solid ${t.border}`, borderRadius: 6,
+                      padding: '9px 10px', cursor: 'pointer' }}>
+                    <span style={{ display: 'block', fontSize: 13, color: t.text, lineHeight: 1.4 }}>{x.title}</span>
+                    <span style={{ display: 'block', fontSize: 12, color: late ? t.warn : t.text3, marginTop: 4 }}>
+                      {x.assigneeName} · {short(x.date)}{late ? ' · overdue' : ''}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }

@@ -73,9 +73,9 @@ export async function moveTask(by: AppUser, t: Task, status: TaskStatus) {
     completedAt: status === 'done' ? now : null,
   })
   historyLine(batch, t.id!, { action: 'status', from: t.status, to: status, by: by.uid, byName: by.name, at: now })
-  // Tell whoever set it when it needs them: ready to check, stuck, or finished.
-  if (t.reporterUid !== by.uid && (status === 'in_review' || status === 'blocked' || status === 'done')) {
-    alertTo(batch, t.reporterUid, 'task_status', `${by.name} moved "${t.title}" to ${STATUS_LABEL[status]}`, t.id!)
+  // Only the owner moves a task; tell the person it is for.
+  if (t.assigneeUid !== by.uid) {
+    alertTo(batch, t.assigneeUid, 'task_status', `${by.name} moved "${t.title}" to ${STATUS_LABEL[status]}`, t.id!)
   }
   await batch.commit()
 }

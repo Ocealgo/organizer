@@ -133,12 +133,14 @@ export async function returnPlan(by: AppUser, plan: MonthlyPlan, note: string) {
  */
 export async function approvePlan(by: AppUser, plan: MonthlyPlan, owner: AppUser): Promise<number> {
   const now = Date.now()
-  const viewers = viewersFor(owner, by.uid)
+  // The worker owns the tasks of their own plan (so they can work them); the
+  // reviewer only creates them, which the rules allow for an approved plan.
+  const viewers = viewersFor(owner, owner.uid)
   const taskOf = (r: PlanRow): Omit<Task, 'id'> => ({
     title: r.title, date: r.date, status: 'todo', priority: r.priority,
     ...(r.notes ? { notes: r.notes } : {}),
     assigneeUid: owner.uid, assigneeName: owner.name,
-    reporterUid: by.uid, reporterName: by.name,
+    reporterUid: owner.uid, reporterName: owner.name,
     viewerUids: viewers, planId: plan.id!, planLineKey: lineKeyOf(r),
     commentCount: 0, createdAt: now,
   })

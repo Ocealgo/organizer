@@ -92,20 +92,29 @@ test('a manager gives their reportee a task, and it lands on their day', async (
   await expect(sana.getByText(/Manoj Manager gave you a task for .*: Diwali poster/)).toBeVisible()
 })
 
-test('comments reach the other side, and history says who did what', async ({ page, loginAs, asAlso }) => {
+test('the person a task is for comments; only its owner moves it, and they hear about it', async ({ page, loginAs, asAlso }) => {
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Brochure redesign')
   await loginAs('staff')
+  // Manoj set it: Sana sees no tick box and no Move to, but can comment.
+  await expect(page.getByRole('button', { name: 'Mark "Brochure redesign" done' })).toHaveCount(0)
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Brochure redesign/ }).click()
+  await expect(page.getByTestId('move-to')).toHaveCount(0)
   await page.getByPlaceholder('Write a comment').fill('Draft is in the shared folder')
   await page.getByRole('button', { name: 'Post' }).click()
-  await page.getByTestId('move-to').getByRole('button', { name: 'In review', exact: true }).click()
-  await expect(page.getByTestId('task-history')).toContainText('Sana Staff moved it from To do to In review')
 
   const mgr = await asAlso('manager')
   await mgr.getByRole('button', { name: /^Notifications/ }).click()
-  await expect(mgr.getByText(/Sana Staff moved "Brochure redesign" to In review/)).toBeVisible()
   await expect(mgr.getByText(/Sana Staff on "Brochure redesign": Draft is in the shared folder/)).toBeVisible()
+  await mgr.keyboard.press('Escape')
+  await mgr.getByRole('button', { name: /^Tasks/ }).first().click()
+  await mgr.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
+  await mgr.getByRole('button', { name: /Brochure redesign/ }).click()
+  await mgr.getByTestId('move-to').getByRole('button', { name: 'In review', exact: true }).click()
+  await expect(mgr.getByTestId('task-history')).toContainText('Manoj Manager moved it from To do to In review')
+
+  await page.getByRole('button', { name: /^Notifications/ }).click()
+  await expect(page.getByText(/Manoj Manager moved "Brochure redesign" to In review/)).toBeVisible()
 })
 
 test('another manager sees none of it, and cannot pick that reportee', async ({ page, loginAs }) => {
@@ -121,15 +130,15 @@ test('another manager sees none of it, and cannot pick that reportee', async ({ 
   await expect(page.getByTestId('task-form').getByText('Sana Staff')).toHaveCount(0)
 })
 
-test('only the owner edits a task; the assignee moves it and adds links', async ({ page, loginAs, asAlso }) => {
+test('only the owner edits or moves a task; the person it is for adds links', async ({ page, loginAs, asAlso }) => {
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Diwali carousel')
   await loginAs('staff')
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Diwali carousel/ }).click()
   const detail = page.getByTestId('task-detail')
-  // Manoj set it, so Manoj edits it; Sana works it.
+  // Manoj set it, so only Manoj edits or moves it; Sana comments and adds links.
   await expect(detail.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
-  await expect(detail.getByTestId('move-to')).toBeVisible()
+  await expect(detail.getByTestId('move-to')).toHaveCount(0)
 
   const links = detail.getByTestId('task-links')
   await links.getByLabel('Link', { exact: true }).fill('drive.google.com/drive/folders/abc')

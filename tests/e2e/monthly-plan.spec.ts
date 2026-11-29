@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo, monthlyPlan, dayFromToday } from './fixtures/seed'
+import { reportsTo, monthlyPlan, dayFromToday, task } from './fixtures/seed'
 
 /**
  * The month, planned: the worker uploads or types it, their manager approves,
@@ -195,4 +195,22 @@ test('Monitor office staff: today by default, and any week or month can be picke
   const next = dayFromToday(35).slice(0, 7)
   await page.getByTestId('office-month').locator('input').fill(next)
   await expect(mon).toContainText(new Date(next + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }))
+})
+
+test('Team plans: pick a period and people, and see the team on a board', async ({ page, loginAs }) => {
+  await task('staff', 'staff', dayFromToday(0), 'Board poster')
+  await loginAs('manager')
+  await openTeamPlans(page)
+  // Everyone is chosen to start with.
+  await expect(page.getByTestId('plans-people')).toContainText('Everyone')
+  await page.getByTestId('plans-period').getByRole('button', { name: 'Week', exact: true }).click()
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  const board = page.getByTestId('team-board')
+  await expect(board.getByTestId('board-col-todo')).toContainText('Board poster')
+  await expect(board.getByTestId('board-col-todo')).toContainText('Sana Staff')
+
+  // Untick Sana: her card leaves the board.
+  await page.getByTestId('plans-people').getByText('Everyone').first().click()
+  await page.getByRole('checkbox', { name: /Sana Staff/ }).click()
+  await expect(page.getByText('No tasks in this stretch')).toBeVisible()
 })

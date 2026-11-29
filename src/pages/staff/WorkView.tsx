@@ -123,20 +123,32 @@ export default function WorkView({ primary }: {
                     return (
                       <div key={x.id} data-testid={`today-${x.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10,
                         borderTop: `0.5px solid ${t.border}`, minHeight: 48 }}>
-                        <button type="button" className="oc-action" aria-pressed={isDone}
-                          aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
-                          onClick={() => moveTask(appUser, x, isDone ? 'todo' : 'done')}
-                          style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, cursor: 'pointer',
-                            border: `0.5px solid ${isDone ? t.text2 : t.border2}`, background: isDone ? t.text2 : 'transparent',
-                            color: t.bg, fontSize: 14, lineHeight: '24px', padding: 0 }}>
-                          {isDone ? '✓' : ''}
-                        </button>
+                        {/* Only the owner moves a task: a tick box on your own, a
+                            plain mark on one someone else set for you. */}
+                        {x.reporterUid === appUser.uid ? (
+                          <button type="button" className="oc-action" aria-pressed={isDone}
+                            aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
+                            onClick={() => moveTask(appUser, x, isDone ? 'todo' : 'done')}
+                            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, cursor: 'pointer',
+                              border: `0.5px solid ${isDone ? t.text2 : t.border2}`, background: isDone ? t.text2 : 'transparent',
+                              color: t.bg, fontSize: 14, lineHeight: '24px', padding: 0 }}>
+                            {isDone ? '✓' : ''}
+                          </button>
+                        ) : (
+                          <span aria-hidden title={`Set by ${x.reporterName}; they move it`}
+                            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: 'inline-flex', alignItems: 'center',
+                              justifyContent: 'center', border: `0.5px dashed ${t.border2}`, color: t.text3, fontSize: 13,
+                              background: isDone ? t.tint : 'transparent' }}>
+                            {isDone ? '✓' : ''}
+                          </span>
+                        )}
                         <button type="button" className="oc-row" onClick={() => { setTaskId(x.id); setScreen('tasks') }}
                           style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: '10px 0' }}>
                           <span style={{ display: 'block', fontSize: 14, color: isDone ? t.text3 : t.text,
                             textDecoration: isDone ? 'line-through' : 'none' }}>{x.title}</span>
                           <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
                             {[x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
+                              x.reporterUid !== appUser.uid ? `from ${x.reporterName}` : '',
                               x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
                               x.notes ? x.notes.slice(0, 80) : ''].filter(Boolean).join(' · ') || ' '}
                           </span>

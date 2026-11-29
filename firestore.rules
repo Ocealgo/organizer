@@ -958,24 +958,24 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (approved() && request.auth.uid in resource.data.viewerUids);
 
-      // Hand-made, or made by approving a monthly plan. A plan task must point
-      // at an approved plan belonging to its assignee, created by someone who
-      // may review that plan, so nobody can forge work into a person's month.
+      // Hand-made: the creator owns it. Made by approving a monthly plan: the
+      // worker who wrote the plan owns it (so they can work it), though the
+      // reviewer creates it. A plan task must point at an approved plan of its
+      // assignee, created by someone who may review that plan, so nobody can
+      // forge work into a person's month.
       allow create: if approved()
         && !isFieldRole(userData().role)
-        && request.resource.data.reporterUid == request.auth.uid
         && taskShapeOk(request.resource.data)
         && request.resource.data.commentCount == 0
         && mayAssignTask(request.resource.data.assigneeUid)
         && viewersOk(request.resource.data)
-        && (!request.resource.data.keys().hasAny(['planId', 'planLineKey'])
-            || planTaskOk(request.resource.data));
+        && ((request.resource.data.reporterUid == request.auth.uid
+             && !request.resource.data.keys().hasAny(['planId', 'planLineKey']))
+            || (planTaskOk(request.resource.data)
+                && request.resource.data.reporterUid == request.resource.data.assigneeUid));
 
-      // The person doing it moves it along, and nothing else.
-      allow update: if approved()
-        && resource.data.assigneeUid == request.auth.uid
-        && onlyChanged(['status', 'updatedAt', 'completedAt'])
-        && taskShapeOk(request.resource.data);
+      // Moving a task through its statuses is the owner's, like every other
+      // change (the rule below). The person it is for comments and adds links.
 
       // Only the task's owner (whoever created it) edits it: title, day,
       // priority, notes, who it is for. Reassigning is checked like a new

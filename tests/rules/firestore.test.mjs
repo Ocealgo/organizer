@@ -1793,9 +1793,10 @@ describe('tasks', () => {
   })
 
   // ── changing ──
-  it('the assignee CAN move it along but CANNOT rewrite it', async () => {
+  it('only the owner CAN move it; the person it is for CANNOT move or rewrite it', async () => {
     await seedTask('t1', task(O1, U.mgr))
-    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { title: 'Something easier' }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { date: '2026-12-31' }))
   })
@@ -1920,14 +1921,19 @@ describe('monthly plans', () => {
 
   it('approving CAN create the plan\'s tasks; a task CANNOT be forged into an unapproved plan', async () => {
     await seedPlan(O1, { status: 'submitted' })
-    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r1'), planTask(O1, U.mgr)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r1'), planTask(O1, O1)))
     await seed((db) => updateDoc(doc(db, 'monthly_plans', pid(O1)), { status: 'approved' }))
-    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r1'), planTask(O1, U.mgr)))
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r1'), planTask(O1, O1)))
+  })
+
+  it('a plan task is owned by the worker who planned it, not by the approver', async () => {
+    await seedPlan(O1, { status: 'approved' })
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r2'), planTask(O1, U.mgr)))
   })
 
   it('a plan task CANNOT point at somebody else\'s plan, or be made by the worker themselves', async () => {
     await seedPlan(O1, { status: 'approved' })
-    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 't1'), planTask(O3, U.mgr, { planId: pid(O1) })))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 't1'), planTask(O3, O3, { planId: pid(O1) })))
     await assertFails(setDoc(doc(asUser(O1), 'tasks', 't2'), planTask(O1, O1)))
   })
 
@@ -1999,10 +2005,11 @@ describe('task ownership and links', () => {
     await assertFails(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), { title: 'Admin edit' }))
   })
 
-  it('the assignee of a task someone else owns CAN still move it, not edit it', async () => {
+  it('the person a task is for CANNOT move it when someone else owns it, only comment', async () => {
     await seedTask(task(U.mgr))
-    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2, completedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2, completedAt: 2 }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { priority: 'urgent' }))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 't1', 'comments', 'c1'), { text: 'Done, please check', byUid: O1, byName: O1, at: 2 }))
   })
 
   it('an admin CAN do the housekeeping: who may see it, and handing it over', async () => {
