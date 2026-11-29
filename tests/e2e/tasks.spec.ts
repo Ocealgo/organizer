@@ -3,11 +3,12 @@ import { reportsTo, task, dayFromToday } from './fixtures/seed'
 
 /**
  * Tasks: Office work, by the day it shows up on. Office staff, managers and
- * admins have them; Field staff never do.
+ * admins have them; Field staff never do. The work screen shows today only;
+ * All my tasks covers any day, week or month.
  */
 
-async function openMyTasks(page: any) {
-  await page.getByRole('button', { name: /^Today's tasks/ }).click()
+async function openAllTasks(page: any) {
+  await page.getByRole('button', { name: /^All my tasks/ }).click()
   await expect(page.getByTestId('tasks-tab')).toBeVisible()
 }
 
@@ -16,50 +17,60 @@ async function openDashboardTasks(page: any) {
   await expect(page.getByTestId('tasks-tab')).toBeVisible()
 }
 
+/** How the pickers name a day, e.g. "Mon, 7 Dec". */
+const pickerName = (iso: string) =>
+  new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
+
 test('Field staff have no tasks', async ({ page, loginAs }) => {
   await loginAs('rep')
   await expect(page.getByTestId('field-greeting')).toBeVisible()
   await expect(page.getByText(/Today's tasks/)).toHaveCount(0)
 })
 
-test('an Office worker adds a task for today and finishes it', async ({ page, loginAs }) => {
+test('an Office worker adds a task for today and ticks it off', async ({ page, loginAs }) => {
   await loginAs('staff')
-  await openMyTasks(page)
-  await page.getByRole('button', { name: 'New task' }).click()
+  const today = page.getByTestId('today-tasks')
+  await today.getByRole('button', { name: 'Add a task' }).click()
   await page.getByTestId('task-form').getByPlaceholder('e.g. Design the Diwali poster').fill('Write the newsletter')
   await page.getByRole('button', { name: 'Add task' }).click()
-  const row = page.getByRole('button', { name: /Write the newsletter/ })
-  await expect(row).toContainText('To do')
-
-  await row.click()
-  await page.getByTestId('move-to').getByRole('button', { name: 'Done', exact: true }).click()
-  await expect(page.getByTestId('task-history')).toContainText('moved it from To do to Done')
-  await page.getByRole('button', { name: /Back/ }).first().click()
-  await expect(page.getByRole('button', { name: /Write the newsletter/ })).toContainText('Done')
+  await expect(today).toContainText("Today's tasks · 1")
+  await today.getByRole('button', { name: 'Mark "Write the newsletter" done' }).click()
+  await expect(today).toContainText('all done')
 })
 
-test('Today, Week and Custom show the tasks dated in them', async ({ page, loginAs }) => {
+test('the work screen shows only today; All my tasks shows any week, month or day', async ({ page, loginAs }) => {
   await task('staff', 'staff', dayFromToday(0), 'Due today')
-  await task('staff', 'staff', dayFromToday(1), 'Due tomorrow')
-  await task('staff', 'staff', dayFromToday(40), 'Due next month')
+  await task('staff', 'staff', dayFromToday(7), 'Due next week')
+  await task('staff', 'staff', dayFromToday(40), 'Due later on')
   await loginAs('staff')
-  await openMyTasks(page)
+
+  const today = page.getByTestId('today-tasks')
+  await expect(today).toContainText('Due today')
+  await expect(today).not.toContainText('Due next week')
+
+  await openAllTasks(page)
   const period = page.getByTestId('task-period')
-
+  // This week by default.
   await expect(page.getByText('Due today')).toBeVisible()
-  await expect(page.getByText('Due tomorrow')).toHaveCount(0)
+  await expect(page.getByText('Due next week')).toHaveCount(0)
 
-  // The suite's today is never a Sunday, so tomorrow is in this week.
-  await period.getByRole('button', { name: 'Week', exact: true }).click()
-  await expect(page.getByText('Due tomorrow')).toBeVisible()
-  await expect(page.getByText('Due next month')).toHaveCount(0)
+  // Pick next week.
+  const next = dayFromToday(7)
+  await period.getByTestId('pick-week').getByRole('button').first().click()
+  if (next.slice(0, 7) !== dayFromToday(0).slice(0, 7)) await page.getByRole('button', { name: 'Next month' }).click()
+  await page.getByRole('gridcell', { name: new RegExp(`^${pickerName(next)}`) }).click()
+  await expect(page.getByText('Due next week')).toBeVisible()
+  await expect(page.getByText('Due today')).toHaveCount(0)
 
-  await period.getByRole('button', { name: 'Custom', exact: true }).click()
-  await expect(page.getByText('Due next month')).toHaveCount(0)
-  // From today to 45 days on (the To box defaults to a week ahead).
-  const inputs = period.locator('input[type="date"]')
-  await inputs.nth(1).fill(dayFromToday(45))
-  await expect(page.getByText('Due next month')).toBeVisible()
+  // Pick the month the later task is in.
+  await period.getByRole('button', { name: 'Month', exact: true }).click()
+  await period.getByTestId('pick-month').locator('input').fill(dayFromToday(40).slice(0, 7))
+  await expect(page.getByText('Due later on')).toBeVisible()
+
+  // Pick one day.
+  await period.getByRole('button', { name: 'Day', exact: true }).click()
+  await expect(page.getByText('Due today')).toBeVisible()
+  await expect(page.getByText('Due later on')).toHaveCount(0)
 })
 
 test('a manager gives their reportee a task, and it lands on their day', async ({ page, loginAs, asAlso }) => {
@@ -76,7 +87,7 @@ test('a manager gives their reportee a task, and it lands on their day', async (
   await expect(page.getByRole('button', { name: /Diwali poster/ })).toContainText('Sana Staff')
 
   const sana = await asAlso('staff')
-  await expect(sana.getByRole('button', { name: /^Today's tasks · 1/ })).toBeVisible()
+  await expect(sana.getByTestId('today-tasks')).toContainText("Today's tasks · 1")
   await sana.getByRole('button', { name: /^Notifications/ }).click()
   await expect(sana.getByText(/Manoj Manager gave you a task for .*: Diwali poster/)).toBeVisible()
 })
@@ -85,8 +96,7 @@ test('comments reach the other side, and history says who did what', async ({ pa
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Brochure redesign')
   await loginAs('staff')
-  await openMyTasks(page)
-  await page.getByTestId(`task-${id}`).click()
+  await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Brochure redesign/ }).click()
   await page.getByPlaceholder('Write a comment').fill('Draft is in the shared folder')
   await page.getByRole('button', { name: 'Post' }).click()
   await page.getByTestId('move-to').getByRole('button', { name: 'In review', exact: true }).click()

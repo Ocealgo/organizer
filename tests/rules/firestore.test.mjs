@@ -1953,3 +1953,26 @@ describe('monthly plans', () => {
     await assertFails(deleteDoc(doc(asUser(U.admin), 'monthly_plans', pid(O1), 'history', 'h1')))
   })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Office start/end of day: the same duty_sessions record, no vehicle.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('office day', () => {
+  const O = 'office_day_1'
+  beforeEach(() => seed((db) => setDoc(doc(db, 'users', O), {
+    email: 'od@ocealgo.test', name: O, role: 'staff', status: 'approved', createdAt: 1,
+  })))
+  const day = (uid, over = {}) => ({
+    uid, name: uid, date: '2026-12-07', kind: 'office', startAt: 1, status: 'active', createdAt: 1,
+    odometerStatus: 'no_vehicle', odometerIssueNote: 'Office day', ...over,
+  })
+
+  it('an Office worker CAN start their day with no meter reading, and end it', async () => {
+    await assertSucceeds(setDoc(doc(asUser(O), 'duty_sessions', 'd1'), day(O)))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed' }))
+  })
+
+  it('nobody CAN start a day for somebody else', async () => {
+    await assertFails(setDoc(doc(asUser(O), 'duty_sessions', 'd2'), day(U.rep)))
+  })
+})

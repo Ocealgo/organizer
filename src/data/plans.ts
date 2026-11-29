@@ -98,8 +98,8 @@ export async function submitPlan(me: AppUser, plan: MonthlyPlan) {
   await batch.commit()
   await addSignOffAlert(me, {
     type: 'plan_submitted',
-    message: `${me.name} sent their ${monthName(plan.month)} plan for approval · ${plan.rows.length} tasks`,
-    relatedId: plan.id!, url: '/?go=plans',
+    message: `${me.name} asked for approval of their ${monthName(plan.month)} plan · ${plan.rows.length} tasks`,
+    relatedId: plan.id!, url: `/?go=plans&plan=${plan.id}`,
   })
 }
 
@@ -168,7 +168,7 @@ export async function submitMonth(me: AppUser, plan: MonthlyPlan) {
   await addSignOffAlert(me, {
     type: 'month_submitted',
     message: `${me.name} submitted their ${monthName(plan.month)} for review`,
-    relatedId: plan.id!, url: '/?go=plans',
+    relatedId: plan.id!, url: `/?go=plans&plan=${plan.id}`,
   })
 }
 
@@ -433,3 +433,35 @@ export function usePlansForMonth(viewer: AppUser | null | undefined, month: stri
   }, [viewer?.uid, admin, manager, month])
   return plans
 }
+
+/**
+ * Plans waiting on this viewer in any month: sent for approval, or a month
+ * submitted for closing. A December plan sent in November is still here.
+ * Admins: everyone's (status query); a sales manager: their reportees' and
+ * unassigned staff's, the two queries the rules can prove, filtered by status.
+ */
+export function usePendingPlans(viewer: AppUser | null | undefined) {
+  const [plans, setPlans] = useState<MonthlyPlan[]>([])
+  const admin = viewer?.role === 'admin' || viewer?.role === 'super_admin'
+  const manager = viewer?.role === 'sales_manager'
+  useEffect(() => {
+    if (!viewer || (!admin && !manager)) { setPlans([]); return }
+    const col = collection(db, 'monthly_plans')
+    const waiting = (p: MonthlyPlan) => (p.status === 'submitted' || p.status === 'month_submitted') && p.uid !== viewer.uid
+    const read = (snap: { docs: { id: string; data: () => unknown }[] }) =>
+      snap.docs.map(d => ({ id: d.id, ...(d.data() as object) } as MonthlyPlan)).filter(waiting)
+    const sort = (ps: MonthlyPlan[]) => ps.sort((a, b) => (a.submittedAt ?? 0) - (b.submittedAt ?? 0))
+    if (admin) {
+      return onSnapshot(query(col, where('status', 'in', ['submitted', 'month_submitted'])), s => setPlans(sort(read(s))))
+    }
+    let mine: MonthlyPlan[] = [], open: MonthlyPlan[] = []
+    const push = () => setPlans(sort([...mine, ...open]))
+    const u1 = onSnapshot(query(col, where('managerId', '==', viewer.uid)), s => { mine = read(s); push() })
+    const u2 = onSnapshot(query(col, where('managerId', '==', null)), s => { open = read(s); push() })
+    return () => { u1(); u2() }
+  }, [viewer?.uid, admin, manager])
+  return plans
+}
+
+export const monthTitle = (m: string) =>
+  new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })

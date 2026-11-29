@@ -4,8 +4,8 @@ import { useTheme } from '../../context/ThemeContext'
 import { isOfficeStaff } from '../../auth/permissions'
 import { useTeam, canSee } from '../../data/team'
 import {
-  usePlansForMonth, approvePlan, returnPlan, trimPlan, closeMonth,
-  achievedFrom, PLAN_STATUS_LABEL,
+  usePlansForMonth, usePendingPlans, approvePlan, returnPlan, trimPlan, closeMonth,
+  achievedFrom, monthTitle, PLAN_STATUS_LABEL,
 } from '../../data/plans'
 import { useTasks, PRIORITY_LABEL } from '../../data/tasks'
 import type { AppUser, MonthlyPlan } from '../../types'
@@ -28,13 +28,19 @@ export function reviewableStaff(viewer: AppUser, approved: AppUser[]) {
  * A manager's (or admin's) view of their Office team's plans for a month:
  * who has sent one, approve or send it back, and at month end close it.
  */
-export default function PlanReview({ onBack, initialUid }: { onBack: () => void; initialUid?: string }) {
+export default function PlanReview({ onBack, initialUid, initialPlanId }: {
+  onBack: () => void; initialUid?: string
+  /** "<uid>_<YYYY-MM>", from a notification: opens that person's plan in that month. */
+  initialPlanId?: string
+}) {
   const { appUser } = useAuth()
   const { t } = useTheme()
   const team = useTeam()
   const { modal, showConfirm, showAlert } = useConfirm()
-  const [month, setMonth] = useState(localMonthStr())
-  const [openUid, setOpenUid] = useState<string | undefined>(initialUid)
+  const fromLink = initialPlanId?.match(/^(.+)_(\d{4}-\d{2})$/)
+  const [month, setMonth] = useState(fromLink ? fromLink[2] : localMonthStr())
+  const [openUid, setOpenUid] = useState<string | undefined>(fromLink ? fromLink[1] : initialUid)
+  const pending = usePendingPlans(appUser)
   const plans = usePlansForMonth(appUser, month)
   const { tasks } = useTasks(appUser, `${month}-01`, monthEnd(month))
   const [note, setNote] = useState('')
@@ -44,7 +50,8 @@ export default function PlanReview({ onBack, initialUid }: { onBack: () => void;
   const people = useMemo(() => appUser ? reviewableStaff(appUser, team.approved).sort((a, b) => a.name.localeCompare(b.name)) : [],
     [appUser, team.approved])
   const planOf = (uid: string) => plans.find(p => p.uid === uid)
-  const waiting = plans.filter(p => p.status === 'submitted' || p.status === 'month_submitted').length
+  const waiting = pending.length
+  const when = (at?: number) => at ? new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
   if (!appUser) return null
 
   const run = async (fn: () => Promise<void>) => {
@@ -67,8 +74,13 @@ export default function PlanReview({ onBack, initialUid }: { onBack: () => void;
     return (
       <div data-testid="plan-review" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
         <PageHeader eyebrow={`Plan · ${owner.name}`}
-          title={new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
-          subtitle={plan ? `${PLAN_STATUS_LABEL[plan.status]} · ${plan.rows.length} tasks${owner.designation ? ` · ${owner.designation}` : ''}` : 'Not started'}
+          title={`Plan for ${monthTitle(month)}`}
+          subtitle={plan
+            ? [PLAN_STATUS_LABEL[plan.status], `${plan.rows.length} tasks`,
+               plan.status === 'submitted' && plan.submittedAt ? `asked ${when(plan.submittedAt)}` : '',
+               plan.status === 'month_submitted' && plan.monthSubmittedAt ? `month submitted ${when(plan.monthSubmittedAt)}` : '',
+               owner.designation].filter(Boolean).join(' · ')
+            : 'Not started'}
           onBack={back} />
         <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 22, maxWidth: 860 }}>
           {!plan || plan.status === 'draft' || plan.status === 'returned' ? (
@@ -164,7 +176,34 @@ export default function PlanReview({ onBack, initialUid }: { onBack: () => void;
       <PageHeader eyebrow="Plans" title="Team plans"
         subtitle={waiting > 0 ? `${waiting} waiting on you` : 'Nothing waiting on you'} onBack={onBack} />
       <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 860 }}>
-        <div style={{ maxWidth: 220 }}><Field label="Month"><DateInput type="month" value={month} onChange={setMonth} /></Field></div>
+        {pending.length > 0 && (
+          <div data-testid="plans-waiting">
+            <div style={{ marginBottom: 6 }}><Eyebrow>Waiting on you · {pending.length}</Eyebrow></div>
+            <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
+              {pending.map(p => (
+                <button key={p.id} className="oc-row" data-testid={`waiting-${p.id}`}
+                  onClick={() => { setMonth(p.month); setOpenUid(p.uid) }}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%',
+                    textAlign: 'left', background: 'none', border: 'none', borderTop: `0.5px solid ${t.border}`,
+                    padding: '11px 0', cursor: 'pointer', minHeight: 44 }}>
+                  <span>
+                    <span style={{ display: 'block', fontSize: 14, color: t.text }}>
+                      {p.name} {p.status === 'submitted' ? 'asked for approval of' : 'submitted'} <strong style={{ fontWeight: 500 }}>{monthTitle(p.month)}</strong>
+                      {p.status === 'month_submitted' ? ' for closing' : ''}
+                    </span>
+                    <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                      {p.rows.length} tasks · {p.status === 'submitted' ? `asked ${when(p.submittedAt)}` : `sent ${when(p.monthSubmittedAt)}`}
+                    </span>
+                  </span>
+                  <span style={{ fontSize: 13, color: t.warn, whiteSpace: 'nowrap' }}>
+                    {p.status === 'submitted' ? 'Approve' : 'Close'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div style={{ maxWidth: 220 }}><Field label="Team for month"><DateInput type="month" value={month} onChange={setMonth} /></Field></div>
         {people.length === 0 ? (
           <EmptyState title="No office staff on your team" body="Plans come from Office staff who report to you, or who have no manager yet." />
         ) : (

@@ -719,11 +719,12 @@ export async function monthlyPlan(
   const db = getFirestore(admin())
   const u = USERS[who]
   const a = (await db.doc(`users/${u.uid}`).get()).data() as { managerId?: string }
-  const month = dayFromToday(0).slice(0, 7)
   const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
   const planRows = rows.map(([n, title, duty], i) => ({
     key: `r${i}`, date: dayFromToday(n), title, priority: 'medium', ...(duty ? { duty } : {}),
   }))
+  // The month the rows fall in (all rows of one plan share a month).
+  const month = (planRows[0]?.date ?? dayFromToday(0)).slice(0, 7)
   const lines: { key: string; title: string; target: number }[] = []
   for (const r of planRows) {
     const key = r.duty ? slug(r.duty) : `one-${r.key}`

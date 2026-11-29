@@ -214,9 +214,12 @@ exports.endOfDayReminder = onSchedule(
       .get()
     if (open.empty) { console.log('[push] nobody still on duty'); return }
 
-    const uids = [...new Set(open.docs.map(d => d.data().uid).filter(Boolean))]
-    const tokens = await tokensFor(db, uids)
-    const result = await sendTo(db, tokens, {
+    // Field days and office days get their own words: an office worker has no
+    // meter to read, and their "end day" is on the work screen.
+    const isOffice = d => d.data().kind === 'office'
+    const field = [...new Set(open.docs.filter(d => !isOffice(d)).map(d => d.data().uid).filter(Boolean))]
+    const office = [...new Set(open.docs.filter(isOffice).map(d => d.data().uid).filter(Boolean))]
+    const r1 = await sendTo(db, await tokensFor(db, field), {
       title: 'End your day',
       body: 'You are still punched in. Record your closing meter reading before you finish.',
       tag: 'end-of-day',
@@ -224,7 +227,13 @@ exports.endOfDayReminder = onSchedule(
       // names one job should open the screen that does it.
       url: '/?go=duty',
     })
-    console.log(`[push] end of day: ${uids.length} still out, ${result.sent} sent`)
+    const r2 = await sendTo(db, await tokensFor(db, office), {
+      title: 'End your day',
+      body: 'You are still clocked in. End your day on the work screen when you finish.',
+      tag: 'end-of-day',
+      url: '/?go=today',
+    })
+    console.log(`[push] end of day: ${field.length} field + ${office.length} office still on, ${r1.sent + r2.sent} sent`)
   },
 )
 

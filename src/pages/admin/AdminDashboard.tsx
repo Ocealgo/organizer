@@ -53,7 +53,7 @@ import MyTeam from "./MyTeam";
 import TasksTab from "../tasks/TasksTab";
 import PlanReview from "../plans/PlanReview";
 import OfficeMonitor from "../reports/OfficeMonitor";
-import { usePlansForMonth } from "../../data/plans";
+import { usePendingPlans } from "../../data/plans";
 import { useTasks } from "../../data/tasks";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
@@ -338,12 +338,15 @@ export default function AdminDashboard() {
   const { tasks: tasksToday } = useTasks(appUser, todayIso, todayIso);
   const myTasksToday = tasksToday.filter((x) => x.assigneeUid === appUser?.uid);
   const teamTasksToday = tasksToday.filter((x) => x.assigneeUid !== appUser?.uid && sees(x.assigneeUid));
-  const plansThisMonth = usePlansForMonth(appUser, localMonthStr());
-  const plansWaiting = plansThisMonth.filter((p) => (p.status === "submitted" || p.status === "month_submitted") && p.uid !== appUser?.uid).length;
+  // Any month: a December plan sent in November still waits on someone.
+  const plansWaiting = usePendingPlans(appUser).length;
+  const [planToOpen, setPlanToOpen] = useState<string | undefined>();
+  /** Field days only: an office worker's day is not someone "out". */
+  const fieldOutNow = todayDuty.filter((d: any) => d.status === "active" && d.kind !== "office").length;
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     if (p.get("go") === "tasks") { setTaskToOpen(p.get("task") || undefined); setSubScreen("tasks"); }
-    if (p.get("go") === "plans") setSubScreen("plans");
+    if (p.get("go") === "plans") { setPlanToOpen(p.get("plan") || undefined); setSubScreen("plans"); }
   }, []);
   useEffect(() => {
     const today = localDateStr();
@@ -1279,7 +1282,7 @@ export default function AdminDashboard() {
       onBack={() => { setTasksFor(undefined); setTaskToOpen(undefined); setSubScreen("dashboard"); }} />;
 
   if (subScreen === "plans")
-    return <PlanReview onBack={() => setSubScreen("dashboard")} />;
+    return <PlanReview initialPlanId={planToOpen} onBack={() => { setPlanToOpen(undefined); setSubScreen("dashboard"); }} />;
 
   if (subScreen === "officeMonitor")
     return <OfficeMonitor onBack={() => setSubScreen("reportsHome")}
@@ -1489,10 +1492,10 @@ export default function AdminDashboard() {
       name: "Reports",
       desc: "Growth against last period, attendance, and every visit in detail",
       screen: "reportsHome" as SubScreen,
-      value: todayDuty.filter((d: any) => d.status === "active").length > 0
-        ? `${todayDuty.filter((d: any) => d.status === "active").length} out now`
+      value: fieldOutNow > 0
+        ? `${fieldOutNow} out now`
         : `${visitsThisMonth} visits`,
-      warn: todayDuty.filter((d: any) => d.status === "active").length > 0,
+      warn: fieldOutNow > 0,
     },
     // Office staff's monthly plans, for their manager (or an admin) to approve.
     {

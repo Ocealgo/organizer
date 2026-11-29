@@ -128,12 +128,8 @@ test('approving creates the tasks on their days, Done counts toward the plan, an
   await page.getByRole('button', { name: 'OK' }).click().catch(() => {})
 
   const sana = await asAlso('staff')
-  await expect(sana.getByRole('button', { name: /^Today's tasks · 3/ })).toBeVisible()
-  await sana.getByRole('button', { name: /^Today's tasks/ }).click()
-  await sana.getByRole('button', { name: /Instagram post: launch/ }).click()
-  await sana.getByTestId('move-to').getByRole('button', { name: 'Done', exact: true }).click()
-  await sana.getByRole('button', { name: /Back/ }).first().click()
-  await sana.getByRole('button', { name: /Back/ }).first().click()
+  await expect(sana.getByTestId('today-tasks')).toContainText("Today's tasks · 3")
+  await sana.getByRole('button', { name: 'Mark "Instagram post: launch" done' }).click()
 
   await openMyPlan(sana)
   const progress = sana.getByTestId('plan-progress')
@@ -168,4 +164,19 @@ test('Monitor office shows each office worker\'s tasks and plan', async ({ page,
   await expect(row).toContainText('Waiting for approval')
   await row.click()
   await expect(page.getByTestId('tasks-tab')).toBeVisible()
+})
+
+test('a plan for another month waits on the manager with its month named', async ({ page, loginAs }) => {
+  // Sent now, for next month: it must not hide behind this month's list.
+  const next = dayFromToday(35).slice(0, 7)
+  const label = new Date(next + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+  await monthlyPlan('staff', 'submitted', [[35, 'Next month poster']])
+  await loginAs('manager')
+  await expect(page.getByRole('button', { name: /^Team plans/ }).first()).toContainText('1 to review')
+  await openTeamPlans(page)
+  const waiting = page.getByTestId('plans-waiting')
+  await expect(waiting).toContainText(`Sana Staff asked for approval of ${label}`)
+  await waiting.getByRole('button', { name: /Sana Staff/ }).click()
+  await expect(page.getByTestId('plan-review')).toContainText(`Plan for ${label}`)
+  await expect(page.getByTestId('plan-review')).toContainText('Next month poster')
 })

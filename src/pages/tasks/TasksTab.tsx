@@ -7,11 +7,13 @@ import { useTasks, STATUS_LABEL, STATUS_ORDER, PRIORITY_LABEL } from '../../data
 import type { Task, TaskStatus } from '../../types'
 import { PageHeader, EmptyState, GhostButton, ChipGroup, Field } from '../../components/ui'
 import DateInput from '../../components/DateInput'
-import { localDateStr } from '../../utils/date'
+import DayPicker from '../../components/DayPicker'
+import WeekPicker from '../../components/WeekPicker'
+import { localDateStr, localMonthStr } from '../../utils/date'
 import TaskDetail from './TaskDetail'
 import TaskForm from './TaskForm'
 
-type Period = 'today' | 'week' | 'month' | 'custom'
+type Period = 'day' | 'week' | 'month' | 'custom'
 type Scope = 'mine' | 'team'
 
 const addDays = (s: string, n: number) => {
@@ -28,8 +30,9 @@ const dayLabel = (s: string, today: string) => {
 }
 
 /**
- * Office work, by the day it shows up on. Today by default; Week, Month or a
- * custom range. Managers and admins also get their team's tasks.
+ * Office work over any stretch of time: a day, a week or a month you pick
+ * (not only the current one), or a custom range. This week by default; today
+ * alone is on the work screen. Managers and admins also get their team's.
  *
  * `focusUid` narrows the team view to one person (opened from My team).
  */
@@ -44,7 +47,10 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   const today = localDateStr()
   const leads = isAdminRole(appUser) || isSalesManager(appUser)
 
-  const [period, setPeriod] = useState<Period>('today')
+  const [period, setPeriod] = useState<Period>('week')
+  const [day, setDay] = useState(today)
+  const [week, setWeek] = useState(mondayOf(today))
+  const [month, setMonth] = useState(localMonthStr())
   const [from, setFrom] = useState(today)
   const [to, setTo] = useState(addDays(today, 6))
   const [scope, setScope] = useState<Scope>(focusUid ? 'team' : 'mine')
@@ -54,14 +60,14 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   const [adding, setAdding] = useState(false)
 
   const range = useMemo(() => {
-    if (period === 'today') return { from: today, to: today }
-    if (period === 'week') { const m = mondayOf(today); return { from: m, to: addDays(m, 6) } }
+    if (period === 'day') return { from: day, to: day }
+    if (period === 'week') return { from: week, to: addDays(week, 6) }
     if (period === 'month') {
-      const d = new Date(today + 'T00:00:00')
-      return { from: localDateStr(new Date(d.getFullYear(), d.getMonth(), 1)), to: localDateStr(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }
+      const [y, m] = month.split('-').map(Number)
+      return { from: `${month}-01`, to: localDateStr(new Date(y, m, 0)) }
     }
     return from <= to ? { from, to } : { from: to, to: from }
-  }, [period, from, to, today])
+  }, [period, day, week, month, from, to])
 
   const { tasks, loaded } = useTasks(appUser, range.from, range.to)
 
@@ -118,14 +124,17 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   return (
     <div data-testid="tasks-tab" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow={focusName ? `Tasks · ${focusName}` : 'Tasks'}
-        title={period === 'today' ? "Today's tasks" : period === 'week' ? 'This week' : period === 'month' ? 'This month' : 'Tasks'}
+        title={period === 'day' ? dayLabel(day, today)
+          : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
+          : period === 'month' ? new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+          : 'Tasks'}
         subtitle={`${counts.all - (counts.done ?? 0)} open · ${counts.done ?? 0} done`}
         onBack={onBack}
         right={<GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
 
       <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {adding && (
-          <TaskForm team={team} defaultDate={period === 'today' ? today : range.from}
+          <TaskForm team={team} defaultDate={period === 'day' ? day : range.from <= today && today <= range.to ? today : range.from}
             defaultAssignee={focusUid}
             onCancel={() => setAdding(false)}
             onDone={() => setAdding(false)} />
@@ -133,7 +142,16 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
 
         <div data-testid="task-period" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <ChipGroup value={period} onChange={setPeriod}
-            options={[{ id: 'today', label: 'Today' }, { id: 'week', label: 'Week' }, { id: 'month', label: 'Month' }, { id: 'custom', label: 'Custom' }]} />
+            options={[{ id: 'day', label: 'Day' }, { id: 'week', label: 'Week' }, { id: 'month', label: 'Month' }, { id: 'custom', label: 'Custom' }]} />
+          {period === 'day' && (
+            <div data-testid="pick-day" style={{ maxWidth: 360 }}><DayPicker value={day} onChange={setDay} ariaLabel="Day" /></div>
+          )}
+          {period === 'week' && (
+            <div data-testid="pick-week" style={{ maxWidth: 420 }}><WeekPicker value={week} onChange={setWeek} ariaLabel="Week" /></div>
+          )}
+          {period === 'month' && (
+            <div data-testid="pick-month" style={{ maxWidth: 220 }}><DateInput type="month" value={month} onChange={setMonth} ariaLabel="Month" /></div>
+          )}
           {period === 'custom' && (
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
               <Field label="From"><DateInput type="date" value={from} onChange={setFrom} /></Field>
@@ -158,7 +176,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
         </div>
 
         {!loaded ? null : shown.length === 0 ? (
-          <EmptyState title={period === 'today' ? 'Nothing for today' : 'No tasks in this range'}
+          <EmptyState title={period === 'day' ? 'Nothing on this day' : 'No tasks in this range'}
             body={scope === 'mine'
               ? 'Tasks from your approved monthly plan, and ones you or your manager add, show up here on their day.'
               : 'Nobody on your team has tasks in this range.'} />
@@ -166,7 +184,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
           <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
             {Object.keys(byDay).sort().map(d => (
               <div key={d}>
-                {period !== 'today' && (
+                {period !== 'day' && (
                   <div style={{ fontSize: 12, color: t.text3, padding: '14px 0 4px' }}>{dayLabel(d, today)}</div>
                 )}
                 {byDay[d].map(x => <Row key={x.id} x={x} />)}

@@ -1033,6 +1033,11 @@ export interface DutySession {
   uid: string
   name: string
   date: string                    // YYYY-MM-DD, local
+  /**
+   * 'office' for an Office worker's start/end of day (no vehicle, no visits).
+   * Absent on every field day, past and present, so absent means field.
+   */
+  kind?: 'field' | 'office'
 
   routeId?: string
   routeName?: string
