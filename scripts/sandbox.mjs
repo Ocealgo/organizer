@@ -769,12 +769,19 @@ async function recentMonth() {
         const ws = weekStartOf(date)
         if (!reports.has(ws)) {
           const ref = db.collection('expense_reports').doc()
-          const done = ws !== thisWeek
+          // Weeks gone by are handed in; this one is still being filled — except
+          // the two weeks Ravi logged and never sent, and Priya's last week that
+          // came back to her, so "X weeks to submit" and the manager's
+          // "Not filed yet" both have something to show.
+          const lastWeek = plusDays(thisWeek, -7)
+          const unsent = u.uid === USERS.rep.uid
+            && (ws === lastWeek || ws === plusDays(thisWeek, -14))
+          const sentBack = u.uid === USERS.rep2.uid && ws === lastWeek
+          const done = ws !== thisWeek && !unsent
           await ref.set({
             userId: u.uid, userName: u.name, userRole: u.role,
             weekStart: ws, weekEnd: plusDays(ws, 6),
-            // Weeks gone by are handed in; this one is still being filled.
-            status: done ? 'submitted' : 'draft',
+            status: sentBack ? 'rejected' : done ? 'submitted' : 'draft',
             ...(done ? { submittedAt: at(plusDays(ws, 6), 19, 0) } : {}),
             totalAmount: 0, createdAt: at(ws, 9, 0),
           })
