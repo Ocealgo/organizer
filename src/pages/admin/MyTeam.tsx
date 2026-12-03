@@ -6,9 +6,10 @@ import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { can, ROLE_LABELS_PLAIN, isFieldStaff } from '../../auth/permissions'
 import { useTeam } from '../../data/team'
+import { usePendingPlans, monthTitle } from '../../data/plans'
 import { unfiledPastWeeks } from '../../data/expenses'
 import { localDateStr } from '../../utils/date'
-import type { AppUser, ExpenseReport, LeaveRecord } from '../../types'
+import type { AppUser, ExpenseReport, LeaveRecord, Task } from '../../types'
 
 
 /**
@@ -18,16 +19,21 @@ import type { AppUser, ExpenseReport, LeaveRecord } from '../../types'
  * Shown only to someone who has reportees. Reads what the dashboard already
  * holds (today's duty, visits, leave) and adds only the expense weeks.
  */
-export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenField }: {
+export default function MyTeam({ todayDuty, outletVisits, leaveRecords, tasksToday = [], onOpenField, onOpenTasks }: {
   todayDuty: any[]
   outletVisits: any[]
   leaveRecords: LeaveRecord[]
+  /** Today's tasks this viewer can see, for the Office rows. */
+  tasksToday?: Task[]
   /** Open a field rep's day in Field activity. */
   onOpenField: (uid: string) => void
+  /** Open an Office worker's tasks. */
+  onOpenTasks?: (uid: string) => void
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
   const team = useTeam()
+  const pendingPlans = usePendingPlans(appUser)
   const [reports, setReports] = useState<ExpenseReport[]>([])
   const seesExpenses = can(appUser, 'view_expenses') || can(appUser, 'view_reports')
 
@@ -49,8 +55,15 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenFi
     const onLeave = leaveRecords.some(l => l.uid === u.uid && l.date === today && l.status === 'active')
     const visits = outletVisits.filter((v: any) => v.uid === u.uid && v.date === today && v.status !== 'abandoned').length
 
+    const theirs = tasksToday.filter(x => x.assigneeUid === u.uid)
+    const openTasks = theirs.filter(x => x.status !== 'done').length
+    const clock = (at: number) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+    const officeDay = duty.find((d: any) => d.kind === 'office')
+    const taskLine = theirs.length === 0 ? 'No tasks today' : openTasks === 0 ? `${theirs.length} tasks · all done` : `${openTasks} of ${theirs.length} tasks open`
     const status = onLeave ? 'On leave'
-      : !field ? (u.designation || ROLE_LABELS_PLAIN[u.role])
+      : !field ? (officeDay
+          ? (officeDay.status === 'active' ? `In since ${clock(officeDay.startAt)}` : `Ended ${officeDay.endAt ? clock(officeDay.endAt) : ''}`)
+          : 'Not started')
       : duty.some((d: any) => d.status === 'active') ? 'Out now'
       : duty.length > 0 ? 'Day closed'
       : 'Not started'
@@ -61,17 +74,20 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenFi
     const toVerify = mine.filter(r => r.status === 'submitted' && !r.verifiedAt).length
     const unfiled = unfiledPastWeeks(mine).length
 
+    const plan = pendingPlans.find(p => p.uid === u.uid)
     const waiting = [
+      plan && `${monthTitle(plan.month)} ${plan.status === 'submitted' ? 'plan' : 'month'} waiting for you`,
       leaveWaiting > 0 && `${leaveWaiting} leave to decide`,
       toVerify > 0 && `${toVerify} expense week${toVerify === 1 ? '' : 's'} to verify`,
       unfiled > 0 && `${unfiled} week${unfiled === 1 ? '' : 's'} not filed`,
     ].filter(Boolean) as string[]
 
-    return { u, field, status, visits, waiting, out: status === 'Out now' }
+    return { u, field, status, visits, waiting, taskLine, out: status === 'Out now', in: status.startsWith('In since') }
   }
 
   const rows = people.map(rowFor)
   const outNow = rows.filter(r => r.out).length
+  const inNow = rows.filter(r => r.in).length
   const needYou = rows.filter(r => r.waiting.length > 0).length
 
   return (
@@ -81,7 +97,7 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenFi
           My team · {people.length}
         </div>
         <div style={{ fontSize: 12, color: t.text3 }}>
-          {[outNow > 0 && `${outNow} out now`, needYou > 0 && `${needYou} need you`].filter(Boolean).join(' · ')}
+          {[outNow > 0 && `${outNow} out now`, inNow > 0 && `${inNow} in the office`, needYou > 0 && `${needYou} need you`].filter(Boolean).join(' · ')}
         </div>
       </div>
       <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
@@ -94,8 +110,11 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenFi
                   {r.waiting.length ? r.waiting.join(' · ') : 'Nothing waiting on you'}
                 </span>
               </span>
-              <span style={{ fontSize: 13, color: r.out ? t.text : t.text2, whiteSpace: 'nowrap', textAlign: 'right' }}>
+              <span style={{ fontSize: 13, color: r.out || r.in ? t.text : t.text2, whiteSpace: 'nowrap', textAlign: 'right' }}>
                 {r.status}
+                {!r.field && (
+                  <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>{r.taskLine}</span>
+                )}
                 {r.field && r.visits > 0 && (
                   <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
                     {r.visits} {r.visits === 1 ? 'visit' : 'visits'} today
@@ -109,9 +128,10 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, onOpenFi
             width: '100%', textAlign: 'left' as const, background: 'none', border: 'none',
             padding: '11px 0', borderTop: `0.5px solid ${t.border}`, minHeight: 44,
           }
-          return r.field ? (
+          const open = r.field ? () => onOpenField(r.u.uid) : onOpenTasks ? () => onOpenTasks(r.u.uid) : undefined
+          return open ? (
             <button key={r.u.uid} className="oc-row" data-testid={`my-team-${r.u.uid}`}
-              onClick={() => onOpenField(r.u.uid)} style={{ ...style, cursor: 'pointer' }}>
+              onClick={open} style={{ ...style, cursor: 'pointer' }}>
               {inner}
             </button>
           ) : (

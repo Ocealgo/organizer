@@ -85,6 +85,19 @@ alert below, as before.
 | Type | Message | Goes to | Raised when |
 |---|---|---|---|
 | `team_changed` | *Ravi now reports to you* | the new manager | an admin sets somebody's "Reports to" in Team — `UserManagement.tsx` |
+| `task_assigned` | *Manoj gave you a task for 2026-12-05: Design the Diwali poster* | the assignee (not when you set your own) | a task is created or reassigned — `src/data/tasks.ts` |
+| `task_status` | *Divya moved "Diwali poster" to In review* | whoever set the task | the assignee moves it to In review, Blocked or Done |
+| `task_comment` | *Manoj on "Diwali poster": use the gold palette* | the assignee and whoever set it, except the writer | a comment is posted |
+
+Task alerts carry `url: "/?go=tasks&task=<id>"`; the work screen and the dashboard open that task.
+
+| `plan_submitted` | *Divya sent their December 2026 plan for approval · 46 tasks* | their manager + admins (`addSignOffAlert`) | a worker sends a monthly plan — `src/data/plans.ts` |
+| `plan_returned` | *Manoj sent back your December 2026 plan: add the brochure* | the worker | a reviewer sends a plan, or a submitted month, back |
+| `plan_approved` | *Manoj approved your December 2026 plan · 46 tasks are on your days* | the worker | approval, which also creates the tasks |
+| `month_submitted` | *Divya submitted their December 2026 for review* | their manager + admins | the worker submits the month |
+| `month_closed` | *Manoj closed your December 2026: 40 of 46 tasks done* | the worker | the reviewer closes the month (counts frozen) |
+
+Plan alerts link to `/?go=plan` (the worker's plan) or `/?go=plans` (Team plans).
 
 ### Sent to management (`toRole: "admin_group"`)
 

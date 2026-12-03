@@ -158,6 +158,8 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
 
   const shown = useMemo(() => {
     const s = sessions
+      // An office worker's start/end of day is not a field day.
+      .filter(x => x.kind !== 'office')
       .filter(x => who === 'all' || x.uid === who)
       .sort((a, b) => b.date.localeCompare(a.date) || b.startAt - a.startAt)
     return s

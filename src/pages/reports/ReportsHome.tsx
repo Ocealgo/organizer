@@ -29,6 +29,8 @@ interface Props {
   onOpenSales: () => void
   onOpenOpportunities: () => void
   onOpenMonitor: () => void
+  /** Office staff's tasks and monthly plans. */
+  onOpenOfficeMonitor?: () => void
   /** Admins only; absent for everyone else, and the row with it. */
   onOpenManagers?: () => void
 }
@@ -71,7 +73,7 @@ const EMPTY: Totals = { visits: 0, outlets: 0, orderValue: 0, collected: 0 }
  * rather than how long anybody stood in a doorway.
  */
 export default function ReportsHome({
-  onBack, onOpenSales, onOpenOpportunities, onOpenMonitor, onOpenManagers,
+  onBack, onOpenSales, onOpenOpportunities, onOpenMonitor, onOpenOfficeMonitor, onOpenManagers,
 }: Props) {
   const { t } = useTheme()
 
@@ -854,6 +856,11 @@ export default function ReportsHome({
             <ListRow title="Monitor reps"
               desc="Field activity, the end of each day, and a report ranking the reps"
               onClick={onOpenMonitor} />
+            {onOpenOfficeMonitor && (
+              <ListRow title="Monitor office staff"
+                desc="Attendance, tasks done, open and overdue, and each monthly plan, by day, week or month"
+                onClick={onOpenOfficeMonitor} />
+            )}
             {/* Its own screen, not a tab of Monitor reps: other people, an admin's
                 question about them, and data only an admin may read. */}
             {onOpenManagers && (

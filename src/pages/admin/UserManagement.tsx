@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
-import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc } from 'firebase/firestore'
+import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc, getDocs } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { onSnapshot } from '../../data/live'
 import { db, functions } from '../../firebase'
-import { AppUser, UserRole, Permission, PermissionMap, Designation } from '../../types'
+import { AppUser, UserRole, Permission, PermissionMap, Designation, Task } from '../../types'
+import { reassignTask, refreshTaskViewers } from '../../data/tasks'
 import CustomSelect from '../../components/CustomSelect'
 import { canSee } from '../../data/team'
 import { useAuth } from '../../context/AuthContext'
@@ -209,6 +210,7 @@ export default function UserManagement({ onBack }: Props) {
       team.forEach(u => batch.update(doc(db, 'users', u.uid),
         { managerId: deleteField(), managerName: deleteField() }))
       await batch.commit()
+      for (const u of team) await refreshTaskViewers({ uid: u.uid, managerId: undefined })
     } catch (e: any) {
       await showAlert('Could not move their team', e?.message || 'Pick a new manager for each of them by hand.')
     }
@@ -222,6 +224,10 @@ export default function UserManagement({ onBack }: Props) {
     await run(uid, 'change who they report to', mgr
       ? { managerId: mgr.uid, managerName: mgr.name }
       : { managerId: deleteField(), managerName: deleteField() })
+    // Their tasks follow the new line: the new manager sees them, the old one stops.
+    try { await refreshTaskViewers({ uid, managerId: mgr?.uid }) } catch (e) {
+      console.error('[UserManagement] could not update task viewers', e)
+    }
     if (mgr && mgr.uid !== appUser!.uid) {
       try {
         await addDoc(collection(db, 'alerts'), {
@@ -264,6 +270,16 @@ export default function UserManagement({ onBack }: Props) {
     const gainingAdmin = role === 'admin' || role === 'super_admin'
 
     const switchingDashboard = levelOf(target.role) === 'staff' && levelOf(role) === 'staff'
+    // Field staff have no tasks, so anything still open has to go to someone.
+    const toField = isFieldStaff({ role }) && !isFieldStaff(target)
+    let openTasks: Task[] = []
+    if (toField) {
+      try {
+        const snap = await getDocs(query(collection(db, 'tasks'), where('assigneeUid', '==', uid)))
+        openTasks = snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => x.status !== 'done')
+      } catch { /* a manager cannot list them; they cannot change roles either */ }
+    }
+    const taskHeir = (target.managerId && users.find(u => u.uid === target.managerId)) || appUser!
     const detail = [
       `They are ${ROLE_LABELS_PLAIN[target.role]} now.`,
       switchingDashboard
@@ -279,6 +295,9 @@ export default function UserManagement({ onBack }: Props) {
       role === 'sales_manager' && !current
         ? 'They start on the default manager permissions, which you can tune afterwards.'
         : '',
+      openTasks.length > 0
+        ? `They have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}; Field staff have no tasks, so ${openTasks.length === 1 ? 'it goes' : 'they go'} to ${taskHeir.uid === appUser!.uid ? 'you' : taskHeir.name}.`
+        : '',
       !(role === 'sales_manager' || role === 'admin' || role === 'super_admin') && reporteesOf(uid).length > 0
         ? `${reporteesOf(uid).length} ${reporteesOf(uid).length === 1 ? 'person reports' : 'people report'} to them; they will have no manager until you pick a new one.`
         : '',
@@ -293,6 +312,14 @@ export default function UserManagement({ onBack }: Props) {
       switchingDashboard ? 'Move' : 'Change role',
     )
     if (!ok) return
+
+    // Hand over their open tasks before the move, while they can still hold them.
+    for (const task of openTasks) {
+      try { await reassignTask(appUser!, task, taskHeir) } catch (e: any) {
+        await showAlert('Could not hand over a task', `"${task.title}": ${e?.message || 'try again'}. The role was not changed.`)
+        return
+      }
+    }
 
     // Their reporting line has to stay valid for the new role: admins report
     // to nobody, and a sales manager only to an admin.

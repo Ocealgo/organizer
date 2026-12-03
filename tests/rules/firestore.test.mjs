@@ -58,7 +58,8 @@ before(async () => {
     firestore: {
       rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8'),
       host: '127.0.0.1',
-      port: 8080,
+      // RULES_TEST_PORT lets the suite run beside a sandbox that holds 8080.
+      port: Number(process.env.RULES_TEST_PORT || 8080),
     },
   })
 })
@@ -1701,5 +1702,334 @@ describe('reporting lines', () => {
     await assertSucceeds(getDoc(doc(asUser(STAFF), 'designations', 'd1')))
     await assertFails(setDoc(doc(asUser(U.mgrPlus), 'designations', 'd2'), { name: 'x', active: true }))
     await assertSucceeds(setDoc(doc(asUser(U.admin), 'designations', 'd2'), { name: 'x', active: true, createdAt: 1, createdBy: U.admin }))
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Tasks. Office staff, managers and admins have them; Field staff never do.
+// viewerUids = [assignee, reporter, assignee's manager] decides who reads.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('tasks', () => {
+  // office_1 reports to manager_1, office_2 to manager_2, office_3 to nobody.
+  const O1 = 'office_1', O2 = 'office_2', O3 = 'office_3'
+  beforeEach(() => seed(async (db) => {
+    const mk = (uid, managerId) => setDoc(doc(db, 'users', uid), {
+      email: `${uid}@ocealgo.test`, name: uid, role: 'staff', status: 'approved', createdAt: 1,
+      ...(managerId ? { managerId, managerName: managerId } : {}),
+    })
+    await Promise.all([mk(O1, U.mgr), mk(O2, U.mgrPlus), mk(O3)])
+  }))
+
+  const viewers = (assignee, reporter) => {
+    const mgrOf = { [O1]: U.mgr, [O2]: U.mgrPlus }[assignee]
+    return [...new Set([assignee, reporter, ...(mgrOf ? [mgrOf] : [])])]
+  }
+  const task = (assignee, reporter, over = {}) => ({
+    title: 'Design the Diwali poster', date: '2026-12-05', status: 'todo', priority: 'medium',
+    assigneeUid: assignee, assigneeName: assignee, reporterUid: reporter, reporterName: reporter,
+    viewerUids: viewers(assignee, reporter), commentCount: 0, createdAt: 1, ...over,
+  })
+  const put = (by, id, data) => setDoc(doc(asUser(by), 'tasks', id), data)
+  const seedTask = (id, data) => seed((db) => setDoc(doc(db, 'tasks', id), data))
+
+  // ── creating ──
+  it('an Office worker CAN give themselves a task', async () => {
+    await assertSucceeds(put(O1, 't1', task(O1, O1)))
+  })
+
+  it('a Field worker CANNOT make a task, even for themselves', async () => {
+    await assertFails(put(U.rep, 't1', { ...task(U.rep, U.rep), viewerUids: [U.rep] }))
+  })
+
+  it('nobody CAN give a task to Field staff, not even an admin', async () => {
+    await assertFails(put(U.admin, 't1', { ...task(U.rep, U.admin), viewerUids: [U.rep, U.admin] }))
+  })
+
+  it('an Office worker CANNOT give a task to a colleague', async () => {
+    await assertFails(put(O1, 't1', task(O2, O1)))
+  })
+
+  it('a manager CAN give a task to their own reportee and to unassigned staff', async () => {
+    await assertSucceeds(put(U.mgr, 't1', task(O1, U.mgr)))
+    await assertSucceeds(put(U.mgr, 't2', task(O3, U.mgr)))
+  })
+
+  it('a manager CANNOT give a task to another manager\'s reportee', async () => {
+    await assertFails(put(U.mgr, 't1', task(O2, U.mgr)))
+  })
+
+  it('an admin CAN give a task to anyone in the office', async () => {
+    await assertSucceeds(put(U.admin, 't1', task(O2, U.admin)))
+  })
+
+  it('a task CANNOT claim somebody else set it', async () => {
+    await assertFails(put(O1, 't1', task(O1, U.mgr)))
+  })
+
+  it('the viewer list CANNOT leave out the manager, or add a stranger', async () => {
+    await assertFails(put(O1, 't1', { ...task(O1, O1), viewerUids: [O1] }))
+    await assertFails(put(O1, 't2', { ...task(O1, O1), viewerUids: [O1, U.mgr, U.mgrPlus] }))
+  })
+
+  it('a hand-made task CANNOT claim to come from a plan that does not exist', async () => {
+    await assertFails(put(O1, 't1', task(O1, O1, { planId: `${O1}_2026-12` })))
+  })
+
+  // ── reading ──
+  it('the assignee, the reporter and the assignee\'s manager CAN read it; another manager CANNOT', async () => {
+    await seedTask('t1', task(O1, U.admin))
+    await assertSucceeds(getDoc(doc(asUser(O1), 'tasks', 't1')))
+    await assertSucceeds(getDoc(doc(asUser(U.admin), 'tasks', 't1')))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'tasks', 't1')))
+    await assertFails(getDoc(doc(asUser(U.mgrPlus), 'tasks', 't1')))
+    await assertFails(getDoc(doc(asUser(O2), 'tasks', 't1')))
+  })
+
+  it('a list query CAN ask for "tasks I can see", and CANNOT ask for everyone\'s', async () => {
+    await seedTask('t1', task(O1, O1))
+    await assertSucceeds(getDocs(query(collection(asUser(U.mgr), 'tasks'), where('viewerUids', 'array-contains', U.mgr))))
+    await assertFails(getDocs(collection(asUser(U.mgr), 'tasks')))
+    await assertSucceeds(getDocs(collection(asUser(U.admin), 'tasks')))
+  })
+
+  // ── changing ──
+  it('only the owner CAN move it; the person it is for CANNOT move or rewrite it', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { title: 'Something easier' }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { date: '2026-12-31' }))
+  })
+
+  it('whoever set it CAN edit it; another manager CANNOT', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { title: 'Diwali poster, final', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'tasks', 't1'), { title: 'Mine now' }))
+  })
+
+  it('reassigning follows the same rules as assigning', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    // to another manager's reportee: refused
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'),
+      { assigneeUid: O2, assigneeName: O2, viewerUids: viewers(O2, U.mgr) }))
+    // to unassigned staff: fine
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'),
+      { assigneeUid: O3, assigneeName: O3, viewerUids: viewers(O3, U.mgr) }))
+  })
+
+  // ── comments and history ──
+  it('anyone who can see a task CAN comment; nobody else CAN', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    const c = (by) => setDoc(doc(asUser(by), 'tasks', 't1', 'comments', `c_${by}`), { text: 'On it', byUid: by, byName: by, at: 2 })
+    await assertSucceeds(c(O1))
+    await assertSucceeds(c(U.mgr))
+    await assertFails(c(U.mgrPlus))
+  })
+
+  it('a comment CANNOT be posted in somebody else\'s name, or edited by them', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 't1', 'comments', 'c1'), { text: 'x', byUid: U.mgr, byName: 'm', at: 2 }))
+    await seed((db) => setDoc(doc(db, 'tasks', 't1', 'comments', 'c2'), { text: 'Mine', byUid: U.mgr, byName: 'm', at: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1', 'comments', 'c2'), { text: 'Edited', editedAt: 3 }))
+  })
+
+  it('history CAN be added by a viewer, and CANNOT be edited or deleted, even by an admin', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    const h = doc(asUser(O1), 'tasks', 't1', 'history', 'h1')
+    await assertSucceeds(setDoc(h, { action: 'status', from: 'todo', to: 'done', by: O1, byName: O1, at: 2 }))
+    await assertFails(setDoc(doc(asUser(U.mgrPlus), 'tasks', 't1', 'history', 'h2'), { action: 'edited', by: U.mgrPlus, byName: 'x', at: 2 }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'tasks', 't1', 'history', 'h1'), { to: 'todo' }))
+    await assertFails(deleteDoc(doc(asUser(U.admin), 'tasks', 't1', 'history', 'h1')))
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Monthly plans. The worker builds and submits; their manager or an admin
+// approves (which creates the tasks), sends back, and closes the month.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('monthly plans', () => {
+  const O1 = 'office_1', O2 = 'office_2', O3 = 'office_3'
+  const M = '2026-12'
+  beforeEach(() => seed(async (db) => {
+    const mk = (uid, managerId) => setDoc(doc(db, 'users', uid), {
+      email: `${uid}@ocealgo.test`, name: uid, role: 'staff', status: 'approved', createdAt: 1,
+      ...(managerId ? { managerId, managerName: managerId } : {}),
+    })
+    await Promise.all([mk(O1, U.mgr), mk(O2, U.mgrPlus), mk(O3)])
+  }))
+  const mgrOf = { [O1]: U.mgr, [O2]: U.mgrPlus }
+  const plan = (uid, over = {}) => ({
+    uid, name: uid, month: M, managerId: mgrOf[uid] ?? null, status: 'draft',
+    rows: [{ key: 'r1', date: '2026-12-02', title: 'Instagram post', duty: 'Instagram post', priority: 'medium' }],
+    lines: [{ key: 'instagram-post', title: 'Instagram post', target: 1 }],
+    createdAt: 1, ...over,
+  })
+  const pid = (uid) => `${uid}_${M}`
+  const seedPlan = (uid, over) => seed((db) => setDoc(doc(db, 'monthly_plans', pid(uid)), plan(uid, over)))
+  const planTask = (assignee, reporter, over = {}) => ({
+    title: 'Instagram post', date: '2026-12-02', status: 'todo', priority: 'medium',
+    assigneeUid: assignee, assigneeName: assignee, reporterUid: reporter, reporterName: reporter,
+    viewerUids: [...new Set([assignee, reporter, ...(mgrOf[assignee] ? [mgrOf[assignee]] : [])])],
+    commentCount: 0, createdAt: 1, planId: pid(assignee), planLineKey: 'instagram-post', ...over,
+  })
+
+  it('a worker CAN start their own plan as a draft; a Field worker CANNOT', async () => {
+    await assertSucceeds(setDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), plan(O1)))
+    await assertFails(setDoc(doc(asUser(U.rep), 'monthly_plans', `${U.rep}_${M}`), { ...plan(U.rep), managerId: null }))
+  })
+
+  it('a plan CANNOT be started for somebody else, or already approved, or with the wrong manager', async () => {
+    await assertFails(setDoc(doc(asUser(O1), 'monthly_plans', pid(O2)), plan(O2)))
+    await assertFails(setDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), plan(O1, { status: 'approved' })))
+    await assertFails(setDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), plan(O1, { managerId: U.mgrPlus })))
+  })
+
+  it('a worker CAN reach their own month before it exists', async () => {
+    await assertSucceeds(getDoc(doc(asUser(O1), 'monthly_plans', pid(O1))))
+  })
+
+  it('a worker CAN submit, and CANNOT approve their own plan', async () => {
+    await seedPlan(O1)
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { status: 'submitted', submittedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { status: 'approved' }))
+  })
+
+  it('a submitted plan is locked to its worker', async () => {
+    await seedPlan(O1, { status: 'submitted' })
+    await assertFails(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { rows: [] }))
+  })
+
+  it('their own manager CAN approve or send back; another manager CANNOT', async () => {
+    await seedPlan(O1, { status: 'submitted' })
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'monthly_plans', pid(O1)), { status: 'approved' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'monthly_plans', pid(O1)),
+      { status: 'returned', returnNote: 'Add the brochure', returnedAt: 2 }))
+  })
+
+  it('any manager CAN review the plan of someone with no manager; an admin CAN review anyone\'s', async () => {
+    await seedPlan(O3, { status: 'submitted' })
+    await assertSucceeds(updateDoc(doc(asUser(U.mgrPlus), 'monthly_plans', pid(O3)), { status: 'approved', approvedAt: 2 }))
+    await seedPlan(O2, { status: 'submitted' })
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'monthly_plans', pid(O2)), { status: 'approved', approvedAt: 2 }))
+  })
+
+  it('a manager CAN list their team\'s plans, and CANNOT read another manager\'s', async () => {
+    await seedPlan(O1); await seedPlan(O2)
+    await assertSucceeds(getDocs(query(collection(asUser(U.mgr), 'monthly_plans'), where('managerId', '==', U.mgr))))
+    await assertFails(getDoc(doc(asUser(U.mgr), 'monthly_plans', pid(O2))))
+  })
+
+  it('approving CAN create the plan\'s tasks; a task CANNOT be forged into an unapproved plan', async () => {
+    await seedPlan(O1, { status: 'submitted' })
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r1'), planTask(O1, O1)))
+    await seed((db) => updateDoc(doc(db, 'monthly_plans', pid(O1)), { status: 'approved' }))
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r1'), planTask(O1, O1)))
+  })
+
+  it('a plan task is owned by the worker who planned it, not by the approver', async () => {
+    await seedPlan(O1, { status: 'approved' })
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'plan_x_r2'), planTask(O1, U.mgr)))
+  })
+
+  it('a plan task CANNOT point at somebody else\'s plan, or be made by the worker themselves', async () => {
+    await seedPlan(O1, { status: 'approved' })
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 't1'), planTask(O3, O3, { planId: pid(O1) })))
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 't2'), planTask(O1, O1)))
+  })
+
+  it('the worker CAN submit the month; only the reviewer CAN close it', async () => {
+    await seedPlan(O1, { status: 'approved' })
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { status: 'month_submitted', monthSubmittedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'monthly_plans', pid(O1)), { status: 'closed' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'monthly_plans', pid(O1)),
+      { status: 'closed', closedAt: 3, achieved: { 'instagram-post': 1 } }))
+  })
+
+  it('only an admin CAN reopen a closed month', async () => {
+    await seedPlan(O1, { status: 'closed' })
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'monthly_plans', pid(O1)), { status: 'approved' }))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'monthly_plans', pid(O1)), { status: 'approved' }))
+  })
+
+  it('plan history CANNOT be edited or deleted', async () => {
+    await seedPlan(O1)
+    const h = doc(asUser(O1), 'monthly_plans', pid(O1), 'history', 'h1')
+    await assertSucceeds(setDoc(h, { action: 'submitted', by: O1, byName: O1, at: 2 }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'monthly_plans', pid(O1), 'history', 'h1'), { action: 'x' }))
+    await assertFails(deleteDoc(doc(asUser(U.admin), 'monthly_plans', pid(O1), 'history', 'h1')))
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Office start/end of day: the same duty_sessions record, no vehicle.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('office day', () => {
+  const O = 'office_day_1'
+  beforeEach(() => seed((db) => setDoc(doc(db, 'users', O), {
+    email: 'od@ocealgo.test', name: O, role: 'staff', status: 'approved', createdAt: 1,
+  })))
+  const day = (uid, over = {}) => ({
+    uid, name: uid, date: '2026-12-07', kind: 'office', startAt: 1, status: 'active', createdAt: 1,
+    odometerStatus: 'no_vehicle', odometerIssueNote: 'Office day', ...over,
+  })
+
+  it('an Office worker CAN start their day with no meter reading, and end it', async () => {
+    await assertSucceeds(setDoc(doc(asUser(O), 'duty_sessions', 'd1'), day(O)))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed' }))
+  })
+
+  it('nobody CAN start a day for somebody else', async () => {
+    await assertFails(setDoc(doc(asUser(O), 'duty_sessions', 'd2'), day(U.rep)))
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Only a task's owner (whoever created it) edits it; links on a task.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('task ownership and links', () => {
+  const O1 = 'own_office_1' // reports to manager_1
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'users', O1), { email: 'o@ocealgo.test', name: O1, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr, managerName: 'manager_1' })
+  }))
+  const task = (reporter, over = {}) => ({
+    title: 'Poster', date: '2026-12-07', status: 'todo', priority: 'medium',
+    assigneeUid: O1, assigneeName: O1, reporterUid: reporter, reporterName: reporter,
+    viewerUids: [...new Set([O1, reporter, U.mgr])], commentCount: 0, createdAt: 1, ...over,
+  })
+  const seedTask = (data) => seed((db) => setDoc(doc(db, 'tasks', 't1'), data))
+
+  it('the owner CAN edit; the assignee\'s manager and an admin CANNOT edit somebody else\'s task', async () => {
+    await seedTask(task(O1))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { title: 'Poster v2', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { title: 'Manager edit' }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), { title: 'Admin edit' }))
+  })
+
+  it('the person a task is for CANNOT move it when someone else owns it, only comment', async () => {
+    await seedTask(task(U.mgr))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2, completedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { priority: 'urgent' }))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 't1', 'comments', 'c1'), { text: 'Done, please check', byUid: O1, byName: O1, at: 2 }))
+  })
+
+  it('an admin CAN do the housekeeping: who may see it, and handing it over', async () => {
+    await seedTask(task(O1))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), { viewerUids: [O1, U.mgr], updatedAt: 2 }))
+  })
+
+  it('anyone on the task CAN add a link; an outsider CANNOT; a link must be a web address', async () => {
+    await seedTask(task(O1))
+    const link = (by, url, id) => setDoc(doc(asUser(by), 'tasks', 't1', 'links', id), { url, label: 'Draft', byUid: by, byName: by, at: 2 })
+    await assertSucceeds(link(O1, 'https://drive.google.com/x', 'l1'))
+    await assertSucceeds(link(U.mgr, 'https://canva.com/y', 'l2'))
+    await assertFails(link(U.mgrPlus, 'https://canva.com/z', 'l3'))
+    await assertFails(link(O1, 'javascript:alert(1)', 'l4'))
+  })
+
+  it('a link CAN be removed by whoever added it or the task owner, by nobody else', async () => {
+    await seedTask(task(U.admin, { viewerUids: [O1, U.admin, U.mgr] }))
+    await seed((db) => setDoc(doc(db, 'tasks', 't1', 'links', 'l1'), { url: 'https://x.test', byUid: O1, byName: O1, at: 2 }))
+    await assertFails(deleteDoc(doc(asUser(U.mgr), 'tasks', 't1', 'links', 'l1')))
+    await assertSucceeds(deleteDoc(doc(asUser(O1), 'tasks', 't1', 'links', 'l1')))
   })
 })

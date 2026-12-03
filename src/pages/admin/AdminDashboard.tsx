@@ -50,6 +50,11 @@ import CustomSelect from "../../components/CustomSelect";
 import Designations from "./Designations";
 import { useTeam, useCanSee } from "../../data/team";
 import MyTeam from "./MyTeam";
+import TasksTab from "../tasks/TasksTab";
+import PlanReview from "../plans/PlanReview";
+import OfficeMonitor from "../reports/OfficeMonitor";
+import { usePendingPlans } from "../../data/plans";
+import { useTasks } from "../../data/tasks";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -76,6 +81,9 @@ type SubScreen =
   | "opportunities"
   | "settings"
   | "designations"
+  | "tasks"
+  | "plans"
+  | "officeMonitor"
   | "beats"
   | "planner"
   | "managerLog";
@@ -322,6 +330,24 @@ export default function AdminDashboard() {
   const todayDuty = useMemo(() => todayDutyRaw.filter((d: any) => sees(d.uid)), [todayDutyRaw, sees]);
   /** Orders raised by people this viewer may see; company figures use `allocations`. */
   const allocationsByVisible = useMemo(() => allocations.filter((a: any) => seesOpt(a.createdBy)), [allocations, sees]);
+
+  // Tasks: the tile's count, and where a task notification lands.
+  const [tasksFor, setTasksFor] = useState<string | undefined>();
+  const [taskToOpen, setTaskToOpen] = useState<string | undefined>();
+  const todayIso = localDateStr();
+  const { tasks: tasksToday } = useTasks(appUser, todayIso, todayIso);
+  const myTasksToday = tasksToday.filter((x) => x.assigneeUid === appUser?.uid);
+  const teamTasksToday = tasksToday.filter((x) => x.assigneeUid !== appUser?.uid && sees(x.assigneeUid));
+  // Any month: a December plan sent in November still waits on someone.
+  const plansWaiting = usePendingPlans(appUser).length;
+  const [planToOpen, setPlanToOpen] = useState<string | undefined>();
+  /** Field days only: an office worker's day is not someone "out". */
+  const fieldOutNow = todayDuty.filter((d: any) => d.status === "active" && d.kind !== "office").length;
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get("go") === "tasks") { setTaskToOpen(p.get("task") || undefined); setSubScreen("tasks"); }
+    if (p.get("go") === "plans") { setPlanToOpen(p.get("plan") || undefined); setSubScreen("plans"); }
+  }, []);
   useEffect(() => {
     const today = localDateStr();
     return onSnapshot(
@@ -1195,6 +1221,7 @@ export default function AdminDashboard() {
         onOpenSales={() => setSubScreen("reports")}
         onOpenOpportunities={() => setSubScreen("opportunities")}
         onOpenMonitor={() => setSubScreen("monitor")}
+        onOpenOfficeMonitor={() => setSubScreen("officeMonitor")}
         onOpenManagers={isAdminRole(appUser) ? () => setSubScreen("managerLog") : undefined}
       />
     );
@@ -1249,6 +1276,17 @@ export default function AdminDashboard() {
 
   if (subScreen === "managerLog")
     return <ManagerLog onBack={() => setSubScreen("reportsHome")} />;
+
+  if (subScreen === "tasks")
+    return <TasksTab focusUid={tasksFor} initialTaskId={taskToOpen}
+      onBack={() => { setTasksFor(undefined); setTaskToOpen(undefined); setSubScreen("dashboard"); }} />;
+
+  if (subScreen === "plans")
+    return <PlanReview initialPlanId={planToOpen} onBack={() => { setPlanToOpen(undefined); setSubScreen("dashboard"); }} />;
+
+  if (subScreen === "officeMonitor")
+    return <OfficeMonitor onBack={() => setSubScreen("reportsHome")}
+      onOpenPerson={(uid) => { setTasksFor(uid); setSubScreen("tasks"); }} />;
 
   if (subScreen === "designations")
     return <Designations onBack={() => setSubScreen("dashboard")} />;
@@ -1454,10 +1492,25 @@ export default function AdminDashboard() {
       name: "Reports",
       desc: "Growth against last period, attendance, and every visit in detail",
       screen: "reportsHome" as SubScreen,
-      value: todayDuty.filter((d: any) => d.status === "active").length > 0
-        ? `${todayDuty.filter((d: any) => d.status === "active").length} out now`
+      value: fieldOutNow > 0
+        ? `${fieldOutNow} out now`
         : `${visitsThisMonth} visits`,
-      warn: todayDuty.filter((d: any) => d.status === "active").length > 0,
+      warn: fieldOutNow > 0,
+    },
+    // Office staff's monthly plans, for their manager (or an admin) to approve.
+    {
+      name: "Team plans",
+      desc: "Approve monthly plans and close the month",
+      screen: "plans" as SubScreen,
+      value: plansWaiting > 0 ? `${plansWaiting} to review` : "—",
+      warn: plansWaiting > 0,
+    },
+    // Everyone in management has tasks of their own and their team's.
+    {
+      name: "Tasks",
+      desc: "Today's work, yours and your team's",
+      screen: "tasks" as SubScreen,
+      value: `${myTasksToday.filter((x) => x.status !== "done").length} yours · ${teamTasksToday.filter((x) => x.status !== "done").length} team`,
     },
     // Job titles are an admin's to define, like Settings below: no
     // permission grants them, so the filter lets them through by name.
@@ -1478,7 +1531,7 @@ export default function AdminDashboard() {
         }]
       : []),
   ].filter(
-    (m) => m.screen === "settings" || m.screen === "designations"
+    (m) => m.screen === "settings" || m.screen === "designations" || m.screen === "tasks" || m.screen === "plans"
       || can(appUser, SCREEN_PERMISSION[m.screen]),
   );
 
@@ -1653,7 +1706,9 @@ export default function AdminDashboard() {
           >
             {/* The people who report to you. Renders nothing if nobody does. */}
             <MyTeam todayDuty={todayDuty} outletVisits={outletVisits} leaveRecords={leaveRecords}
-              onOpenField={(uid) => { setFieldReportWho(uid); setSubScreen("field"); }} />
+              tasksToday={tasksToday}
+              onOpenField={(uid) => { setFieldReportWho(uid); setSubScreen("field"); }}
+              onOpenTasks={(uid) => { setTasksFor(uid); setSubScreen("tasks"); }} />
 
             {/* Stats */}
             <div className="oc-stats">

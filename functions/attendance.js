@@ -470,10 +470,11 @@ exports.closeOpenDays = onSchedule(
         autoClosedAt: Date.now(),
       })
 
+      const office = session.kind === 'office'
       await db.collection('alerts').add({
         type: 'duty_auto_closed',
         message: `${session.name || 'Somebody'} did not end their day on ${date} `
-          + '— closed automatically, no distance claimed',
+          + (office ? '— closed automatically at 23:59' : '— closed automatically, no distance claimed'),
         relatedId: d.id,
         toRole: 'admin_group',
         aboutUid: session.uid,
@@ -485,11 +486,13 @@ exports.closeOpenDays = onSchedule(
       // Telling only the office means they find out from their manager.
       await db.collection('alerts').add({
         type: 'duty_auto_closed',
-        message: 'Your day was closed automatically because no closing meter reading was given. '
-          + 'No distance is claimed for it, so no allowance either.',
+        message: office
+          ? 'You did not end your day, so it was closed automatically at 23:59.'
+          : 'Your day was closed automatically because no closing meter reading was given. '
+            + 'No distance is claimed for it, so no allowance either.',
         relatedId: d.id,
         toUid: session.uid,
-        url: '/?go=duty',
+        url: office ? '/?go=today' : '/?go=duty',
         read: false,
         createdAt: Date.now(),
       })

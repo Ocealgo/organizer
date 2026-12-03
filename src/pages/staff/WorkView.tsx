@@ -4,17 +4,25 @@ import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
-import { ROLE_LABELS_PLAIN } from '../../auth/permissions'
 import type { LeaveRecord } from '../../types'
-import { PageHeader, RowGroup, ListRow, Section } from '../../components/ui'
+import { PageHeader, RowGroup, ListRow, Section, GhostButton } from '../../components/ui'
 import LeaveHistory from '../sales/LeaveHistory'
+import TasksTab from '../tasks/TasksTab'
+import { useTasks, moveTask, STATUS_LABEL, PRIORITY_LABEL } from '../../data/tasks'
+import { useTeam } from '../../data/team'
+import TaskForm from '../tasks/TaskForm'
+import OfficeDay from './OfficeDay'
+import { localDateStr, localMonthStr } from '../../utils/date'
+import MyPlan from '../plans/MyPlan'
+import { usePlan, PLAN_STATUS_LABEL } from '../../data/plans'
 
 /**
  * Home for everybody who works in the office rather than the field: in-house
  * staff, and the marketing roles, whose existing screen sits inside as one
  * row. Reps have SalesView; managers the dashboard.
  *
- * The task board and the monthly plan land here as further rows.
+ * Today is only today: the start/end of the day, and today's tasks with a
+ * tick to finish each. Other days, weeks and months are under All my tasks.
  */
 export default function WorkView({ primary }: {
   /** The role's own screen, e.g. the content calendar for online marketing. */
@@ -22,7 +30,13 @@ export default function WorkView({ primary }: {
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
-  const [screen, setScreen] = useState<'home' | 'primary' | 'leave'>('home')
+  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan'>('home')
+  const [taskId, setTaskId] = useState<string | undefined>()
+  const [adding, setAdding] = useState(false)
+  const team = useTeam()
+  const today = localDateStr()
+  const { tasks: todays } = useTasks(appUser, today, today)
+  const { plan } = usePlan(appUser?.uid, localMonthStr())
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
 
   useEffect(() => {
@@ -37,11 +51,19 @@ export default function WorkView({ primary }: {
   useEffect(() => {
     const go = new URLSearchParams(window.location.search).get('go')
     if (go === 'leaves') setScreen('leave')
+    if (go === 'plan') setScreen('plan')
+    // go=today (the end-of-day reminder) is the home screen itself.
+    if (go === 'tasks') {
+      setTaskId(new URLSearchParams(window.location.search).get('task') || undefined)
+      setScreen('tasks')
+    }
   }, [])
 
   if (!appUser) return null
 
   if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} onBack={() => setScreen('home')} />
+  if (screen === 'plan') return <MyPlan onBack={() => setScreen('home')} onOpenTasks={() => setScreen('tasks')} />
+  if (screen === 'tasks') return <TasksTab initialTaskId={taskId} onBack={() => { setTaskId(undefined); setScreen('home') }} />
   if (screen === 'primary' && primary) {
     return (
       <div>
@@ -57,17 +79,99 @@ export default function WorkView({ primary }: {
   }
 
   const pendingLeave = leaves.filter(l => l.status === 'pending_approval').length
+  // Job title, not role: roles are an admin's concern (see accountTag).
   const who = [
-    appUser.designation || ROLE_LABELS_PLAIN[appUser.role],
+    appUser.designation,
     appUser.managerName ? `Reports to ${appUser.managerName}` : 'No manager assigned yet',
-  ].join(' · ')
+  ].filter(Boolean).join(' · ')
+  const mine = todays.filter(x => x.assigneeUid === appUser.uid)
+    .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || a.createdAt - b.createdAt)
+  const done = mine.filter(x => x.status === 'done').length
+  const open = mine.length - done
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow="Your work" title={`Hello, ${appUser.name.split(' ')[0]}`} subtitle={who} />
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28 }}>
         <Section label="Today">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <OfficeDay tasksToday={{ done, total: mine.length }} />
+
+            <div data-testid="today-tasks">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, marginBottom: 6 }}>
+                <span style={{ fontSize: 14, fontWeight: 500, color: t.text }}>
+                  Today's tasks · {mine.length}
+                  <span style={{ fontWeight: 400, color: t.text3 }}>
+                    {mine.length ? (open === 0 ? ' · all done' : ` · ${open} to do`) : ''}
+                  </span>
+                </span>
+                <GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'Add a task'}</GhostButton>
+              </div>
+              {adding && (
+                <div style={{ margin: '8px 0 14px' }}>
+                  <TaskForm team={team} defaultDate={today} onCancel={() => setAdding(false)} onDone={() => setAdding(false)} />
+                </div>
+              )}
+              {mine.length === 0 ? (
+                <div style={{ fontSize: 13, color: t.text3, padding: '8px 0' }}>
+                  Nothing planned for today. Add a task, or plan your month.
+                </div>
+              ) : (
+                <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
+                  {mine.map(x => {
+                    const isDone = x.status === 'done'
+                    return (
+                      <div key={x.id} data-testid={`today-${x.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10,
+                        borderTop: `0.5px solid ${t.border}`, minHeight: 48 }}>
+                        {/* Only the owner moves a task: a tick box on your own, a
+                            plain mark on one someone else set for you. */}
+                        {x.reporterUid === appUser.uid ? (
+                          <button type="button" className="oc-action" aria-pressed={isDone}
+                            aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
+                            onClick={() => moveTask(appUser, x, isDone ? 'todo' : 'done')}
+                            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, cursor: 'pointer',
+                              border: `0.5px solid ${isDone ? t.text2 : t.border2}`, background: isDone ? t.text2 : 'transparent',
+                              color: t.bg, fontSize: 14, lineHeight: '24px', padding: 0 }}>
+                            {isDone ? '✓' : ''}
+                          </button>
+                        ) : (
+                          <span aria-hidden title={`Set by ${x.reporterName}; they move it`}
+                            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: 'inline-flex', alignItems: 'center',
+                              justifyContent: 'center', border: `0.5px dashed ${t.border2}`, color: t.text3, fontSize: 13,
+                              background: isDone ? t.tint : 'transparent' }}>
+                            {isDone ? '✓' : ''}
+                          </span>
+                        )}
+                        <button type="button" className="oc-row" onClick={() => { setTaskId(x.id); setScreen('tasks') }}
+                          style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: '10px 0' }}>
+                          <span style={{ display: 'block', fontSize: 14, color: isDone ? t.text3 : t.text,
+                            textDecoration: isDone ? 'line-through' : 'none' }}>{x.title}</span>
+                          <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                            {[x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
+                              x.reporterUid !== appUser.uid ? `from ${x.reporterName}` : '',
+                              x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
+                              x.notes ? x.notes.slice(0, 80) : ''].filter(Boolean).join(' · ') || ' '}
+                          </span>
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </Section>
+
+        <Section label="Your work">
           <RowGroup>
+            <ListRow title="All my tasks" desc="Any day, week or month, with the board"
+              onClick={() => { setTaskId(undefined); setScreen('tasks') }} />
+            <ListRow title="My plan"
+              desc={plan
+                ? `${new Date(plan.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long' })} · ${PLAN_STATUS_LABEL[plan.status]}`
+                : 'Plan this month: type it in or upload the Excel template'}
+              warn={plan?.status === 'returned'}
+              onClick={() => setScreen('plan')} />
             {primary && (
               <ListRow title={primary.title} desc={primary.desc} onClick={() => setScreen('primary')} />
             )}

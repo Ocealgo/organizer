@@ -691,6 +691,61 @@ export async function closeAdmin(): Promise<void> {
   if (app) await deleteApp(app)
 }
 
+/** A task on somebody's day, set by `by`. Viewers are worked out as the app does. */
+export async function task(
+  who: UserKey, by: UserKey, date: string, title: string,
+  over: Record<string, unknown> = {},
+): Promise<string> {
+  const db = getFirestore(admin())
+  const a = (await db.doc(`users/${USERS[who].uid}`).get()).data() as { managerId?: string }
+  const viewerUids = [...new Set([USERS[who].uid, USERS[by].uid, ...(a?.managerId ? [a.managerId] : [])])]
+  const ref = await db.collection('tasks').add({
+    title, date, status: 'todo', priority: 'medium',
+    assigneeUid: USERS[who].uid, assigneeName: USERS[who].name,
+    reporterUid: USERS[by].uid, reporterName: USERS[by].name,
+    viewerUids, commentCount: 0, createdAt: testNow(), ...over,
+  })
+  return ref.id
+}
+
+/**
+ * A monthly plan for `who`, in the suite's current month. Rows are
+ * [day-offset-from-today, title, duty?]. Lines are grouped by duty as the app
+ * does (see linesFrom in src/data/plans.ts).
+ */
+export async function monthlyPlan(
+  who: UserKey, status: string, rows: [number, string, string?][],
+): Promise<string> {
+  const db = getFirestore(admin())
+  const u = USERS[who]
+  const a = (await db.doc(`users/${u.uid}`).get()).data() as { managerId?: string }
+  const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  const planRows = rows.map(([n, title, duty], i) => ({
+    key: `r${i}`, date: dayFromToday(n), title, priority: 'medium', ...(duty ? { duty } : {}),
+  }))
+  // The month the rows fall in (all rows of one plan share a month).
+  const month = (planRows[0]?.date ?? dayFromToday(0)).slice(0, 7)
+  const lines: { key: string; title: string; target: number }[] = []
+  for (const r of planRows) {
+    const key = r.duty ? slug(r.duty) : `one-${r.key}`
+    const l = lines.find(x => x.key === key)
+    if (l) l.target++; else lines.push({ key, title: r.duty || r.title, target: 1 })
+  }
+  const id = `${u.uid}_${month}`
+  await db.doc(`monthly_plans/${id}`).set({
+    uid: u.uid, name: u.name, month, managerId: a?.managerId ?? null, status,
+    rows: planRows, lines, createdAt: testNow(), submittedAt: testNow(),
+  })
+  return id
+}
+
+/** A day `n` days from the suite's today, YYYY-MM-DD. */
+export const dayFromToday = (n: number): string => {
+  const d = testDate()
+  d.setDate(d.getDate() + n)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 /** A management alert about one person, as a rep's action would raise it. */
 export async function alertAbout(who: UserKey, message: string): Promise<void> {
   await getFirestore(admin()).collection('alerts').add({
