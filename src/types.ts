@@ -1659,6 +1659,40 @@ export function salesTargetId(uid: string, month: string): string {
 }
 
 /**
+ * Products picked in a report filter: one id, several, or none for all of them.
+ *
+ * Filters became multi-select so "the baby wipes and the hand & facial" can be
+ * read together. One id still works, so nothing that asks about a single
+ * product had to change.
+ */
+export type ProductPick = string | readonly string[] | undefined
+
+/** The ids picked, or null for every product. */
+export function pickedProducts(pick: ProductPick): Set<string> | null {
+  if (!pick) return null
+  const ids = typeof pick === 'string' ? [pick] : pick
+  return ids.length ? new Set(ids) : null
+}
+
+/**
+ * The picked products' names for a sentence: "A", "A and B", "A, B and C".
+ * `joiner` is "or" where any one of them is enough — "an order of A or B".
+ */
+export function prodsLabel(
+  ids: readonly string[], products: { id?: string; name: string }[], joiner: 'and' | 'or' = 'and',
+): string {
+  const names = ids.map(id => products.find(p => p.id === id)?.name ?? 'one product')
+  if (names.length <= 1) return names[0] ?? ''
+  return `${names.slice(0, -1).join(', ')} ${joiner} ${names[names.length - 1]}`
+}
+
+/** Whether an order's product is among those picked. Nothing picked lets everything through. */
+export function productMatcher(pick: ProductPick): (productId?: string) => boolean {
+  const set = pickedProducts(pick)
+  return set ? (id?: string) => !!id && set.has(id) : () => true
+}
+
+/**
  * Packets a rep has ordered in a month, by the definition the target uses.
  *
  * Here rather than in a screen because three of them ask — the planner where
@@ -1678,12 +1712,13 @@ export function packetsOrdered(
   }[],
   uid: string,
   month: string,
-  /** One product, or every product when absent. */
-  productId?: string,
+  /** One product, several, or every product when absent. */
+  productId?: ProductPick,
 ): number {
+  const wanted = productMatcher(productId)
   return allocations.reduce((n, a) => {
     if (a.createdBy !== uid || a.status === 'cancelled' || !a.createdAt) return n
-    if (productId && a.productId !== productId) return n
+    if (!wanted(a.productId)) return n
     return monthOfMs(a.createdAt) === month ? n + (a.packets || 0) : n
   }, 0)
 }
@@ -1863,12 +1898,13 @@ export function packetsOrderedOn(
   }[],
   uid: string,
   date: string,
-  /** One product, or every product when absent. */
-  productId?: string,
+  /** One product, several, or every product when absent. */
+  productId?: ProductPick,
 ): number {
+  const wanted = productMatcher(productId)
   return allocations.reduce((n, a) => {
     if (a.createdBy !== uid || a.status === 'cancelled' || !a.createdAt) return n
-    if (productId && a.productId !== productId) return n
+    if (!wanted(a.productId)) return n
     return dateOfMs(a.createdAt) === date ? n + (a.packets || 0) : n
   }, 0)
 }

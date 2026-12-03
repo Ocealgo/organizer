@@ -4,7 +4,7 @@ import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import {
   AppUser, DutySession, OutletVisit, Party, Product, GeoPoint, LocationIssue,
-  PaymentType, PaymentMethod, UnifiedAllocation, PaymentTransaction,
+  PaymentMethod, UnifiedAllocation, PaymentTransaction,
   OutletType, OUTLET_TYPE_LABEL, OUTLET_STOCK_LABEL,
   VisitOutcomeCategory, VISIT_OUTCOME_LABEL, VISIT_OUTCOME_REASONS, advanceHeld,
   NO_ORDER_CATEGORIES, SUGGESTED_REMARKS_LENGTH, validateVisitForPunchOut,
@@ -13,12 +13,12 @@ import {
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
 import CustomSelect from '../../components/CustomSelect'
-import DateInput from '../../components/DateInput'
 import QuickAddParty from '../../components/QuickAddParty'
 import { PageHeader, Eyebrow, ChipGroup, GhostButton, PrimaryButton, EmptyState, Note, inputStyle } from '../../components/ui'
 import { getFixOrReason, howToAllowLocation, CHECK_LOCATION_SWITCH, checkGeofence, distanceM, DEFAULT_GEOFENCE_RADIUS_M, proximity } from '../../device/location'
 import { setPartyPin, accurateEnoughForPin } from '../../data/partyPin'
 import { bookAllocation, cancelAllocation } from '../../data/bookAllocation'
+import OrderForm, { OrderLine, OrderTerms } from './OrderForm'
 import { supplierOptions, defaultSupplierId } from '../../data/supplierOptions'
 import { localDateStr } from '../../utils/date'
 
@@ -45,21 +45,6 @@ function requiredFor(outletType: OutletType): string[] {
     case 'hospital': return ['contactPersonName']
     default: return []
   }
-}
-
-const CREDIT_DAYS = 30
-
-/**
- * When payment falls due on a credit order.
- *
- * Not the same date as the delivery, which is what this was wrongly set to —
- * see the note where it is used. Thirty days from the planned dispatch, which
- * is the default the Allocations screen has always used.
- */
-function creditDueFrom(plannedDate: string): string {
-  const d = new Date(plannedDate + 'T00:00:00')
-  d.setDate(d.getDate() + CREDIT_DAYS)
-  return localDateStr(d)
 }
 
 export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
@@ -91,10 +76,7 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
   const [pinning, setPinning] = useState(false)
   const [pinNote, setPinNote] = useState<string | null>(null)
   const [orderOpen, setOrderOpen] = useState(false)
-  const [placingOrder, setPlacingOrder] = useState(false)
   const [removingOrder, setRemovingOrder] = useState<string | null>(null)
-  const [orderProductId, setOrderProductId] = useState('')
-  const [orderQty, setOrderQty] = useState('')
   /**
    * Who is supplying this order — '' meaning Ocealgo itself.
    *
@@ -106,10 +88,6 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
    * usually right, and it is a question rather than an assumption.
    */
   const [orderSourceId, setOrderSourceId] = useState('')
-  const [orderUnit, setOrderUnit] = useState<'packets' | 'cartons'>('packets')
-  const [orderPrice, setOrderPrice] = useState('')
-  const [orderPayment, setOrderPayment] = useState<PaymentType>('credit')
-  const [orderDate, setOrderDate] = useState(localDateStr())
   const [extra, setExtra] = useState<Record<string, any>>({})
   const [category, setCategory] = useState<VisitOutcomeCategory | ''>('')
   const [reason, setReason] = useState('')
@@ -259,27 +237,10 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
   const orderSource = orderSourceId
     ? parties.find(p => p.id === orderSourceId) ?? null
     : null
-  const orderProduct = products.find(p => p.id === orderProductId) ?? null
-
-  const rawQty = parseInt(orderQty)
-  const orderPackets = !isNaN(rawQty) && orderProduct
-    ? (orderUnit === 'cartons' ? rawQty * (orderProduct.unitsPerCarton || 1) : rawQty)
-    : NaN
-
   /** What has actually been booked here, live from the allocations listener. */
   const placedHere = allocations
     .filter(a => (visit?.allocationIds ?? []).includes(a.id!) && a.status !== 'cancelled')
     .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
-
-  /** Why the order form is not ready to be placed. Never blocks punch-out. */
-  const orderProblem = !orderProductId && !orderQty ? null
-    : !orderProductId ? 'Choose which product they ordered.'
-    : isNaN(orderPackets) || orderPackets <= 0 ? 'Enter how much they ordered.'
-    : null
-
-  const orderTotal = orderProduct && !isNaN(orderPackets) && orderPackets > 0 && !orderSource
-    ? orderPackets * (parseFloat(orderPrice) || orderProduct.defaultPricePerUnit)
-    : 0
 
   // ── where the shop is, as opposed to where the rep is ─────────────────────
   /**
@@ -509,43 +470,38 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
    * rehydrates this form when an interrupted visit is resumed — and meant a
    * punch-out that failed halfway booked the order a second time on the retry.
    */
-  async function placeOrder() {
-    if (!visit || !visitedParty || !orderProduct || orderProblem) return
+  async function bookLine(line: OrderLine, terms: OrderTerms): Promise<string> {
+    if (!visit || !visitedParty) throw new Error('The visit is not open.')
+    return bookAllocation({
+      party: visitedParty,
+      product: line.product,
+      packets: line.packets,
+      supplier: orderSource,
+      pricePerPacket: line.pricePerPacket,
+      paymentType: terms.paymentType,
+      plannedDate: terms.plannedDate,
+      creditDueDate: terms.creditDueDate,
+      notes: 'Booked during an outlet visit',
+      by: appUser,
+      packetsPerCarton: line.product.unitsPerCarton || 1,
+    })
+  }
 
-    setPlacingOrder(true); setError(null)
+  /** Every order one tap raised, linked to the visit in one write. */
+  async function linkBooked(newIds: string[]) {
+    if (!visit) return
+    const ids = [...(visit.allocationIds ?? (visit.allocationId ? [visit.allocationId] : [])), ...newIds]
     try {
-      const id = await bookAllocation({
-        party: visitedParty,
-        product: orderProduct,
-        packets: orderPackets,
-        supplier: orderSource,
-        pricePerPacket: parseFloat(orderPrice) || orderProduct.defaultPricePerUnit,
-        paymentType: orderPayment,
-        plannedDate: orderDate,
-        // Payment falls due thirty days after dispatch, not on the day the
-        // order is raised. This was `orderDate` — the planned delivery — so
-        // every credit order booked in the field was due the moment it
-        // existed and read as overdue before anything had even shipped.
-        creditDueDate: creditDueFrom(orderDate),
-        notes: 'Booked during an outlet visit',
-        by: appUser,
-        packetsPerCarton: orderProduct.unitsPerCarton || 1,
-      })
-
-      const ids = [...(visit.allocationIds ?? (visit.allocationId ? [visit.allocationId] : [])), id]
       await updateDoc(doc(db, 'outlet_visits', visit.id!), {
         orderPlaced: true,
         allocationIds: ids,
         // Kept in step for anything still reading the single field.
         allocationId: ids[0],
       })
-
-      // Ready for the next one — a shop orders more than one thing.
-      setOrderProductId(''); setOrderQty(''); setOrderPrice('')
     } catch (e: any) {
-      console.error('[OutletVisit] could not place the order', e)
-      setError(e?.message || 'Could not place the order.')
-    } finally { setPlacingOrder(false) }
+      console.error('[OutletVisit] could not link the order to the visit', e)
+      setError(e?.message || 'The order was booked but could not be linked to this visit.')
+    }
   }
 
   /** Remove one placed here, while it is still only pending. */
@@ -570,9 +526,8 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
 
   function resetForm() {
     setStock({}); setCompetitors([]); setOrderOpen(false)
-    setOrderProductId(''); setOrderQty(''); setExtra({})
-    setOrderSourceId(''); setOrderUnit('packets'); setOrderPrice('')
-    setOrderPayment('credit'); setOrderDate(localDateStr())
+    setExtra({})
+    setOrderSourceId('')
     setCollecting(false); setPayAmount(''); setPayMethod('cash'); setPayNote('')
     setCategory(''); setReason(''); setRemarks('')
   }
@@ -862,7 +817,7 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
           {placedHere.length > 0 && (
             <div style={{ marginBottom: 14, borderBottom: `0.5px solid ${t.border}` }}>
               {placedHere.map(a => (
-                <div key={a.id} style={{ display: 'flex', alignItems: 'baseline', gap: 12,
+                <div key={a.id} data-testid={`placed-${a.productId}`} style={{ display: 'flex', alignItems: 'baseline', gap: 12,
                                          borderTop: `0.5px solid ${t.border}`, padding: '11px 0' }}>
                   <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: t.text }}>
                     {a.packets} {a.productName}
@@ -893,86 +848,16 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
               // right, always visible, and always changeable.
               if (on && !orderSourceId) setOrderSourceId(defaultSupplierId(visitedParty, allocations))
             }} />
-          {orderOpen && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
-
-              {/* Who is supplying it. The question that was never asked. */}
-              <CustomSelect value={orderSourceId} onChange={setOrderSourceId}
-                placeholder="Supplied by"
-                options={supplyChoices} />
-
-              <CustomSelect value={orderProductId} onChange={setOrderProductId} placeholder="Which product"
-                options={products.map(p => ({ value: p.id!, label: p.name }))} />
-
-              <div className="oc-wrap" style={{ gap: 10 }}>
-                {/* Only an order being booked needs a quantity — the order itself is optional. */}
-                <input type="number" inputMode="numeric" value={orderQty} placeholder="Quantity"
-                  onChange={e => setOrderQty(e.target.value)}
-                  style={{ ...inputStyle(t, { missing: orderQty.trim() === '' }), flex: '1 1 120px', width: 'auto' }} />
-                <ChipGroup value={orderUnit} onChange={setOrderUnit}
-                  options={[
-                    { id: 'packets' as const, label: orderProduct?.unitLabel ?? 'Packets' },
-                    { id: 'cartons' as const, label: 'Cartons' },
-                  ]} />
-              </div>
-              {orderUnit === 'cartons' && orderProduct && !isNaN(orderPackets) && (
-                <div style={{ fontSize: 12, color: t.text3 }}>
-                  That is {orderPackets} {orderProduct.unitLabel}.
-                </div>
-              )}
-
-              {/* Price, payment and date are the company's terms. A movement
-                  from a distributor to their own retailer is not the company's
-                  sale, so none of the three is asked — the same shape the
-                  revisit order flow has always written. */}
-              {orderSource ? (
-                <div style={{ fontSize: 12, color: t.text3, lineHeight: 1.6 }}>
-                  {orderSource.name} supplies this one, so Ocealgo does not price it or
-                  put it on anyone’s credit. It is raised against them to fulfil.
-                </div>
-              ) : (
-                <>
-                  <input type="number" inputMode="decimal" value={orderPrice}
-                    onChange={e => setOrderPrice(e.target.value)}
-                    placeholder={orderProduct
-                      ? `Price per ${orderProduct.unitLabel.replace(/s$/, '')} — ₹${orderProduct.defaultPricePerUnit} if left blank`
-                      : 'Price per unit'}
-                    style={inputStyle(t)} />
-                  <ChipGroup value={orderPayment} onChange={setOrderPayment}
-                    options={[
-                      { id: 'cash' as const, label: 'Cash' },
-                      { id: 'credit' as const, label: 'Credit' },
-                    ]} />
-                  <DateInput type="date" value={orderDate} onChange={setOrderDate}
-                    min={localDateStr()} />
-                  {orderProduct && !isNaN(orderPackets) && orderPackets > 0 && (
-                    <div style={{ fontSize: 12, color: t.text3 }}>
-                      {orderPackets} × ₹{parseFloat(orderPrice) || orderProduct.defaultPricePerUnit}
-                      {' = ₹'}
-                      {(orderPackets * (parseFloat(orderPrice) || orderProduct.defaultPricePerUnit)).toLocaleString('en-IN')}
-                      {' on '}{orderPayment}.
-                      {orderPayment === 'credit' && (
-                        <div style={{ marginTop: 3 }}>
-                          Payment due by {creditDueFrom(orderDate)} — {CREDIT_DAYS} days after
-                          dispatch. After that it counts as overdue.
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-
-              <div>
-                <PrimaryButton onClick={placeOrder}
-                  disabled={!orderProduct || !!orderProblem || isNaN(orderPackets) || orderPackets <= 0 || placingOrder}
-                  style={{ width: '100%' }}>
-                  {placingOrder ? 'Placing…' : 'Place this order'}
-                </PrimaryButton>
-                {orderProblem && !placingOrder && (
-                  <div style={{ fontSize: 13, color: t.warn, marginTop: 8 }}>{orderProblem}</div>
-                )}
-              </div>
-            </div>
+          {orderOpen && visitedParty && (
+            <OrderForm
+              products={products}
+              supplyChoices={supplyChoices}
+              supplierId={orderSourceId}
+              onSupplierChange={setOrderSourceId}
+              supplier={orderSource}
+              book={bookLine}
+              onBooked={linkBooked}
+              onError={setError} />
           )}
         </div>
 

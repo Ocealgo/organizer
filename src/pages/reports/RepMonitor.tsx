@@ -6,7 +6,7 @@ import { db } from '../../firebase'
 import {
   AppUser, OutletVisit, DutySession, WorkPlan, SalesRoute, SalesTarget,
   UnifiedAllocation, OutletType, OUTLET_TYPE_LABEL, ExpenseEntry, Party, Product, Holiday,
-  LeaveRecord, dailyTargetFor, packetsOrderedOn, dateOfMs, routePlaces, productDailyTargets,
+  LeaveRecord, dailyTargetFor, packetsOrderedOn, dateOfMs, routePlaces, productDailyTargets, productMatcher, prodsLabel,
 } from '../../types'
 import { dayOf, statusOf, summaryOf, Summary } from '../../attendance/attendance'
 import { useTheme } from '../../context/ThemeContext'
@@ -228,7 +228,11 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
   const [rFrom, setRFrom] = useState(addDays(localDateStr(), -6))
   const [rTo, setRTo] = useState(localDateStr())
   /** '' means every product. */
-  const [rProduct, setRProduct] = useState('')
+  /** Products picked for the report; none means all of them. */
+  const [rProducts, setRProducts] = useState<string[]>([])
+  const rProduct = rProducts.length ? rProducts : undefined
+  const rProductLabel = rProduct ? prodsLabel(rProducts, products) : 'All products'
+  const inRProduct = productMatcher(rProduct)
   const [rBeat, setRBeat] = useState('')
   const [rank, setRank] = useState<Rank>('packets')
   /** The PDF is being built; the button says so and is not pressed twice. */
@@ -545,7 +549,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
       const theirOrders = allocations.filter(a =>
         a.createdBy === r.uid && a.status !== 'cancelled' && a.createdAt
         && inDays.has(dateOfMs(a.createdAt))
-        && (!rProduct || a.productId === rProduct))
+        && inRProduct(a.productId))
       const theirSessions = sessions.filter(se => se.uid === r.uid && inDays.has(se.date))
       const theirSpend = expenses.filter(e => e.userId === r.uid && inDays.has(e.date))
       // Attendance over the whole window, beat or not: it is the person's.
@@ -559,12 +563,15 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
         if (holidayOn.has(d)) continue
         const t = targets.find(x => x.uid === r.uid && x.month === d.slice(0, 7))
         const goal = rProduct
-          ? (productDailyTargets(t, d)?.[rProduct] ?? null)
+          ? rProduct.reduce<number | null>((n, id) => {
+              const v = productDailyTargets(t, d)?.[id]
+              return typeof v === 'number' ? (n ?? 0) + v : n
+            }, null)
           : dailyTargetFor(t, d)
         if (goal === null || goal <= 0) continue
         target += goal
         daysTargeted++
-        const did = packetsOrderedOn(allocations as any, r.uid, d, rProduct || undefined)
+        const did = packetsOrderedOn(allocations as any, r.uid, d, rProduct)
         if (did >= goal) daysMet++
       }
 
@@ -613,7 +620,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
     .sort((a, b) => (rankValue(b) - rankValue(a))
       || a.name.localeCompare(b.name))
   }, [tab, repFrom, repTo, reps, plans, visits, allocations, sessions, expenses, targets,
-      parties, rProduct, rBeat, rank, holidayOn, leaves])
+      parties, rProducts, rBeat, rank, holidayOn, leaves])
   const reportPage = usePaged(report)
 
   /**
@@ -629,7 +636,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
       await downloadRepReportPdf(report, {
         period: (repFrom === repTo ? shortDay(repFrom) : `${shortDay(repFrom)} – ${shortDay(repTo)}`)
           + (rMode === 'week' ? ' · Monday to Saturday' : '') + counted,
-        product: rProduct ? products.find(x => x.id === rProduct)?.name ?? 'One product' : 'All products',
+        product: rProductLabel,
         beat: rBeat ? routes.find(x => x.id === rBeat)?.name ?? 'One beat' : 'Any beat',
         rankTitle: RANK_TITLE[rank],
         rankValue,
@@ -1056,11 +1063,21 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
 
           <div className="oc-wrap" style={{ gap: 14 }}>
             <div style={{ flex: 1, minWidth: 170 }}>
-              <div style={{ marginBottom: 8 }}><Eyebrow>Product</Eyebrow></div>
+              <div style={{ marginBottom: 8, display: 'flex', alignItems: 'baseline', gap: 10 }}>
+                <Eyebrow>Products</Eyebrow>
+                {rProducts.length > 0 && (
+                  <button className="oc-action" onClick={() => setRProducts([])} data-testid="report-products-clear"
+                    style={{ background: 'none', border: 'none', padding: 0, fontSize: 12,
+                             color: t.text2, cursor: 'pointer', marginLeft: 'auto' }}>
+                    All products
+                  </button>
+                )}
+              </div>
               <CustomSelect
-                value={rProduct} onChange={setRProduct}
-                options={[{ value: '', label: 'All products' },
-                  ...products.map(x => ({ value: x.id!, label: x.name }))]}
+                value="" onChange={() => {}}
+                values={rProducts}
+                onToggle={id => setRProducts(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id])}
+                options={products.map(x => ({ value: x.id!, label: x.name }))}
                 placeholder="All products"
               />
             </div>
@@ -1101,7 +1118,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
                 </div>
               )}
               <div style={{ fontSize: 12, color: t.text3, marginTop: 2 }}>
-                {rProduct ? products.find(x => x.id === rProduct)?.name ?? 'One product' : 'All products'}
+                {rProductLabel}
                 {rBeat ? ` · ${routes.find(x => x.id === rBeat)?.name ?? 'one beat'}` : ''}
               </div>
             </div>

@@ -1,5 +1,6 @@
 import {
   dailyTargetFor, packetsOrdered, packetsOrderedOn, routePlaces, productDailyTargets,
+  pickedProducts, productMatcher, type ProductPick,
   type OutletVisit, type Party, type SalesRoute, type SalesTarget, type UnifiedAllocation,
 } from '../../types'
 import { localDateStr } from '../../utils/date'
@@ -77,21 +78,32 @@ export function paceOf(
   today: string,
   holidays: Set<string>,
   /**
-   * One product. Its target is the rep's split for it, its days the planner's
-   * per-product days; a rep with no split for it has no target for it.
+   * One product or several. The target is the rep's split for them added up,
+   * the days the planner's per-product days added up; a rep with no split for
+   * any of them has no target for them.
    */
-  productId?: string,
+  productId?: ProductPick,
 ): { reps: Pace[]; team: Pace; series: PacePoint[] } {
+  const picked = pickedProducts(productId)
   const work = workingDaysOf(month, holidays)
   const elapsed = work.filter(d => d <= today)
   const left = work.filter(d => d > today)
 
   /** The month's figure for the product asked about, or the whole target. */
-  const monthFigure = (t: SalesTarget) =>
-    productId ? (t.byProduct?.[productId] ?? 0) : (t.units || 0)
+  const monthFigure = (t: SalesTarget) => picked
+    ? [...picked].reduce((n, id) => n + (t.byProduct?.[id] ?? 0), 0)
+    : (t.units || 0)
   /** The planner's own figure for a day, or null where it set none. */
-  const setFigure = (t: SalesTarget, d: string): number | null =>
-    productId ? (productDailyTargets(t, d)?.[productId] ?? null) : dailyTargetFor(t, d)
+  const setFigure = (t: SalesTarget, d: string): number | null => {
+    if (!picked) return dailyTargetFor(t, d)
+    const day = productDailyTargets(t, d)
+    let total = 0, found = false
+    for (const id of picked) {
+      const v = day?.[id]
+      if (typeof v === 'number') { total += v; found = true }
+    }
+    return found ? total : null
+  }
   /** A rep's figure for one day — divided where it was, spread evenly where not. */
   const dayFigure = (t: SalesTarget, d: string, divided: boolean): number => {
     if (divided) return setFigure(t, d) ?? 0
@@ -175,17 +187,18 @@ export interface Strike {
  * rep, at the same shop, on the same day — the order the visit produced in all
  * but name.
  */
-export function orderedProductAt(allocations: UnifiedAllocation[], productId: string) {
+export function orderedProductAt(allocations: UnifiedAllocation[], productId: ProductPick) {
+  const wanted = productMatcher(productId)
   const byId = new Map(allocations.map(a => [a.id!, a]))
   const sameDay = new Set(allocations
-    .filter(a => a.status !== 'cancelled' && a.productId === productId && a.createdAt)
+    .filter(a => a.status !== 'cancelled' && wanted(a.productId) && a.createdAt)
     .map(a => `${a.createdBy}|${a.partyId}|${localDateStr(new Date(a.createdAt))}`))
   return (v: OutletVisit) => {
     const ids = v.allocationIds ?? []
     if (ids.length) {
       return ids.some(id => {
         const a = byId.get(id)
-        return !!a && a.status !== 'cancelled' && a.productId === productId
+        return !!a && a.status !== 'cancelled' && wanted(a.productId)
       })
     }
     // Without the link, the visit must itself have ended in an order — a
@@ -246,8 +259,8 @@ export interface CoverageFilter {
   beatIds?: Set<string>
   /** One place: only that area's shops, and only beats that have some. */
   area?: string
-  /** One product: "ordered" means ordered this. Visited stays every visit. */
-  productId?: string
+  /** One product or several: "ordered" means ordered one of them. Visited stays every visit. */
+  productId?: ProductPick
 }
 
 export function coverageOf(
@@ -262,6 +275,7 @@ export function coverageOf(
     .filter(p => !filter.area || (p.place || '') === filter.area)
     .map(p => p.id!))
   const inRange = (d: string) => d >= range.from && d <= range.to
+  const wantedProduct = productMatcher(filter.productId)
   const visitedIds = new Set(visits
     .filter(v => v.status !== 'abandoned' && inRange(v.date) && (!filter.uid || v.uid === filter.uid))
     .map(v => v.partyId))
@@ -269,7 +283,7 @@ export function coverageOf(
     .filter(a => a.status !== 'cancelled' && a.createdAt
       && inRange(localDateStr(new Date(a.createdAt))) && a.partyId
       && (!filter.uid || a.createdBy === filter.uid)
-      && (!filter.productId || a.productId === filter.productId))
+      && wantedProduct(a.productId))
     .map(a => a.partyId as string))
 
   const of = (ids: string[], id: string, name: string, places: string): Coverage => {
@@ -339,12 +353,13 @@ export function lastMonths(today: string, count: number): string[] {
 /** Orders by calendar month, cancellations excluded. */
 export function monthlyTotals(
   allocations: UnifiedAllocation[], months: string[], today: string,
-  productId?: string,
+  productId?: ProductPick,
 ): MonthTotal[] {
   const current = today.slice(0, 7)
+  const wanted = productMatcher(productId)
   return months.map(month => {
     const mine = allocations.filter(a => a.status !== 'cancelled' && a.createdAt
-      && (!productId || a.productId === productId)
+      && wanted(a.productId)
       && localDateStr(new Date(a.createdAt)).slice(0, 7) === month)
     const firstDay = mine.length
       ? Math.min(...mine.map(a => new Date(a.createdAt).getDate())) : null
