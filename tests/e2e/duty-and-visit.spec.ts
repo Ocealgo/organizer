@@ -1,5 +1,5 @@
 import { test, expect, clickStable } from './fixtures/app'
-import { noOneOnDuty } from './fixtures/seed'
+import { noOneOnDuty, companyStock } from './fixtures/seed'
 
 /**
  * The field day: punch in, visit an outlet, punch out.
@@ -172,6 +172,44 @@ test.describe('an outlet visit', () => {
     await punchOut.click()
 
     await expect(page.getByRole('heading', { name: 'Which outlet?' })).toBeVisible()
+  })
+
+  /**
+   * One order, several products. A shop orders the 72s and the 30s in one
+   * breath, so both are ticked in one dropdown, given a quantity each and
+   * placed with one tap — one allocation per product, both on the visit.
+   */
+  test('an order can carry several products, placed in one tap', async ({ page, loginAs, stubCamera }) => {
+    await companyStock('prod_wipes', 500)
+    await companyStock('prod_mini', 500)
+    await loginAs('rep2')
+    await startDay(page, stubCamera)
+
+    await clickStable(page.getByRole('button', { name: /Log a visit/ }))
+    await clickStable(page.getByRole('button', { name: /Anand Stores/ }))
+    await page.getByRole('button', { name: 'Punch in' }).click()
+    await expect(page.getByRole('heading', { name: 'Anand Stores' })).toBeVisible()
+
+    await page.getByRole('button', { name: /Book an order/ }).click()
+    await page.getByText('Which products — pick one or more').click()
+    await page.getByRole('checkbox', { name: 'Baby Wet Wipes 72s' }).click()
+    await page.getByRole('checkbox', { name: 'Baby Wet Wipes 30s' }).click()
+    await page.getByRole('heading', { name: 'Anand Stores' }).click()
+
+    const place = page.getByRole('button', { name: 'Place this order — 2 products' })
+    // Both need a quantity before anything is booked.
+    await page.getByLabel('Quantity of Baby Wet Wipes 72s').fill('24')
+    await expect(place).toBeDisabled()
+    await expect(page.getByText('Enter how much Baby Wet Wipes 30s they ordered.')).toBeVisible()
+    await page.getByLabel('Quantity of Baby Wet Wipes 30s').fill('16')
+    await expect(place).toBeEnabled()
+    await place.click()
+
+    await expect(page.getByTestId('placed-prod_wipes')).toContainText('24 Baby Wet Wipes 72s')
+    await expect(page.getByTestId('placed-prod_mini')).toContainText('16 Baby Wet Wipes 30s')
+    // The form is cleared for anything else they want.
+    await expect(page.getByTestId('order-line-prod_wipes')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /Book another order/ })).toBeVisible()
   })
 
   test('an outlet missing from the list can be added on the spot', async ({ page, loginAs, stubCamera }) => {

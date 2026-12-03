@@ -79,6 +79,17 @@ async function sandboxExtras() {
   await companyStock('prod_wipes', 2000)
   await companyStock('prod_mini', 2000)
 
+  // Hand & Facial Wipes: the product shops add on to a baby-wipes order. Its
+  // orders in the last month are always taken in the same visit as a baby
+  // wipes one, so the multi-product order form and the multi-product report
+  // filter both have something to show — see recentMonth.
+  await db.doc('products/prod_hand').set({
+    name: PRODUCTS.prod_hand.name, active: true, unitLabel: 'packets',
+    defaultPricePerUnit: PRODUCTS.prod_hand.price, unitsPerCarton: PRODUCTS.prod_hand.perCarton,
+    createdBy: USERS.admin.uid, createdAt: Date.now(),
+  })
+  await companyStock('prod_hand', 1500)
+
   // Two products added later, with long names and nothing ordered yet — the
   // case the Targets screen has to lay out without falling out of line.
   for (const [id, name] of [['prod_aqua', 'Facial Wet Wipes - Aqua'], ['prod_reef', 'Facial Wet Wipes - Reef']]) {
@@ -414,7 +425,18 @@ const outlet = (id) => {
 const PRODUCTS = {
   prod_wipes: { name: 'Baby Wet Wipes 72s', price: 60, perCarton: 24, step: 12 },
   prod_mini: { name: 'Baby Wet Wipes 30s', price: 30, perCarton: 48, step: 16 },
+  prod_hand: { name: 'Hand & Facial Wipes', price: 45, perCarton: 36, step: 12 },
 }
+
+/**
+ * Which orders also took Hand & Facial Wipes in the same visit.
+ *
+ * Every third order in the last 45 days — counted, not rolled, so the
+ * person's random month (fixed seed) comes out exactly as it did before this
+ * was added, and only the extra product is new.
+ */
+const HAND_EVERY = 3
+const HAND_DAYS = 45
 
 /**
  * Three people, three beats, a month of each.
@@ -730,9 +752,34 @@ async function recentMonth() {
             status: 'sent', sentAt: at(date, 15, 0), sentDate: date,
             month: date.slice(0, 7),
           })
-          // The visit names the order it produced, as the outlet screen does —
+          const bills = [{ allocId, total }]
+
+          // One visit, two products: the shop added Hand & Facial Wipes to the
+          // baby wipes, the way the order form now books them in one tap.
+          if (back <= HAND_DAYS && orders % HAND_EVERY === 0) {
+            const hp = PRODUCTS.prod_hand
+            const hPackets = hp.step * (1 + (orders % 3))
+            const hTotal = hPackets * hp.price
+            const handId = await companyAllocation({
+              createdBy: u.uid, createdByName: u.name,
+              createdAt: at(date, hour, 31),
+              partyId: o.id, partyName: o.name, partyType,
+              productId: 'prod_hand', productName: hp.name,
+              packets: hPackets, cartons: Math.max(1, Math.round(hPackets / hp.perCarton)),
+              pricePerPacket: hp.price, totalAmount: hTotal,
+              status: 'sent', sentAt: at(date, 15, 0), sentDate: date,
+              month: date.slice(0, 7),
+            })
+            bills.push({ allocId: handId, total: hTotal })
+          }
+
+          // The visit names every order it produced, as the outlet screen does —
           // what "visits where this product was ordered" is read from.
-          await db.doc(`outlet_visits/${sessionId}_${i}`).update({ allocationIds: [allocId] })
+          await db.doc(`outlet_visits/${sessionId}_${i}`).update({
+            allocationIds: bills.map(b => b.allocId),
+            ...(bills.length > 1 ? { remarksText: 'Took baby wipes and hand & facial wipes for the week.' } : {}),
+          })
+          const billed = bills.reduce((n, b) => n + b.total, 0)
 
           // Most bills are collected a week or so later, by the rep, the way
           // the outlet screen records it: the payment applied to the bill, the
@@ -745,19 +792,21 @@ async function recentMonth() {
             const approved = payBack > 14
             await db.collection('payment_transactions').add({
               partyId: o.id, partyName: o.name, partyType,
-              amount: total, paymentMethod: r() < 0.6 ? 'cash' : 'upi',
+              amount: billed, paymentMethod: r() < 0.6 ? 'cash' : 'upi',
               collectionType: 'collected_by_salesperson',
               collectedBy: u.uid, collectedByName: u.name,
               notes: '', date: payDate, createdAt: at(payDate, 13, 0),
-              appliedTo: [{ allocId, amount: total }],
+              appliedTo: bills.map(b => ({ allocId: b.allocId, amount: b.total })),
               ...(approved
                 ? { status: 'approved', approvedBy: USERS.admin.uid, approvedByName: USERS.admin.name,
                     approvedAt: at(payDate, 18, 0) }
                 : { status: 'pending_approval' }),
             })
-            await db.doc(`allocations_v2/${allocId}`).update({
-              paidAmount: total, status: 'paid', paidAt: at(payDate, 13, 0),
-            })
+            for (const b of bills) {
+              await db.doc(`allocations_v2/${b.allocId}`).update({
+                paidAmount: b.total, status: 'paid', paidAt: at(payDate, 13, 0),
+              })
+            }
           }
         }
       }
@@ -926,6 +975,11 @@ async function main() {
   console.log('  worked: visits in different areas, orders in both products, targets for')
   console.log('  this month and last, expenses on most days. Reports, then Monitor reps:')
   console.log('  End of day, or Report for the graph.')
+  console.log('\n  Multi-product orders: a third product, Hand & Facial Wipes, is in stock.')
+  console.log('  Sign in as rep, start the day, Log a visit → Anand Stores → Book an order,')
+  console.log('  and tick Baby Wet Wipes 72s and Hand & Facial Wipes together. The last 45')
+  console.log('  days already have visits that ordered both; tick several products under')
+  console.log('  Products in Reports, or in Monitor reps → Report, to read them together.')
   console.log('  Re-seed at any time without restarting: npm run sandbox:reseed\n')
 }
 

@@ -397,13 +397,17 @@ test.describe('the report', () => {
     await loginAs('manager')
     await openReport(page)
     await page.getByText('All products', { exact: true }).first().click()
-    await page.getByText('Baby Wet Wipes 30s', { exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Baby Wet Wipes 30s' }).click()
 
     const row = page.getByTestId('report-row-e2e_rep')
     await expect(row).toContainText('₹0')
     // An old-shape target has no per-product split, so there is nothing for
     // the 30s to have been held to — "Not set", not a miss.
     await expect(row).toContainText('Not set')
+
+    // Tick the 72s as well: the order is one of the two, so it counts again.
+    await page.getByRole('checkbox', { name: 'Baby Wet Wipes 72s' }).click()
+    await expect(row).toContainText('₹1,440')
   })
 })
 

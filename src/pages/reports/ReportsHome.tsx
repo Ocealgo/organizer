@@ -4,7 +4,7 @@ import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import {
   AppUser, OutletVisit, UnifiedAllocation, PaymentTransaction,
-  SalesTarget, SalesRoute, Party, Holiday, WorkPlan, Product,
+  SalesTarget, SalesRoute, Party, Holiday, WorkPlan, Product, productMatcher, prodsLabel,
 } from '../../types'
 import { useTheme } from '../../context/ThemeContext'
 import { useCanSee } from '../../data/team'
@@ -159,8 +159,14 @@ export default function ReportsHome({
    * visit or a payment is not "of" a product, and splitting them would be
    * inventing a figure the data does not have.
    */
-  const [prod, setProd] = useState('')
-  const prodName = prod ? products.find(x => x.id === prod)?.name ?? 'One product' : ''
+  /** Products picked; none means all of them. */
+  const [prods, setProds] = useState<string[]>([])
+  /** What the helpers are handed: the picked ids, or undefined for every product. */
+  const prod = prods.length ? prods : undefined
+  const inProd = productMatcher(prod)
+  const prodName = prodsLabel(prods, products)
+  /** "an order of A or B" — any one of them makes the visit count. */
+  const prodAny = prodsLabel(prods, products, 'or')
 
   useEffect(() => {
     const start = new Date(lastMonths(thisMonth + '-01', GROWTH_MONTHS)[0] + '-01T00:00:00').getTime()
@@ -234,7 +240,7 @@ export default function ReportsHome({
     // any sense a report should count — same exclusion Sales report makes.
     const vs = visits.filter(v => inRange(v.date, r) && v.status !== 'abandoned')
     const al = allocations.filter(a => inRange(allocDate(a), r) && a.status !== 'cancelled'
-      && (!prod || a.productId === prod))
+      && inProd(a.productId))
     const pm = payments.filter(p => inRange(p.date, r) && p.status !== 'rejected')
     return {
       visits: vs.length,
@@ -250,11 +256,12 @@ export default function ReportsHome({
   // ── 1. pace ───────────────────────────────────────────────────────────────
   const today = localDateStr()
   const pace = useMemo(
-    () => paceOf(targets, monthAllocs, thisMonth, today, new Set(holidays.map(h => h.date)), prod || undefined),
-    [targets, monthAllocs, thisMonth, today, holidays, prod])
+    () => paceOf(targets, monthAllocs, thisMonth, today, new Set(holidays.map(h => h.date)), prod),
+    [targets, monthAllocs, thisMonth, today, holidays, prods])
   /** Reps with a target this month but no split for the product picked. */
   const unsplit = prod
-    ? targets.filter(t => t.month === thisMonth && (t.units || 0) > 0 && !((t.byProduct?.[prod] ?? 0) > 0)).length
+    ? targets.filter(t => t.month === thisMonth && (t.units || 0) > 0
+        && !prod.some(id => (t.byProduct?.[id] ?? 0) > 0)).length
     : 0
   /**
    * One person's month, picked in the box. The tiles and the chart become
@@ -267,8 +274,8 @@ export default function ReportsHome({
   const paceUid = pace.reps.some(r => r.uid === paceWho) ? paceWho : ''
   const paceFocus = useMemo(() => paceUid
     ? paceOf(targets.filter(t => t.uid === paceUid), monthAllocs, thisMonth, today,
-             new Set(holidays.map(h => h.date)), prod || undefined)
-    : pace, [paceUid, pace, targets, monthAllocs, thisMonth, today, holidays, prod])
+             new Set(holidays.map(h => h.date)), prod)
+    : pace, [paceUid, pace, targets, monthAllocs, thisMonth, today, holidays, prods])
   const paceName = pace.reps.find(r => r.uid === paceUid)?.name
   // The person picked leads the table, so a second page never hides them.
   const paceRows = useMemo(() => paceUid
@@ -281,7 +288,7 @@ export default function ReportsHome({
   // ── 2. strike rate, this window and the one before ────────────────────────
   /** With a product picked, a visit counts only if it ordered that product. */
   const productive = useMemo(
-    () => prod ? orderedProductAt(allocations, prod) : undefined, [allocations, prod])
+    () => prod ? orderedProductAt(allocations, prod) : undefined, [allocations, prods])
   const strikeNow = strikeOf(visits.filter(v => inRange(v.date, current)), productive)
   const strikeBefore = strikeOf(visits.filter(v => inRange(v.date, previous)), productive)
 
@@ -315,8 +322,8 @@ export default function ReportsHome({
       : undefined
     return coverageOf(routes, parties, monthVisits, monthAllocs,
       { from: thisMonth + '-01', to: today },
-      { uid: covWho || undefined, beatIds, area: covArea || undefined, productId: prod || undefined })
-  }, [routes, parties, monthVisits, monthAllocs, monthPlans, thisMonth, today, covWho, covArea, prod])
+      { uid: covWho || undefined, beatIds, area: covArea || undefined, productId: prod })
+  }, [routes, parties, monthVisits, monthAllocs, monthPlans, thisMonth, today, covWho, covArea, prods])
 
   /** The rows on show: below 85% only if asked, worst first unless asked by name. */
   const covRows = useMemo(() => {
@@ -333,8 +340,8 @@ export default function ReportsHome({
 
   // ── growth, over the last six months ──────────────────────────────────────
   const monthTotals = useMemo(
-    () => monthlyTotals(monthAllocs, lastMonths(today, GROWTH_MONTHS), today, prod || undefined),
-    [monthAllocs, today, prod])
+    () => monthlyTotals(monthAllocs, lastMonths(today, GROWTH_MONTHS), today, prod),
+    [monthAllocs, today, prods])
   const growth = useMemo(() => growthOf(monthTotals), [monthTotals])
 
   // Too little in the earlier period for a comparison to mean anything.
@@ -404,7 +411,7 @@ export default function ReportsHome({
             ? s.rate - was.rate : null
           return {
             id: uid, label: name.get(uid) ?? 'Someone', value: s.rate ?? 0,
-            detail: `${s.productive} of ${s.visits} visits ended in an order${prod ? ` of ${prodName}` : ''}`
+            detail: `${s.productive} of ${s.visits} visits ended in an order${prod ? ` of ${prodAny}` : ''}`
               + (moved === null ? '' : ` · ${moved === 0 ? 'level with' : `${moved > 0 ? 'up' : 'down'} ${Math.abs(moved)} pts on`} last period`),
           }
         })
@@ -421,7 +428,7 @@ export default function ReportsHome({
         visits.filter(v => inRange(v.date, r) && v.status !== 'abandoned').forEach(v => add(v.uid, 1))
       } else if (rankBy === 'orders') {
         allocations.filter(a => inRange(allocDate(a), r) && a.status !== 'cancelled'
-          && (!prod || a.productId === prod))
+          && inProd(a.productId))
           .forEach(a => add(a.createdBy, a.totalAmount || 0))
       } else {
         payments.filter(p => inRange(p.date, r) && p.status !== 'rejected')
@@ -442,7 +449,7 @@ export default function ReportsHome({
           : `${show(was)} last period · ${change === 0 ? 'level' : `${change! > 0 ? 'up' : 'down'} ${Math.abs(change!)}%`}`,
       }
     })
-  }, [rankBy, users, visits, allocations, payments, current, previous, comparable, prod, prodName, productive])
+  }, [rankBy, users, visits, allocations, payments, current, previous, comparable, prods, prodAny, productive])
 
 
   return (
@@ -461,16 +468,25 @@ export default function ReportsHome({
         {/* ── PRODUCT, for both tabs ─────────────────────────────────────── */}
         <div className="oc-wrap" style={{ gap: 14, alignItems: 'flex-end' }}>
           <div style={{ flex: '0 1 280px', minWidth: 200 }}>
-            <div style={{ marginBottom: 6 }}><Eyebrow>Product</Eyebrow></div>
-            <CustomSelect value={prod} onChange={setProd}
-              options={[{ value: '', label: 'All products' },
-                ...products.map(x => ({ value: x.id!, label: x.name }))]}
+            <div style={{ marginBottom: 6, display: 'flex', alignItems: 'baseline', gap: 10 }}>
+              <Eyebrow>Products</Eyebrow>
+              {prods.length > 0 && (
+                <button className="oc-action" onClick={() => setProds([])} data-testid="products-clear"
+                  style={{ background: 'none', border: 'none', padding: 0, fontSize: 12,
+                           color: t.text2, cursor: 'pointer', marginLeft: 'auto' }}>
+                  All products
+                </button>
+              )}
+            </div>
+            <CustomSelect value="" onChange={() => {}}
+              values={prods} onToggle={id => setProds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id])}
+              options={products.map(x => ({ value: x.id!, label: x.name }))}
               placeholder="All products" />
           </div>
           <div style={{ flex: '1 1 260px', fontSize: 12, color: t.text3, lineHeight: 1.5, paddingBottom: 4 }}>
             {prod
-              ? `Showing ${prodName}: its orders, targets, growth and strike rate. Visits and money collected are not split by product, so they stay all products and say so.`
-              : 'Pick a product to see its own pace, growth and strike rate — and which product is behind.'}
+              ? `Showing ${prodName}: ${prods.length > 1 ? 'their' : 'its'} orders, targets, growth and strike rate. Visits and money collected are not split by product, so they stay all products and say so.`
+              : 'Pick one or more products to see their own pace, growth and strike rate — and which product is behind.'}
           </div>
         </div>
 
@@ -715,7 +731,7 @@ export default function ReportsHome({
                 note={prod ? 'all products — a visit is not for one' : undefined} />
               <Delta label="Strike rate" now={strikeNow.rate ?? 0} before={strikeBefore.rate ?? 0}
                 fmt={n => `${n}%`} points loading={loading} thin={!comparable}
-                note={`${strikeNow.productive} of ${strikeNow.visits} visits ended in an order${prod ? ` of ${prodName}` : ''}`} />
+                note={`${strikeNow.productive} of ${strikeNow.visits} visits ended in an order${prod ? ` of ${prodAny}` : ''}`} />
               <Delta label="Ordered" now={cur.orderValue} before={prev.orderValue}
                 fmt={inr} loading={loading} thin={!comparable} />
               <Delta label="Collected" now={cur.collected} before={prev.collected}

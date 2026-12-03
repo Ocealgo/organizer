@@ -4,14 +4,14 @@ import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import {
   AppUser, DutySession, Party, Product, RemoteContact, UnifiedAllocation,
-  OrderChannel, ORDER_CHANNEL_LABEL, PaymentType,
+  OrderChannel, ORDER_CHANNEL_LABEL,
   VisitOutcomeCategory, VISIT_OUTCOME_LABEL, VISIT_OUTCOME_REASONS, NO_ORDER_CATEGORIES,
 } from '../../types'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
 import CustomSelect from '../../components/CustomSelect'
-import DateInput from '../../components/DateInput'
 import { bookAllocation, cancelAllocation } from '../../data/bookAllocation'
+import OrderForm, { OrderLine, OrderTerms } from './OrderForm'
 import { supplierOptions, defaultSupplierId } from '../../data/supplierOptions'
 import { PageHeader, Eyebrow, ChipGroup, GhostButton, PrimaryButton, EmptyState, inputStyle } from '../../components/ui'
 import { localDateStr } from '../../utils/date'
@@ -43,21 +43,6 @@ const CHANNELS: Exclude<OrderChannel, 'field_visit'>[] = ['phone', 'whatsapp', '
  * is what settles an argument months later — somebody at the shop is named as
  * having said it.
  */
-const CREDIT_DAYS = 30
-
-/**
- * When payment falls due on a credit order.
- *
- * Not the same date as the delivery, which is what this was wrongly set to —
- * see the note where it is used. Thirty days from the planned dispatch, which
- * is the default the Allocations screen has always used.
- */
-function creditDueFrom(plannedDate: string): string {
-  const d = new Date(plannedDate + 'T00:00:00')
-  d.setDate(d.getDate() + CREDIT_DAYS)
-  return localDateStr(d)
-}
-
 export default function RemoteContactScreen({ appUser, session, onBack }: Props) {
   const { t } = useTheme()
   const { modal: confirmModal, showConfirm } = useConfirm()
@@ -78,13 +63,7 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
 
   // The order, if one came of it. Same questions the shop floor asks.
   const [orderOpen, setOrderOpen] = useState(false)
-  const [orderProductId, setOrderProductId] = useState('')
-  const [orderQty, setOrderQty] = useState('')
-  const [orderUnit, setOrderUnit] = useState<'packets' | 'cartons'>('packets')
   const [orderSourceId, setOrderSourceId] = useState('')
-  const [orderPrice, setOrderPrice] = useState('')
-  const [orderPayment, setOrderPayment] = useState<PaymentType>('credit')
-  const [orderDate, setOrderDate] = useState(localDateStr())
   const [placedIds, setPlacedIds] = useState<string[]>([])
 
   const [busy, setBusy] = useState(false)
@@ -122,13 +101,6 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
   const orderSource = orderSourceId
     ? parties.find(p => p.id === orderSourceId) ?? null
     : null
-  const orderProduct = products.find(p => p.id === orderProductId) ?? null
-
-  const rawQty = parseInt(orderQty)
-  const orderPackets = !isNaN(rawQty) && orderProduct
-    ? (orderUnit === 'cartons' ? rawQty * (orderProduct.unitsPerCarton || 1) : rawQty)
-    : NaN
-
   const placed = allocations
     .filter(a => placedIds.includes(a.id!) && a.status !== 'cancelled')
     .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
@@ -141,32 +113,20 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
     : needsReason && !reason ? 'Pick the reason there was no order.'
     : null
 
-  async function placeOrder() {
-    if (!party || !orderProduct || isNaN(orderPackets) || orderPackets <= 0) return
-    setBusy(true); setError(null)
-    try {
-      const id = await bookAllocation({
-        party, product: orderProduct, packets: orderPackets,
-        supplier: orderSource,
-        pricePerPacket: parseFloat(orderPrice) || orderProduct.defaultPricePerUnit,
-        paymentType: orderPayment,
-        plannedDate: orderDate,
-        // Payment falls due thirty days after dispatch, not on the day the
-        // order is raised. This was `orderDate` — the planned delivery — so
-        // every credit order booked in the field was due the moment it
-        // existed and read as overdue before anything had even shipped.
-        creditDueDate: creditDueFrom(orderDate),
-        notes: `Taken ${ORDER_CHANNEL_LABEL[channel].toLowerCase()}`,
-        by: appUser,
-        packetsPerCarton: orderProduct.unitsPerCarton || 1,
-        channel,
-      })
-      setPlacedIds(ids => [...ids, id])
-      setOrderProductId(''); setOrderQty(''); setOrderPrice('')
-    } catch (e: any) {
-      console.error('[RemoteContact] could not place the order', e)
-      setError(e?.message || 'Could not place the order.')
-    } finally { setBusy(false) }
+  async function bookLine(line: OrderLine, terms: OrderTerms): Promise<string> {
+    if (!party) throw new Error('Pick the shop you spoke to.')
+    return bookAllocation({
+      party, product: line.product, packets: line.packets,
+      supplier: orderSource,
+      pricePerPacket: line.pricePerPacket,
+      paymentType: terms.paymentType,
+      plannedDate: terms.plannedDate,
+      creditDueDate: terms.creditDueDate,
+      notes: `Taken ${ORDER_CHANNEL_LABEL[channel].toLowerCase()}`,
+      by: appUser,
+      packetsPerCarton: line.product.unitsPerCarton || 1,
+      channel,
+    })
   }
 
   async function removeOrder(a: UnifiedAllocation) {
@@ -225,9 +185,7 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
     setParty(null); setSearch('')
     setChannel('phone'); setContactPerson('')
     setCategory(''); setReason(''); setRemarks('')
-    setOrderOpen(false); setOrderProductId(''); setOrderQty('')
-    setOrderUnit('packets'); setOrderSourceId(''); setOrderPrice('')
-    setOrderPayment('credit'); setOrderDate(localDateStr()); setPlacedIds([])
+    setOrderOpen(false); setOrderSourceId(''); setPlacedIds([])
   }
 
   // ── pick a shop ───────────────────────────────────────────────────────────
@@ -325,7 +283,7 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
           {placed.length > 0 && (
             <div style={{ marginBottom: 14, borderBottom: `0.5px solid ${t.border}` }}>
               {placed.map(a => (
-                <div key={a.id} style={{ display: 'flex', alignItems: 'baseline', gap: 12,
+                <div key={a.id} data-testid={`placed-${a.productId}`} style={{ display: 'flex', alignItems: 'baseline', gap: 12,
                                          borderTop: `0.5px solid ${t.border}`, padding: '11px 0' }}>
                   <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: t.text }}>
                     {a.packets} {a.productName}
@@ -354,44 +312,15 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
           </GhostButton>
 
           {orderOpen && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
-              <CustomSelect value={orderSourceId} onChange={setOrderSourceId} placeholder="Supplied by"
-                options={supplyChoices} />
-              <CustomSelect value={orderProductId} onChange={setOrderProductId} placeholder="Which product"
-                options={products.map(p => ({ value: p.id!, label: p.name }))} />
-              <div className="oc-wrap" style={{ gap: 10 }}>
-                {/* Only an order being booked needs a quantity — the order itself is optional. */}
-                <input type="number" inputMode="numeric" value={orderQty} placeholder="Quantity"
-                  onChange={e => setOrderQty(e.target.value)}
-                  style={{ ...inputStyle(t, { missing: orderQty.trim() === '' }), flex: '1 1 120px', width: 'auto' }} />
-                <ChipGroup value={orderUnit} onChange={setOrderUnit}
-                  options={[
-                    { id: 'packets' as const, label: orderProduct?.unitLabel ?? 'Packets' },
-                    { id: 'cartons' as const, label: 'Cartons' },
-                  ]} />
-              </div>
-              {!orderSource && (
-                <>
-                  <input type="number" inputMode="decimal" value={orderPrice}
-                    onChange={e => setOrderPrice(e.target.value)}
-                    placeholder={orderProduct
-                      ? `Price per ${orderProduct.unitLabel.replace(/s$/, '')} — ₹${orderProduct.defaultPricePerUnit} if left blank`
-                      : 'Price per unit'}
-                    style={inputStyle(t)} />
-                  <ChipGroup value={orderPayment} onChange={setOrderPayment}
-                    options={[
-                      { id: 'cash' as const, label: 'Cash' },
-                      { id: 'credit' as const, label: 'Credit' },
-                    ]} />
-                  <DateInput type="date" value={orderDate} onChange={setOrderDate} min={localDateStr()} />
-                </>
-              )}
-              <PrimaryButton onClick={placeOrder}
-                disabled={!orderProduct || isNaN(orderPackets) || orderPackets <= 0 || busy}
-                style={{ width: '100%' }}>
-                {busy ? 'Placing…' : 'Place this order'}
-              </PrimaryButton>
-            </div>
+            <OrderForm
+              products={products}
+              supplyChoices={supplyChoices}
+              supplierId={orderSourceId}
+              onSupplierChange={setOrderSourceId}
+              supplier={orderSource}
+              book={bookLine}
+              onBooked={ids => setPlacedIds(prev => [...prev, ...ids])}
+              onError={setError} />
           )}
         </div>
 
