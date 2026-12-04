@@ -44,6 +44,20 @@ function aWorkdayGone(n: number): string {
 }
 
 /**
+ * A working day already gone in this month, latest first — or null in the
+ * first days of a month, when there is none. The planner shows one month, so
+ * a day gone in last month is not on screen to be read.
+ */
+function aWorkdayGoneThisMonth(): string | null {
+  const d = testDate()
+  const month = d.getMonth()
+  d.setDate(d.getDate() - 1)
+  while (d.getDay() === 0) d.setDate(d.getDate() - 1)
+  if (d.getMonth() !== month) return null
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
  * The next day a target may be set for.
  *
  * Forward to the first non-Sunday, which on a Sunday is tomorrow. "Today" is
@@ -335,7 +349,9 @@ test.describe('a target can only be set forwards', () => {
    * target worth anything is that the rep knew it before the day began.
    */
   test('a day already gone cannot be changed, but can be read', async ({ page, loginAs }) => {
-    const gone = aWorkdayGone(3)
+    const gone = aWorkdayGoneThisMonth()
+    test.skip(!gone, 'The first working day of a month has no earlier day in it to read.')
+    if (!gone) return
     await packetTarget('rep', gone.slice(0, 7), 1000, undefined,
       { prod_wipes: 600, prod_mini: 400 },
       { prod_wipes: { [gone]: 44 } })

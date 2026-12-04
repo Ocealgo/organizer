@@ -57,8 +57,13 @@ test('the work screen shows only today; All my tasks shows any week, month or da
   // Pick next week.
   const next = dayFromToday(7)
   await period.getByTestId('pick-week').getByRole('button').first().click()
-  if (next.slice(0, 7) !== dayFromToday(0).slice(0, 7)) await page.getByRole('button', { name: 'Next month' }).click()
-  await page.getByRole('gridcell', { name: new RegExp(`^${pickerName(next)}`) }).click()
+  // The picker opens on the month this week starts in, which early in a
+  // month is the one before — so step forward until next week's day shows.
+  const cell = page.getByRole('gridcell', { name: new RegExp(`^${pickerName(next)}`) })
+  for (let i = 0; i < 2 && !(await cell.isVisible()); i++) {
+    await page.getByRole('button', { name: 'Next month' }).click()
+  }
+  await cell.click()
   await expect(page.getByText('Due next week')).toBeVisible()
   await expect(page.getByText('Due today')).toHaveCount(0)
 
