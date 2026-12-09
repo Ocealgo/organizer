@@ -958,6 +958,67 @@ async function autoClosedDay() {
   })
 }
 
+/**
+ * A week in the office for Sana (staff), so Monitor office staff has days to
+ * read: start and end times, the note written at the end of each day, a
+ * blocker, a day she never ended (closed at 23:59 with no note), tasks ticked
+ * and work logged as she went. Today is left alone for you to start and end.
+ */
+async function officeWeek() {
+  const db = getFirestore()
+  const S = USERS.staff, M = USERS.manager
+  await db.doc(`users/${S.uid}`).update({ managerId: M.uid, managerName: M.name })
+  const viewerUids = [S.uid, M.uid]
+  // Oldest first.
+  const DAYS = [
+    { note: 'Planned next week\'s stories and booked the photographer.',
+      tasks: ['Plan next week\'s stories'], logs: [['Photographer booking call', 30]] },
+    { note: 'Pouch artwork done once the proofs came. Catalogue sheet caught up.',
+      tasks: ['Pouch artwork', 'Catalogue sheet catch-up'], logs: [['Meeting with the packaging vendor', 60]] },
+    { autoClosed: true, tasks: ['Update the product catalogue sheet'], logs: [] },
+    { note: 'Brochure research most of the day; collected competitor price lists from three stores.',
+      blockers: 'Waiting on label proofs from the printer — cannot finish the pouch artwork without them.',
+      tasks: ['Brochure outline'], logs: [['Visited three stores for competitor prices', 120], ['Team stand-up', 15]] },
+    { note: 'Wrote captions for the Onam posts and sent them for approval. Two calls with the label printer about the new pouch.',
+      tasks: ['Onam post captions', 'Reply to distributor emails'], logs: [['Call with the label printer', 45]] },
+  ]
+  // The last working days before today, matched to DAYS oldest to newest.
+  const dates = []
+  for (let back = 1; dates.length < DAYS.length; back++) {
+    if (!isDayOff(dayBack(back))) dates.unshift(dayBack(back))
+  }
+  for (const [i, d] of DAYS.entries()) {
+    const date = dates[i]
+    const startAt = at(date, 9, 20 + i * 3)
+    await db.doc(`duty_sessions/office_${S.uid}_${date}`).set({
+      uid: S.uid, name: S.name, date, kind: 'office', startAt, status: 'closed', createdAt: startAt,
+      odometerStatus: 'no_vehicle', odometerIssueNote: 'Office day',
+      ...(d.autoClosed
+        ? { endAt: at(date, 23, 59), autoClosed: true, autoClosedAt: at(date, 23, 59) }
+        : { endAt: at(date, 18, 10 + i * 4), endNote: d.note, blockers: d.blockers ?? '' }),
+    })
+    if (d.blockers) {
+      await db.collection('alerts').add({
+        type: 'day_blocked', message: `${S.name} is blocked: ${d.blockers.slice(0, 200)}`,
+        relatedId: `office_${S.uid}_${date}`, aboutUid: S.uid, toUid: M.uid,
+        url: '/?go=office', read: false, createdAt: at(date, 18, 15),
+      })
+    }
+    const base = { date, priority: 'medium', assigneeUid: S.uid, assigneeName: S.name,
+      reporterUid: S.uid, reporterName: S.name, viewerUids, commentCount: 0 }
+    for (const [j, title] of d.tasks.entries()) {
+      // The day she never ended also left its task open: it reads as overdue.
+      const done = !d.autoClosed
+      await db.collection('tasks').add({ ...base, title, status: done ? 'done' : 'todo',
+        createdAt: at(date, 9, 30 + j), ...(done ? { completedAt: at(date, 16, j) } : {}) })
+    }
+    for (const [j, [title, minutes]] of d.logs.entries()) {
+      await db.collection('tasks').add({ ...base, title, status: 'done', logged: true, minutes,
+        createdAt: at(date, 12 + j, 0), completedAt: at(date, 12 + j, 0) })
+    }
+  }
+}
+
 async function main() {
   console.log(`\n  Rebuilding the ${PROJECT_ID} world…`)
   await resetWorld()
@@ -966,6 +1027,7 @@ async function main() {
   await recentMonth()
   await autoClosedDay()
   await managerWeek()
+  await officeWeek()
   await closeAdmin()
 
   console.log('\n  Signed-out and ready. Every account uses the same password.\n')
@@ -982,6 +1044,10 @@ async function main() {
   console.log('  worked: visits in different areas, orders in both products, targets for')
   console.log('  this month and last, expenses on most days. Reports, then Monitor reps:')
   console.log('  End of day, or Report for the graph.')
+  console.log('\n  Office staff: staff (Sana) reports to manager and has a week of office days —')
+  console.log('  end-of-day notes, a blocker, a day never ended, and work logged as she went.')
+  console.log('  As manager: Reports → Monitor office staff (pick Week). As staff: start the')
+  console.log('  day, "Log what I did", then End day with a note.')
   console.log('\n  Multi-product orders: a third product, Hand & Facial Wipes, is in stock.')
   console.log('  Sign in as rep, start the day, Log a visit → Anand Stores → Book an order,')
   console.log('  and tick Baby Wet Wipes 72s and Hand & Facial Wipes together. The last 45')

@@ -599,6 +599,12 @@ service cloud.firestore {
     // ═════════════════════════════════════════════════════════════════════════
 
     // ── DUTY SESSIONS ───────────────────────────────────────────────────────
+    function dayNoteOk(d) {
+      return d.get('endNote', '') is string
+        && d.get('endNote', '').size() > 0 && d.get('endNote', '').size() <= 2000
+        && d.get('blockers', '') is string && d.get('blockers', '').size() <= 1000;
+    }
+
     match /duty_sessions/{id} {
       // view_leave too: the attendance register is a duty day per cell, and
       // whoever approves leave has to see the days it is about.
@@ -633,7 +639,23 @@ service cloud.firestore {
         && isUnchanged('startAt')
         && isUnchanged('startOdometerKm')
         && isUnchanged('startOdometerPhoto')
-        && isUnchanged('startOdometerPhotoFailed');
+        && isUnchanged('startOdometerPhotoFailed')
+        // An office day is ended with a note of what got done besides tasks.
+        // The nightly sweep closes forgotten days through the Admin SDK and
+        // so writes none — which is what shows the day was never ended.
+        && (resource.data.get('kind', 'field') != 'office'
+            || request.resource.data.status != 'closed'
+            || dayNoteOk(request.resource.data));
+
+      // An office worker corrects their day's note after ending it — for a day
+      // (the screen offers it until midnight), and nothing else on the record.
+      allow update: if approved()
+        && resource.data.uid == request.auth.uid
+        && resource.data.get('kind', 'field') == 'office'
+        && resource.data.status == 'closed'
+        && onlyChanged(['endNote', 'blockers', 'noteEditedAt'])
+        && dayNoteOk(request.resource.data)
+        && request.time.toMillis() < resource.data.endAt + 86400000;
 
       allow update: if isAdmin();
       allow delete: if isAdmin();
@@ -870,7 +892,17 @@ service cloud.firestore {
       return d.title is string && d.title.size() > 0 && d.title.size() <= 300
         && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && d.status in ['todo', 'in_progress', 'in_review', 'blocked', 'done']
-        && d.priority in ['low', 'medium', 'high', 'urgent'];
+        && d.priority in ['low', 'medium', 'high', 'urgent']
+        // Time spent, in minutes, only ever on logged work.
+        && (!('minutes' in d) || (d.get('logged', false) == true
+            && d.minutes is int && d.minutes > 0 && d.minutes <= 720));
+    }
+
+    // "Log what I did": your own work, for yourself, already done.
+    function loggedOk(d) {
+      return !('logged' in d)
+        || (d.logged == true && d.status == 'done'
+            && d.assigneeUid == request.auth.uid && d.reporterUid == request.auth.uid);
     }
 
     function seesTask(t) {
@@ -966,6 +998,7 @@ service cloud.firestore {
       allow create: if approved()
         && !isFieldRole(userData().role)
         && taskShapeOk(request.resource.data)
+        && loggedOk(request.resource.data)
         && request.resource.data.commentCount == 0
         && mayAssignTask(request.resource.data.assigneeUid)
         && viewersOk(request.resource.data)
@@ -984,6 +1017,7 @@ service cloud.firestore {
         && resource.data.reporterUid == request.auth.uid
         && isUnchanged('reporterUid') && isUnchanged('createdAt')
         && isUnchanged('planId') && isUnchanged('planLineKey')
+        && isUnchanged('logged')
         && taskShapeOk(request.resource.data)
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);

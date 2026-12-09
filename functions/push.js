@@ -160,6 +160,7 @@ function titleFor(alert) {
     case 'plan_approved': return 'Plan approved'
     case 'month_submitted': return 'Month to close'
     case 'month_closed': return 'Month closed'
+    case 'day_blocked': return 'Someone is blocked'
     default: return 'Ocealgo'
   }
 }

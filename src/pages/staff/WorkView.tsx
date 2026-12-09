@@ -11,6 +11,8 @@ import TasksTab from '../tasks/TasksTab'
 import { useTasks, moveTask, STATUS_LABEL, PRIORITY_LABEL } from '../../data/tasks'
 import { useTeam } from '../../data/team'
 import TaskForm from '../tasks/TaskForm'
+import LogWorkForm from '../tasks/LogWorkForm'
+import { minutesLabel } from '../../data/tasks'
 import OfficeDay from './OfficeDay'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
@@ -32,7 +34,7 @@ export default function WorkView({ primary }: {
   const { t } = useTheme()
   const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<'task' | 'log' | null>(null)
   const team = useTeam()
   const today = localDateStr()
   const { tasks: todays } = useTasks(appUser, today, today)
@@ -88,6 +90,7 @@ export default function WorkView({ primary }: {
     .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || a.createdAt - b.createdAt)
   const done = mine.filter(x => x.status === 'done').length
   const open = mine.length - done
+  const loggedMins = mine.reduce((n, x) => n + (x.logged ? x.minutes ?? 0 : 0), 0)
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
@@ -103,13 +106,26 @@ export default function WorkView({ primary }: {
                   Today's tasks · {mine.length}
                   <span style={{ fontWeight: 400, color: t.text3 }}>
                     {mine.length ? (open === 0 ? ' · all done' : ` · ${open} to do`) : ''}
+                    {loggedMins ? ` · ${minutesLabel(loggedMins)} logged` : ''}
                   </span>
                 </span>
-                <GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'Add a task'}</GhostButton>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <GhostButton onClick={() => setAdding(a => a === 'log' ? null : 'log')}>
+                    {adding === 'log' ? 'Close' : 'Log what I did'}
+                  </GhostButton>
+                  <GhostButton onClick={() => setAdding(a => a === 'task' ? null : 'task')}>
+                    {adding === 'task' ? 'Close' : 'Add a task'}
+                  </GhostButton>
+                </div>
               </div>
-              {adding && (
+              {adding === 'task' && (
                 <div style={{ margin: '8px 0 14px' }}>
-                  <TaskForm team={team} defaultDate={today} onCancel={() => setAdding(false)} onDone={() => setAdding(false)} />
+                  <TaskForm team={team} defaultDate={today} onCancel={() => setAdding(null)} onDone={() => setAdding(null)} />
+                </div>
+              )}
+              {adding === 'log' && (
+                <div style={{ margin: '8px 0 14px' }}>
+                  <LogWorkForm date={today} onCancel={() => setAdding(null)} onDone={() => setAdding(null)} />
                 </div>
               )}
               {mine.length === 0 ? (
@@ -147,7 +163,8 @@ export default function WorkView({ primary }: {
                           <span style={{ display: 'block', fontSize: 14, color: isDone ? t.text3 : t.text,
                             textDecoration: isDone ? 'line-through' : 'none' }}>{x.title}</span>
                           <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
-                            {[x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
+                            {[x.logged ? `Logged${x.minutes ? ` · ${minutesLabel(x.minutes)}` : ''}` : '',
+                              x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
                               x.reporterUid !== appUser.uid ? `from ${x.reporterName}` : '',
                               x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
                               x.notes ? x.notes.slice(0, 80) : ''].filter(Boolean).join(' · ') || ' '}

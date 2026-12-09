@@ -347,6 +347,8 @@ export default function AdminDashboard() {
     const p = new URLSearchParams(window.location.search);
     if (p.get("go") === "tasks") { setTaskToOpen(p.get("task") || undefined); setSubScreen("tasks"); }
     if (p.get("go") === "plans") { setPlanToOpen(p.get("plan") || undefined); setSubScreen("plans"); }
+    // A blocker an office worker wrote at the end of their day.
+    if (p.get("go") === "office") setSubScreen("officeMonitor");
   }, []);
   useEffect(() => {
     const today = localDateStr();

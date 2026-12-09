@@ -96,6 +96,7 @@ Task alerts carry `url: "/?go=tasks&task=<id>"`; the work screen and the dashboa
 | `plan_approved` | *Manoj approved your December 2026 plan · 46 tasks are on your days* | the worker | approval, which also creates the tasks |
 | `month_submitted` | *Divya submitted their December 2026 for review* | their manager + admins | the worker submits the month |
 | `month_closed` | *Manoj closed your December 2026: 40 of 46 tasks done* | the worker | the reviewer closes the month (counts frozen) |
+| `day_blocked` | *Sana Staff is blocked: waiting on the printer for label proofs* | their manager (admins if they have none) | an office worker writes a blocker when ending their day, or adds one to that day's note — `src/pages/staff/OfficeDay.tsx` |
 
 Plan alerts link to `/?go=plan` (the worker's plan) or `/?go=plans` (Team plans).
 

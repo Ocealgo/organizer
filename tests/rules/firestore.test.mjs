@@ -1973,9 +1973,37 @@ describe('office day', () => {
     odometerStatus: 'no_vehicle', odometerIssueNote: 'Office day', ...over,
   })
 
-  it('an Office worker CAN start their day with no meter reading, and end it', async () => {
+  it('an Office worker CAN start their day with no meter reading, and end it with a note', async () => {
     await assertSucceeds(setDoc(doc(asUser(O), 'duty_sessions', 'd1'), day(O)))
-    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed' }))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'),
+      { endAt: 2, status: 'closed', endNote: 'Calls with two printers', blockers: '' }))
+  })
+
+  it('an office day CANNOT be ended without a note; a field day still CAN', async () => {
+    await seed((db) => setDoc(doc(db, 'duty_sessions', 'd1'), day(O)))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed' }))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed', endNote: '' }))
+    await seed((db) => setDoc(doc(db, 'duty_sessions', 'f1'), {
+      uid: U.rep, name: U.rep, date: '2026-12-07', startAt: 1, status: 'active', createdAt: 1,
+      odometerStatus: 'no_vehicle', odometerIssueNote: 'Bus',
+    }))
+    await assertSucceeds(updateDoc(doc(asUser(U.rep), 'duty_sessions', 'f1'), { endAt: 2, status: 'closed' }))
+  })
+
+  it('the note CAN be corrected for a day after ending, by its owner only, and nothing else with it', async () => {
+    const endAt = Date.now() - 60_000
+    await seed((db) => setDoc(doc(db, 'duty_sessions', 'd1'), day(O, { status: 'closed', endAt, endNote: 'First go' })))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'),
+      { endNote: 'Second go', blockers: 'Waiting on label proofs', noteEditedAt: Date.now() }))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: 'Same', endAt: endAt + 3600_000 }))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: '' }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'duty_sessions', 'd1'), { endNote: 'Manager wrote this' }))
+  })
+
+  it('the note CANNOT be changed more than a day after the day ended', async () => {
+    await seed((db) => setDoc(doc(db, 'duty_sessions', 'd1'),
+      day(O, { status: 'closed', endAt: Date.now() - 2 * 86400000, endNote: 'Old' })))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: 'Rewritten later' }))
   })
 
   it('nobody CAN start a day for somebody else', async () => {
@@ -2024,6 +2052,26 @@ describe('task ownership and links', () => {
     await assertSucceeds(link(U.mgr, 'https://canva.com/y', 'l2'))
     await assertFails(link(U.mgrPlus, 'https://canva.com/z', 'l3'))
     await assertFails(link(O1, 'javascript:alert(1)', 'l4'))
+  })
+
+  it('logged work CAN be your own, done, with a time; CANNOT be logged for someone else or left undone', async () => {
+    const logged = (over = {}) => task(O1, { status: 'done', logged: true, minutes: 30, completedAt: 1, ...over })
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 'lg1'), logged()))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 'lg2'), (({ minutes, ...rest }) => rest)(logged())))
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 'lg3'), logged({ status: 'todo' })))
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 'lg4'), logged({ minutes: 721 })))
+    // A manager cannot write work into somebody's day as if they did it.
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'lg5'),
+      task(U.mgr, { status: 'done', logged: true })))
+    // Time spent belongs to logged work only.
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 'lg6'), task(O1, { minutes: 30 })))
+  })
+
+  it('a logged task CANNOT be turned into a planned one, or a planned one into logged', async () => {
+    await seedTask(task(O1, { status: 'done', logged: true }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { logged: false }))
+    await seed((db) => setDoc(doc(db, 'tasks', 't2'), task(O1)))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't2'), { logged: true }))
   })
 
   it('a link CAN be removed by whoever added it or the task owner, by nobody else', async () => {

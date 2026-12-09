@@ -64,6 +64,45 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   return ref.id
 }
 
+/**
+ * "Log what I did": something already done, written down so the day shows it.
+ *
+ * A task created as done, for and by the same person, marked `logged` so a
+ * manager can tell it from planned or assigned work. The link, when there is
+ * one, goes on in the same batch.
+ */
+export async function logWork(by: AppUser, f: {
+  title: string; date: string; minutes?: number; url?: string
+}): Promise<string> {
+  const ref = doc(collection(db, 'tasks'))
+  const now = Date.now()
+  const batch = writeBatch(db)
+  const task: Omit<Task, 'id'> = {
+    title: f.title.trim(), date: f.date, status: 'done', priority: 'medium',
+    logged: true,
+    ...(f.minutes && f.minutes > 0 ? { minutes: Math.round(f.minutes) } : {}),
+    assigneeUid: by.uid, assigneeName: by.name,
+    reporterUid: by.uid, reporterName: by.name,
+    viewerUids: viewersFor(by, by.uid),
+    commentCount: 0, createdAt: now, completedAt: now,
+  }
+  batch.set(ref, task)
+  historyLine(batch, ref.id, { action: 'created', to: by.name, by: by.uid, byName: by.name, at: now })
+  if (f.url?.trim()) {
+    batch.set(doc(collection(db, 'tasks', ref.id, 'links')), {
+      url: f.url.trim(), byUid: by.uid, byName: by.name, at: now,
+    })
+  }
+  await batch.commit()
+  return ref.id
+}
+
+/** "1h 30m", "45m". */
+export function minutesLabel(m: number): string {
+  const h = Math.floor(m / 60), r = Math.round(m % 60)
+  return h ? `${h}h${r ? ` ${String(r).padStart(2, '0')}m` : ''}` : `${r}m`
+}
+
 export async function moveTask(by: AppUser, t: Task, status: TaskStatus) {
   if (t.status === status) return
   const now = Date.now()

@@ -1039,6 +1039,16 @@ export interface DutySession {
    */
   kind?: 'field' | 'office'
 
+  /**
+   * Office days only: what they got done besides their tasks, written when
+   * they end the day (required then). Absent on a day the system closed.
+   */
+  endNote?: string
+  /** Office days only: anything in their way. Their manager is told. */
+  blockers?: string
+  /** When the note was last changed after the day ended. */
+  noteEditedAt?: number
+
   routeId?: string
   routeName?: string
 
@@ -2060,6 +2070,14 @@ export interface Task {
    * manager only ever sees their own team's work.
    */
   viewerUids: string[]
+  /**
+   * Work written down after it was done ("Log what I did"): created as done,
+   * by and for the same person. Counted with the rest, but separable from
+   * planned and assigned work.
+   */
+  logged?: boolean
+  /** Time it took, in minutes. Only on logged work, and optional there. */
+  minutes?: number
   /** Set when the task was created by approving a monthly plan. */
   planId?: string
   /** Which line of that plan it counts toward. */
