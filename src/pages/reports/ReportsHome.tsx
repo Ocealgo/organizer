@@ -19,6 +19,7 @@ import RankedBars, { RankedRow } from '../../components/RankedBars'
 import type { TrendPoint } from '../../components/TrendChart'
 import { PageHeader, Eyebrow, RowGroup, ListRow, Note, TabBar, ShowHide } from '../../components/ui'
 import { localDateStr } from '../../utils/date'
+import { fromAllocations } from '../../data/saleLines'
 import {
   paceOf, strikeOf, coverageOf, pct, MIN_VISITS_FOR_RATE,
   lastMonths, monthlyTotals, growthOf, enoughHistory, orderedProductAt,
@@ -344,7 +345,7 @@ export default function ReportsHome({
 
   // ── growth, over the last six months ──────────────────────────────────────
   const monthTotals = useMemo(
-    () => monthlyTotals(monthAllocs, lastMonths(today, GROWTH_MONTHS), today, prod),
+    () => monthlyTotals(fromAllocations(monthAllocs), lastMonths(today, GROWTH_MONTHS), today, prod),
     [monthAllocs, today, prods])
   const growth = useMemo(() => growthOf(monthTotals), [monthTotals])
 

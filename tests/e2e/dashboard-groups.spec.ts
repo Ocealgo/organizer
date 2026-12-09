@@ -1,0 +1,57 @@
+import { test, expect } from './fixtures/app'
+
+/**
+ * The Overview's module rows, in four sections: who does the work (field,
+ * office), what the business owns, and the team as a whole.
+ *
+ * Sales, products, stock and credit sit under Business once, whatever the
+ * channel — online sales will be a filter inside them, never a second copy
+ * under a section of its own.
+ */
+
+const rowsIn = (page: any, group: string) =>
+  page.getByTestId(`modules-${group}`).locator('button.oc-row')
+
+test('an admin sees field work, office work, business and team, each with its own rows', async ({ page, loginAs }) => {
+  await loginAs('admin')
+  await expect(page.getByTestId('modules-field')).toContainText('Field work')
+  await expect(rowsIn(page, 'field')).toContainText(['Monitor reps', 'Worth going back to', 'Beats', 'The week'])
+  await expect(rowsIn(page, 'office')).toContainText(
+    ['Team plans', 'Tasks', 'To close', 'Monitor office staff', 'Office work report'])
+  await expect(rowsIn(page, 'business')).toContainText(
+    ['Stock', 'Distributors & retailers', 'Allocations', 'Products', 'Credit book', 'Reports'])
+  await expect(rowsIn(page, 'team')).toContainText(['Expenses', 'Attendance', 'Monitor managers', 'Job titles'])
+})
+
+test('a report opened from the Overview goes back to the Overview, and from Reports back to Reports', async ({ page, loginAs }) => {
+  await loginAs('manager')
+  await rowsIn(page, 'field').filter({ hasText: 'Monitor reps' }).click()
+  await expect(page.getByRole('heading', { name: 'Monitor reps' })).toBeVisible()
+  await page.getByRole('button', { name: '← Back' }).click()
+  await expect(page.getByTestId('modules-field')).toBeVisible()
+
+  await rowsIn(page, 'office').filter({ hasText: 'Office work report' }).click()
+  await expect(page.getByTestId('office-report')).toBeVisible()
+  await page.getByRole('button', { name: '← Back' }).click()
+  await expect(page.getByTestId('modules-office')).toBeVisible()
+
+  await page.getByRole('button', { name: /^Reports/ }).first().click()
+  await page.getByRole('button', { name: /^Monitor reps/ }).click()
+  await page.getByRole('button', { name: '← Back' }).click()
+  await expect(page.getByRole('button', { name: /^Monitor office staff/ })).toBeVisible()
+  await expect(page.getByTestId('modules-field')).toHaveCount(0)
+})
+
+test('a sales manager has no Monitor managers row', async ({ page, loginAs }) => {
+  await loginAs('manager')
+  await expect(page.getByTestId('modules-team')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Monitor managers/ })).toHaveCount(0)
+})
+
+test('Sales is one screen, with Field and Online as its channels', async ({ page, loginAs }) => {
+  await loginAs('admin')
+  await page.getByRole('button', { name: 'Sales', exact: true }).first().click()
+  await expect(page.getByRole('button', { name: 'Field', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Online', exact: true }).click()
+  await expect(page.getByText(/same products and targets/)).toBeVisible()
+})
