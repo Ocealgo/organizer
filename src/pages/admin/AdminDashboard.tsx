@@ -24,7 +24,7 @@ import {
   CheckIn, AppUser, Party, LeaveRecord, Permission, Product,
   ManagerActivityKind, MANAGER_ACTIVITY_LABEL,
 } from "../../types";
-import { can, isAdminRole, ROLE_LABELS_PLAIN, isFieldStaff } from "../../auth/permissions";
+import { can, isAdminRole, ROLE_LABELS_PLAIN, isFieldStaff, isOfficeStaff, accountTag } from "../../auth/permissions";
 import { survey, resetPerson, ResetSurvey, ResetProgress } from "../../data/resetPerson";
 import SalesReport from "../reports/SalesReport";
 import RepMonitor from "../reports/RepMonitor";
@@ -1459,6 +1459,14 @@ export default function AdminDashboard() {
   // owns. Sales, products, stock and credit belong to the company whatever
   // the channel, so they sit under "business" once: when online sales arrive
   // they become a channel filter inside those screens, not a second copy.
+  // A manager with nobody in the office under them has no office work to run,
+  // so the section goes. Their own tasks stay reachable while they have any
+  // open today. Admins keep it: everyone's work is theirs.
+  const hasOfficeTeam = isAdminRole(appUser)
+    || team.reporteesOf(appUser?.uid).some((u) => isOfficeStaff(u));
+  const myOpenTasks = myTasksToday.filter((x) => !isFinished(x)).length;
+  const showOfficeWork = (screen: SubScreen) =>
+    hasOfficeTeam || (screen === "tasks" && myOpenTasks > 0);
   const modules = [
     {
       name: "Monitor reps",
@@ -1631,7 +1639,7 @@ export default function AdminDashboard() {
           value: "—",
         }]
       : []),
-  ].filter(
+  ].filter((m) => m.group !== "office" || showOfficeWork(m.screen)).filter(
     (m) => m.screen === "settings" || m.screen === "designations" || m.screen === "tasks" || m.screen === "plans" || m.screen === "toClose"
       || can(appUser, SCREEN_PERMISSION[m.screen]),
   );
@@ -1724,6 +1732,14 @@ export default function AdminDashboard() {
     <div style={{ minHeight: "var(--oc-screen)", background: t.bg }}>
       {/* Attention line — what is actually waiting, in one sentence */}
       <div style={{ padding: "30px 20px 10px", maxWidth: 720 }}>
+        {/* Hi, by first name — the same welcome the reps get. */}
+        <div data-testid="admin-greeting"
+          style={{ fontSize: 15, color: t.text, marginBottom: 14 }}>
+          Hi {(appUser?.name || "").trim().split(/\s+/)[0] || "there"}
+          {accountTag(appUser) && (
+            <span style={{ color: t.text3 }}> · {accountTag(appUser)}</span>
+          )}
+        </div>
         <div
           style={{
             fontSize: 11,
@@ -1980,116 +1996,6 @@ export default function AdminDashboard() {
                 </div>
               </div>
             )}
-
-            {/* Visits today */}
-            {(() => {
-              /**
-               * One row per rep who has been into a shop today, from both flows.
-               *
-               * This read `visit_logs` alone, which the outlet flow never
-               * writes — so it said "nobody has logged a visit yet today" to a
-               * manager whose team had been round thirty shops.
-               */
-              const byRep = new Map<string, { name: string; visits: number; orders: number }>();
-              // Distance is claimed off the odometer, so it lives on the duty
-              // session rather than on any visit.
-              const kmByRep = new Map<string, number>();
-              todayDuty.forEach((s: any) => {
-                if (typeof s.claimedDistanceKm === "number")
-                  kmByRep.set(s.uid, (kmByRep.get(s.uid) ?? 0) + s.claimedDistanceKm);
-              });
-              visitLogs
-                .filter((l: any) => l.date === todayStr && !l.isNoEntry)
-                .forEach((l: any) => {
-                  const row = byRep.get(l.salesPersonId) ?? {
-                    name: l.salesPersonName, visits: 0, orders: 0,
-                  };
-                  row.visits += l.totalVisited || 0;
-                  row.orders += l.totalInterested || 0;
-                  byRep.set(l.salesPersonId, row);
-                });
-              outletVisits
-                .filter((v: any) => v.date === todayStr && v.status !== "abandoned")
-                .forEach((v: any) => {
-                  const row = byRep.get(v.uid) ?? { name: v.name, visits: 0, orders: 0 };
-                  row.visits += 1;
-                  if (v.orderPlaced) row.orders += 1;
-                  byRep.set(v.uid, row);
-                });
-              const todayLogs = [...byRep.entries()]
-                .map(([uid, r]) => ({ id: uid, ...r }))
-                .sort((a, b) => b.visits - a.visits);
-              return (
-                <div>
-                  <div
-                    style={{
-                      fontSize: 11,
-                      letterSpacing: "0.09em",
-                      textTransform: "uppercase",
-                      color: t.text3,
-                      marginBottom: 12,
-                    }}
-                  >
-                    Visits today
-                  </div>
-                  {todayLogs.length === 0 ? (
-                    <div style={{ fontSize: 14, color: t.text3 }}>
-                      Nobody has logged a visit yet today.
-                    </div>
-                  ) : (
-                    todayLogs.map((log: any) => (
-                      // Opens the day it summarises. Everything a manager wants
-                      // next — the stops on a map, times, distances, remarks,
-                      // what was ordered — is already in Field activity, so this
-                      // points at it rather than growing a second copy here.
-                      <button
-                        key={log.id}
-                        className="oc-row"
-                        onClick={() => { setFieldReportWho(log.id); setSubScreen("field"); }}
-                        style={{
-                          display: "flex",
-                          alignItems: "baseline",
-                          justifyContent: "space-between",
-                          gap: 16,
-                          width: "100%",
-                          textAlign: "left",
-                          background: "none",
-                          border: "none",
-                          padding: "11px 0",
-                          borderTop: `0.5px solid ${t.border}`,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontSize: 14,
-                            fontWeight: 400,
-                            color: t.text,
-                          }}
-                        >
-                          {log.name}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: 13,
-                            color: t.text2,
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {log.visits} {log.visits === 1 ? "visit" : "visits"}
-                          {log.orders > 0
-                            ? `, ${log.orders} ${log.orders === 1 ? "order" : "orders"}`
-                            : ""}
-                          {kmByRep.get(log.id)
-                            ? ` · ${kmByRep.get(log.id)} km`
-                            : ""}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              );
-            })()}
 
             {/* Online marketing */}
             {isAdminRole(appUser) && (

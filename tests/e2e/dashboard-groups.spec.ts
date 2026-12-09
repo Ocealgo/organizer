@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/app'
+import { reportsTo } from './fixtures/seed'
 
 /**
  * The Overview's module rows, in four sections: who does the work (field,
@@ -14,6 +15,7 @@ const rowsIn = (page: any, group: string) =>
 
 test('an admin sees field work, office work, business and team, each with its own rows', async ({ page, loginAs }) => {
   await loginAs('admin')
+  await expect(page.getByTestId('admin-greeting')).toContainText('Hi ')
   await expect(page.getByTestId('modules-field')).toContainText('Field work')
   await expect(rowsIn(page, 'field')).toContainText(['Monitor reps', 'Worth going back to', 'Beats', 'The week'])
   await expect(rowsIn(page, 'office')).toContainText(
@@ -24,6 +26,7 @@ test('an admin sees field work, office work, business and team, each with its ow
 })
 
 test('a report opened from the Overview goes back to the Overview, and from Reports back to Reports', async ({ page, loginAs }) => {
+  await reportsTo('staff', 'manager')
   await loginAs('manager')
   await rowsIn(page, 'field').filter({ hasText: 'Monitor reps' }).click()
   await expect(page.getByRole('heading', { name: 'Monitor reps' })).toBeVisible()
@@ -40,6 +43,18 @@ test('a report opened from the Overview goes back to the Overview, and from Repo
   await page.getByRole('button', { name: '← Back' }).click()
   await expect(page.getByRole('button', { name: /^Monitor office staff/ })).toBeVisible()
   await expect(page.getByTestId('modules-field')).toHaveCount(0)
+})
+
+test('a manager with nobody in the office under them has no Office work section', async ({ page, loginAs }) => {
+  await loginAs('managerPlus')
+  await expect(page.getByTestId('modules-field')).toBeVisible()
+  await expect(page.getByTestId('modules-office')).toHaveCount(0)
+})
+
+test('the Overview has no Visits today list any more', async ({ page, loginAs }) => {
+  await loginAs('admin')
+  await expect(page.getByTestId('modules-field')).toBeVisible()
+  await expect(page.getByText('Visits today', { exact: true })).toHaveCount(0)
 })
 
 test('a sales manager has no Monitor managers row', async ({ page, loginAs }) => {

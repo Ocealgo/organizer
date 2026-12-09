@@ -128,6 +128,9 @@ test('the person a task is for moves it, whoever set it, and whoever set it hear
 test('another manager sees none of it, and cannot pick that reportee', async ({ page, loginAs }) => {
   await reportsTo('staff', 'manager')
   await task('staff', 'manager', dayFromToday(0), 'Manoj team work')
+  // Meena has no office team, so her Tasks row shows only while she has
+  // work of her own open today.
+  await task('managerPlus', 'admin', dayFromToday(0), 'Meena own work')
   await loginAs('managerPlus')
   await openDashboardTasks(page)
   await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
@@ -235,8 +238,10 @@ test('Close all shown clears the backlog in one go, and another manager has noth
   await page.getByRole('button', { name: 'Close all', exact: true }).click()
   await expect(page.getByText('All caught up')).toBeVisible()
 
+  // Nobody in the office reports to Meena: no Office work section at all.
   const other = await asAlso('managerPlus')
-  await expect(other.getByRole('button', { name: /^To close/ })).toContainText('—')
+  await expect(other.getByTestId('modules-business')).toBeVisible()
+  await expect(other.getByRole('button', { name: /^To close/ })).toHaveCount(0)
 })
 
 test('the Closed view goes by closing date, with totals, on time or late, and a source filter', async ({ page, loginAs }) => {
