@@ -183,7 +183,7 @@ export default function AdminDashboard() {
   // Which roles are swept, and who is individually let off. Exemptions are
   // stored as the people excluded rather than included, so somebody hired next
   // month is covered from their first day instead of quietly escaping.
-  const [attRoles, setAttRoles] = useState<string[]>(['offline_sales', 'sales_manager']);
+  const [attRoles, setAttRoles] = useState<string[]>(['offline_sales', 'sales_manager', 'staff']);
   const [attExempt, setAttExempt] = useState<string[]>([]);
   const [attSaving, setAttSaving] = useState(false);
   const [attSaved, setAttSaved] = useState(false);
@@ -400,10 +400,14 @@ export default function AdminDashboard() {
       if (a.fullDayAt) setAttFull(a.fullDayAt);
       if (typeof a.warnMinutes === 'number') setAttWarn(String(a.warnMinutes));
       if (a.halfDayResumeAt) setAttResume(a.halfDayResumeAt);
-      // Only roles with a punch-in button are offered now; an older saved
-      // list may still name online sales or marketing, which are Office.
-      if (Array.isArray(a.roles) && a.roles.length)
-        setAttRoles(a.roles.filter((r: string) => r === 'offline_sales' || r === 'sales_manager'));
+      // Only roles with a way to start the day are offered; an older saved
+      // list may still name online sales or marketing, which are Office now.
+      // A list saved before Office staff were offered (no rolesVersion 2) gains
+      // them, as the sweep itself does: that list never had the choice.
+      if (Array.isArray(a.roles) && a.roles.length) {
+        const kept = a.roles.filter((r: string) => r === 'offline_sales' || r === 'sales_manager' || r === 'staff');
+        setAttRoles(a.rolesVersion === 2 ? kept : [...new Set([...kept, 'staff'])]);
+      }
       if (Array.isArray(a.exemptUids)) setAttExempt(a.exemptUids);
     }).catch(() => {});
   }, [appUser?.role]);
@@ -661,11 +665,12 @@ export default function AdminDashboard() {
 
                 <Field
                   label="Roles this applies to"
-                  hint="Admins and Office staff are never marked: they have no punch-in button."
+                  hint="Admins are never marked. Office staff start their day with Start day on their work screen."
                 >
                   <div className="oc-wrap" style={{ gap: 8 }}>
                     {([
                       ['offline_sales', 'Staff · Field'],
+                      ['staff', 'Staff · Office'],
                       ['sales_manager', 'Manager'],
                     ] as [string, string][]).map(([role, label]) => {
                       const on = attRoles.includes(role);
@@ -770,6 +775,9 @@ export default function AdminDashboard() {
                             warnMinutes: warnN,
                             halfDayResumeAt: attResume,
                             roles: attRoles,
+                            // Saved from a screen that offers Office staff, so
+                            // leaving them out is a choice the sweep honours.
+                            rolesVersion: 2,
                             exemptUids: attExempt,
                           },
                         }, { merge: true });

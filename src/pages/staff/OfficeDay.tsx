@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { collection, doc, getDocs, query, setDoc, where, writeBatch } from 'firebase/firestore'
+import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
@@ -7,7 +8,7 @@ import { useDutySession } from '../../hooks/useDutySession'
 import { getFixOrReason } from '../../device/location'
 import { useConfirm } from '../../hooks/useConfirm'
 import { localDateStr } from '../../utils/date'
-import type { AppUser, DutySession } from '../../types'
+import type { AppUser, DutySession, LeaveRecord } from '../../types'
 import { PrimaryButton, GhostButton, ChipGroup, inputStyle } from '../../components/ui'
 import { logWork, minutesLabel } from '../../data/tasks'
 
@@ -25,6 +26,12 @@ const span = (ms: number) => {
  * and register exactly like a field day, and the field screens leave it out.
  * Location is kept when the phone gives it, never required. Not a lock:
  * tasks can be worked without starting the day.
+ *
+ * Held to the same cutoffs as a field rep's punch-in: not started by the
+ * half-day time (10:00 unless Settings say otherwise) and the morning is
+ * recorded as a half day; still not by the full-day time and it is a full day.
+ * The box says so before it happens. On a half day, Start day waits for the
+ * afternoon, exactly as the field punch-in does.
  *
  * Ending the day asks what they got done besides their tasks (required) and
  * whether anything is in their way (optional). Ticked tasks say only part of
@@ -62,11 +69,55 @@ async function saveNote(u: AppUser, session: DutySession, note: string, blockers
   await batch.commit()
 }
 
-export default function OfficeDay({ tasksToday }: { tasksToday: { done: number; total: number } }) {
+/** The attendance settings this screen needs, read the way the sweep reads them. */
+interface Cutoffs {
+  /** Whether this person is held to them today at all. */
+  applies: boolean
+  halfDayAt: string
+  fullDayAt: string
+  halfDayResumeAt: string
+}
+const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
+const nowHHMM = () => new Date().toTimeString().slice(0, 5)
+
+/**
+ * Whether the missed-start sweep covers this person, and its times.
+ *
+ * Mirrors functions/attendance.js: on unless switched off; a roles list saved
+ * before Office staff were offered (no rolesVersion 2) still covers them;
+ * nobody exempted; never on a Sunday or a holiday.
+ */
+function useCutoffs(uid: string | undefined, role: string | undefined): Cutoffs {
+  const [a, setA] = useState<any>(null)
+  const [holidayToday, setHolidayToday] = useState(false)
+  useEffect(() => onSnapshot(doc(db, 'config', 'settings'),
+    (snap: any) => setA(snap.data()?.attendance ?? {}), () => setA({})), [])
+  useEffect(() => onSnapshot(query(collection(db, 'holidays'), where('date', '==', localDateStr())),
+    (snap: any) => setHolidayToday(!snap.empty), () => {}), [])
+  const at = (v: unknown, d: string) => (typeof v === 'string' && HHMM.test(v) ? v : d)
+  const cfg = a ?? {}
+  const saved: string[] | null = Array.isArray(cfg.roles) && cfg.roles.length ? cfg.roles : null
+  const roles = saved ? (cfg.rolesVersion === 2 ? saved : [...saved, 'staff']) : ['offline_sales', 'sales_manager', 'staff']
+  return {
+    applies: a !== null && cfg.enabled !== false && !!role && roles.includes(role)
+      && !(Array.isArray(cfg.exemptUids) && uid && cfg.exemptUids.includes(uid))
+      && new Date().getDay() !== 0 && !holidayToday,
+    halfDayAt: at(cfg.halfDayAt, '10:00'),
+    fullDayAt: at(cfg.fullDayAt, '14:00'),
+    halfDayResumeAt: at(cfg.halfDayResumeAt, '13:00'),
+  }
+}
+
+export default function OfficeDay({ tasksToday, todayLeave = null }: {
+  tasksToday: { done: number; total: number }
+  /** Today's leave, if any: a half day holds Start day until the afternoon. */
+  todayLeave?: LeaveRecord | null
+}) {
   const { appUser } = useAuth()
   const { t } = useTheme()
   const { modal, showConfirm, showAlert } = useConfirm()
   const { session, loading, isOnDuty, isDayClosed } = useDutySession(appUser?.uid)
+  const cut = useCutoffs(appUser?.uid, appUser?.role)
   const [busy, setBusy] = useState(false)
   const [, tick] = useState(0)
   /** The end-of-day sheet: 'end' to close the day, 'edit' to correct the note after. */
@@ -78,12 +129,13 @@ export default function OfficeDay({ tasksToday }: { tasksToday: { done: number; 
   const [logTitle, setLogTitle] = useState('')
   const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
 
-  // Keep "on for 3h 10m" moving while the screen is open.
+  // Keep "on for 3h 10m" moving while the screen is open — and, before the
+  // day starts, the cutoff note and the half-day hold, which change with the clock.
   useEffect(() => {
-    if (!isOnDuty) return
+    if (isDayClosed) return
     const id = setInterval(() => tick(n => n + 1), 60_000)
     return () => clearInterval(id)
-  }, [isOnDuty])
+  }, [isDayClosed])
 
   if (!appUser || loading) return null
 
@@ -145,6 +197,18 @@ export default function OfficeDay({ tasksToday }: { tasksToday: { done: number; 
     } finally { setBusy(false) }
   }
 
+  // A leave under appeal still stands, as on the field side: asking to cancel
+  // a half day is not itself the way to work the morning.
+  const leaveStands = !!todayLeave && (todayLeave.status === 'active' || todayLeave.status === 'unmark_requested')
+  const now = nowHHMM()
+  const inHalfDayMorning = leaveStands && todayLeave!.leaveType === 'half_day' && now < cut.halfDayResumeAt
+  const onFullLeave = leaveStands && todayLeave!.leaveType === 'full_day'
+  /** What happens if they do not start, while it can still be avoided. */
+  const deadline = !cut.applies || todayLeave ? null
+    : now < cut.halfDayAt ? `Start by ${cut.halfDayAt}, or this morning is recorded as a half day.`
+    : now < cut.fullDayAt ? `Start by ${cut.fullDayAt}, or today is recorded as a full day off.`
+    : null
+
   const openCount = tasksToday.total - tasksToday.done
   // The note stays open to correction for the rest of that day.
   const canEditNote = isDayClosed && session?.date === localDateStr()
@@ -157,10 +221,20 @@ export default function OfficeDay({ tasksToday }: { tasksToday: { done: number; 
       {!session ? (
         <>
           <div>
-            <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>Start your day</div>
-            <div style={{ fontSize: 13, color: t.text3, marginTop: 2 }}>Marks you present for today.</div>
+            <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>
+              {inHalfDayMorning ? `Half day — starts at ${cut.halfDayResumeAt}`
+                : onFullLeave ? 'On leave today' : 'Start your day'}
+            </div>
+            <div data-testid="office-day-start-note"
+              style={{ fontSize: 13, color: deadline ? t.warn : t.text3, marginTop: 2 }}>
+              {inHalfDayMorning ? `Half a day is recorded against this morning. You can start at ${cut.halfDayResumeAt}.`
+                : onFullLeave ? 'Nothing is expected from you today.'
+                : deadline ?? 'Marks you present for today.'}
+            </div>
           </div>
-          <PrimaryButton disabled={busy} onClick={start}>{busy ? 'Starting' : 'Start day'}</PrimaryButton>
+          {!onFullLeave && (
+            <PrimaryButton disabled={busy || inHalfDayMorning} onClick={start}>{busy ? 'Starting' : 'Start day'}</PrimaryButton>
+          )}
         </>
       ) : isOnDuty ? (
         <>

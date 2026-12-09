@@ -42,16 +42,25 @@ const TZ = 'Asia/Kolkata'
  * A super admin can widen this in Settings if that ever changes. The default is
  * the set of people the app gives a punch-in button to.
  */
-// Field staff and managers. Online sales was here, but the app never gave
-// them a punch-in screen, so the sweep marked them absent with no way to
-// comply; they are Office staff now.
-const CAN_PUNCH_IN = ['offline_sales', 'sales_manager']
+// Field staff, managers, and Office staff. Office staff were left out while
+// they had no way to start a day; the Office work screen has had a Start day
+// button since December 2026, so they are held to the same cutoffs as reps.
+// Online sales was here once too, before it had any screen to comply on; it
+// is an Office role now and its users are moved to `staff`.
+const CAN_PUNCH_IN = ['offline_sales', 'sales_manager', 'staff']
 
 /** Never swept, whatever the settings say. Somebody has to be able to fix this. */
-// Office staff (and the retired roles that now land on the Office screen)
-// have no punch-in button, so an old saved Settings list naming them must
-// not mark them absent.
-const NEVER = ['admin', 'super_admin', 'staff', 'online_sales', 'offline_marketing', 'online_marketing']
+// The retired roles that land on the Office screen are not swept by name:
+// their users are moved to `staff`, which is.
+const NEVER = ['admin', 'super_admin', 'online_sales', 'offline_marketing', 'online_marketing']
+
+/**
+ * A roles list saved before Office staff could be swept never offered them,
+ * so its silence about `staff` is not a decision to leave them out. Such a list
+ * gains `staff`; one saved from the newer Settings screen (`rolesVersion: 2`)
+ * is taken exactly as saved.
+ */
+const ROLES_VERSION = 2
 
 /** Used until a super admin says otherwise, in Settings. */
 const DEFAULTS = {
@@ -62,6 +71,9 @@ const DEFAULTS = {
   // by this sweep — it decides who is marked, not who may start.
   halfDayResumeAt: '13:00',
 }
+
+/** An Office worker: starts the day on the work screen, with no punch-in form. */
+const isOffice = u => u.role === 'staff'
 
 /** Local date in IST, as YYYY-MM-DD. */
 function istDate() {
@@ -110,7 +122,10 @@ async function settings(db) {
       // Which roles are swept, and who is let off individually. An admin can
       // never be swept whatever this says.
       roles: Array.isArray(a.roles) && a.roles.length
-        ? a.roles.filter(r => !NEVER.includes(r))
+        ? [...new Set([
+            ...a.roles,
+            ...(a.rolesVersion === ROLES_VERSION ? [] : ['staff']),
+          ])].filter(r => !NEVER.includes(r))
         : CAN_PUNCH_IN,
       // Exemptions are stored as the people let OFF rather than the people
       // included, so somebody hired next month is covered from their first day
@@ -213,11 +228,14 @@ async function warn(db, date, stage, deadline, cfg) {
       message:
         `Start your day by ${deadline} or today is recorded as `
         + `${stage === 'half' ? 'a half day off' : 'a full day off'}. `
-        + 'Open the app and punch in — it takes a moment.',
+        + (isOffice(rep)
+          ? 'Open the app and tap Start day — it takes a moment.'
+          : 'Open the app and punch in — it takes a moment.'),
       relatedId: rep.uid,
       toUid: rep.uid,
-      // Taps straight through to the punch-in form rather than the home screen.
-      url: '/?go=duty',
+      // Taps straight through to where the day is started: the punch-in form
+      // for the field, the work screen (Start day is at its top) for the office.
+      url: isOffice(rep) ? '/?go=today' : '/?go=duty',
       read: false,
       createdAt: Date.now(),
     })
@@ -277,7 +295,7 @@ async function mark(db, date, stage, deadline, cfg) {
 
       await db.doc(`leave_records/${existing.id}`).update({
         leaveType: 'full_day',
-        note: `No punch-in by ${deadline}.`,
+        note: `${isOffice(rep) ? 'Day not started' : 'No punch-in'} by ${deadline}.`,
         auditLog: [...(existing.auditLog || []), {
           action: 'admin_marked', by: 'system', byName: 'Automatic', at: Date.now(),
         }],
@@ -293,7 +311,7 @@ async function mark(db, date, stage, deadline, cfg) {
       role: rep.role,
       date,
       leaveType,
-      note: `No punch-in by ${deadline}.`,
+      note: `${isOffice(rep) ? 'Day not started' : 'No punch-in'} by ${deadline}.`,
       markedAt: Date.now(),
       markedBy: 'system',
       markedByName: 'Automatic',
@@ -318,7 +336,7 @@ async function tell(db, rep, date, leaveType, deadline) {
   await db.collection('alerts').add({
     type: 'duty_not_started',
     message:
-      `No punch-in by ${deadline}, so ${leaveType === 'full_day' ? 'a full day' : 'a half day'} `
+      `${isOffice(rep) ? 'Day not started' : 'No punch-in'} by ${deadline}, so ${leaveType === 'full_day' ? 'a full day' : 'a half day'} `
       + 'of leave was recorded automatically. If that is wrong, open Leave, cancel it and say '
       + 'what happened — your manager decides.',
     relatedId: rep.uid,
