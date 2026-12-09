@@ -362,6 +362,13 @@ export default function AdminDashboard() {
   const plansWaiting = usePendingPlans(appUser).length;
   const [planToOpen, setPlanToOpen] = useState<string | undefined>();
   /** Field days only: an office worker's day is not someone "out". */
+  // Job titles in use, for the admins' row. Read only by an admin.
+  const [jobTitleCount, setJobTitleCount] = useState(0);
+  useEffect(() => {
+    if (!isAdminRole(appUser)) return;
+    return onSnapshot(collection(db, "designations"),
+      (snap: any) => setJobTitleCount(snap.docs.filter((d: any) => d.data().active !== false).length));
+  }, [appUser?.uid, appUser?.role]);
   const fieldOutNow = todayDuty.filter((d: any) => d.status === "active" && d.kind !== "office").length;
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
@@ -1465,6 +1472,9 @@ export default function AdminDashboard() {
   const hasOfficeTeam = isAdminRole(appUser)
     || team.reporteesOf(appUser?.uid).some((u) => isOfficeStaff(u));
   const myOpenTasks = myTasksToday.filter((x) => !isFinished(x)).length;
+  // Office people this viewer looks after, and how many have started their day.
+  const officeTeamSize = team.approved.filter((u) => isOfficeStaff(u) && sees(u.uid)).length;
+  const officeInNow = todayDuty.filter((d: any) => d.status === "active" && d.kind === "office").length;
   const showOfficeWork = (screen: SubScreen) =>
     hasOfficeTeam || (screen === "tasks" && myOpenTasks > 0);
   const modules = [
@@ -1481,7 +1491,7 @@ export default function AdminDashboard() {
       group: "field" as ModuleGroup,
       desc: "Shops that bought before and are due a visit",
       screen: "opportunities" as SubScreen,
-      value: "—",
+      value: "",
     },
     {
       name: "Stock",
@@ -1574,7 +1584,7 @@ export default function AdminDashboard() {
       desc: "Approve monthly plans and close the month",
       screen: "plans" as SubScreen,
       group: "office" as ModuleGroup,
-      value: plansWaiting > 0 ? `${plansWaiting} to review` : "—",
+      value: plansWaiting > 0 ? `${plansWaiting} to review` : "Nothing to review",
       warn: plansWaiting > 0,
     },
     // Everyone in management has tasks of their own and their team's.
@@ -1592,7 +1602,7 @@ export default function AdminDashboard() {
       desc: "Done work on your team, waiting for you to close",
       screen: "toClose" as SubScreen,
       group: "office" as ModuleGroup,
-      value: toCloseCount > 0 ? `${toCloseCount} waiting` : "—",
+      value: toCloseCount > 0 ? `${toCloseCount} waiting` : "Nothing waiting",
       warn: toCloseCount > 0,
     },
     {
@@ -1600,14 +1610,15 @@ export default function AdminDashboard() {
       group: "office" as ModuleGroup,
       desc: "Their day, tasks, plans and end-of-day notes",
       screen: "officeMonitor" as SubScreen,
-      value: "—",
+      value: officeTeamSize === 0 ? ""
+        : officeInNow > 0 ? `${officeInNow} of ${officeTeamSize} at work` : "Nobody started yet",
     },
     {
       name: "Office work report",
       group: "office" as ModuleGroup,
       desc: "What the office got done over a period",
       screen: "officeReport" as SubScreen,
-      value: "—",
+      value: "",
     },
     // The managers' own logs: admins only, as in Reports.
     ...(isAdminRole(appUser)
@@ -1616,7 +1627,7 @@ export default function AdminDashboard() {
           group: "team" as ModuleGroup,
           desc: "What your managers logged, day by day",
           screen: "managerLog" as SubScreen,
-          value: managerLogsToday.length > 0 ? `${managerLogsToday.length} today` : "—",
+          value: managerLogsToday.length > 0 ? `${managerLogsToday.length} logged today` : "Nothing logged today",
         }]
       : []),
     // Job titles are an admin's to define, like Settings below: no
@@ -1627,7 +1638,7 @@ export default function AdminDashboard() {
           group: "team" as ModuleGroup,
           desc: "What your in-house team does",
           screen: "designations" as SubScreen,
-          value: "—",
+          value: jobTitleCount > 0 ? `${jobTitleCount} ${jobTitleCount === 1 ? "title" : "titles"}` : "None yet",
         }]
       : []),
     ...(appUser?.role === "super_admin"
@@ -1636,7 +1647,7 @@ export default function AdminDashboard() {
           group: "team" as ModuleGroup,
           desc: "Mapper links and app configuration",
           screen: "settings" as SubScreen,
-          value: "—",
+          value: "",
         }]
       : []),
   ].filter((m) => m.group !== "office" || showOfficeWork(m.screen)).filter(
@@ -1943,6 +1954,7 @@ export default function AdminDashboard() {
                       {m.desc}
                     </span>
                   </span>
+                  {m.value && (
                   <span
                     style={{
                       fontSize: 14,
@@ -1953,6 +1965,7 @@ export default function AdminDashboard() {
                   >
                     {m.value}
                   </span>
+                  )}
                 </button>
               ))}
             </div>

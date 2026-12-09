@@ -23,6 +23,10 @@ test('an admin sees field work, office work, business and team, each with its ow
   await expect(rowsIn(page, 'business')).toContainText(
     ['Stock', 'Distributors & retailers', 'Allocations', 'Products', 'Credit book', 'Reports'])
   await expect(rowsIn(page, 'team')).toContainText(['Expenses', 'Attendance', 'Monitor managers', 'Job titles'])
+  // A figure that says something, or none at all — never a bare dash.
+  for (const g of ['field', 'office', 'business', 'team'])
+    await expect(page.getByTestId(`modules-${g}`)).not.toContainText('—')
+  await expect(rowsIn(page, 'office').filter({ hasText: 'To close' })).toContainText('Nothing waiting')
 })
 
 test('a report opened from the Overview goes back to the Overview, and from Reports back to Reports', async ({ page, loginAs }) => {
