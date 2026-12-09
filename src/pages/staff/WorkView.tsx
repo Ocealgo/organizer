@@ -97,7 +97,9 @@ export default function WorkView({ primary }: {
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28 }}>
         <Section label="Today">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <OfficeDay tasksToday={{ done, total: mine.length }} />
+            <OfficeDay tasksToday={{ done, total: mine.length }}
+              todayLeave={leaves.find((l) => l.date === today
+                && (l.status === 'active' || l.status === 'unmark_requested' || l.status === 'pending_approval')) ?? null} />
 
             <div data-testid="today-tasks">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, marginBottom: 6 }}>

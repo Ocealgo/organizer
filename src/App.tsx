@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, ReactNode } from "react";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { can, isManagement, isFieldStaff, isOfficeStaff, accountTag } from "./auth/permissions";
+import { isManagement, isFieldStaff, isOfficeStaff, accountTag } from "./auth/permissions";
 import {
   ThemeProvider, useTheme,
   TextScale, TEXT_SCALE_VALUE, TEXT_SCALE_LABEL,
@@ -16,7 +16,6 @@ import ProfilePage from "./pages/profile/ProfilePage";
 import SalesView from "./pages/sales/SalesView";
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import WorkView from "./pages/staff/WorkView";
-import UserManagement from "./pages/admin/UserManagement";
 import NotificationBell from "./components/NotificationBell";
 import ListenerErrors from "./components/ListenerErrors";
 import InstallHint from "./components/InstallHint";
@@ -59,7 +58,6 @@ function AppContent() {
   const [authScreen, setAuthScreen] = useState<"login" | "signup" | "forgot">("login");
   const [authNotice, setAuthNotice] = useState<string>("");
 
-  const [showUserMgmt, setShowUserMgmt] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
 
   // A sales manager is both a supervisor and somebody who works a territory:
@@ -72,13 +70,12 @@ function AppContent() {
   //
   // This component survives a sign-out — the session changes underneath it
   // rather than remounting it — so without this, signing out of an admin
-  // account and into a rep's leaves the rep looking at the Team screen the
+  // account and into a rep's leaves the rep looking at the Account screen the
   // admin had open. The rules refuse them the data, so it renders empty, but
   // an empty screen they should never see is still a screen they should never
   // see, and it is the kind of thing that looks like a leak long before
   // anybody works out that it is not one.
   useEffect(() => {
-    setShowUserMgmt(false);
     setShowProfile(false);
   }, [firebaseUser?.uid]);
 
@@ -215,7 +212,6 @@ function AppContent() {
   // sales_manager lands on the AdminDashboard too — what they actually see
   // inside it is decided per-permission, not per-role.
   const management = isManagement(appUser);
-  const canViewUsers = can(appUser, "view_users");
   // Two staff dashboards: Field staff get the field app, Office staff the
   // work screen. Retired roles (online sales, marketing) count as Office.
   const isSales = isFieldStaff(appUser);
@@ -233,11 +229,9 @@ function AppContent() {
     <div style={{ background: t.bg, minHeight: "var(--oc-screen)" }}>
       <TopBar
         roleLabel={accountTag(appUser)}
-        showUsers={canViewUsers}
         theme={theme}
         onThemeToggle={toggle}
-        onUsers={() => { setShowProfile(false); setShowUserMgmt(true); }}
-        onProfile={() => { setShowUserMgmt(false); setShowProfile(true); }}
+        onProfile={() => setShowProfile(true)}
         onSignOut={() => signOut(auth)}
       />
       {/* Every screen below is written phone-first. This is the only place the
@@ -249,8 +243,6 @@ function AppContent() {
         <InstallHint />
         {showProfile ? (
           <ProfilePage onBack={() => setShowProfile(false)} />
-        ) : showUserMgmt ? (
-          <UserManagement onBack={() => setShowUserMgmt(false)} />
         ) : (
           <>
             {appUser.role === "sales_manager" && (
@@ -347,18 +339,14 @@ function TextAction({
 
 function TopBar({
   roleLabel,
-  showUsers,
   theme,
   onThemeToggle,
-  onUsers,
   onProfile,
   onSignOut,
 }: {
   roleLabel: string;
-  showUsers: boolean;
   theme: string;
   onThemeToggle: () => void;
-  onUsers: () => void;
   onProfile: () => void;
   onSignOut: () => void;
 }) {
@@ -432,7 +420,6 @@ function TopBar({
             className="oc-md-up"
             style={{ display: "flex", gap: 16, alignItems: "center" }}
           >
-            {showUsers && <TextAction onClick={onUsers}>Team</TextAction>}
             <TextAction onClick={onProfile}>Account</TextAction>
             <TextAction onClick={onThemeToggle}>
               {theme === "dark" ? "Light" : "Dark"}
@@ -447,9 +434,7 @@ function TopBar({
           <div className="oc-sm-only">
             <HeaderMenu
               roleLabel={roleLabel}
-              showUsers={showUsers}
               theme={theme}
-              onUsers={onUsers}
               onProfile={onProfile}
               onThemeToggle={onThemeToggle}
               onSignOut={onSignOut}
@@ -463,17 +448,13 @@ function TopBar({
 
 function HeaderMenu({
   roleLabel,
-  showUsers,
   theme,
-  onUsers,
   onProfile,
   onThemeToggle,
   onSignOut,
 }: {
   roleLabel: string;
-  showUsers: boolean;
   theme: string;
-  onUsers: () => void;
   onProfile: () => void;
   onThemeToggle: () => void;
   onSignOut: () => void;
@@ -560,7 +541,6 @@ function HeaderMenu({
           >
             {roleLabel}
           </div>}
-          {showUsers && item("Team", onUsers)}
           {item("Account", onProfile)}
           {item(theme === "dark" ? "Light theme" : "Dark theme", onThemeToggle)}
           <TextSizeRow />

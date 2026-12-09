@@ -24,7 +24,7 @@ import {
   CheckIn, AppUser, Party, LeaveRecord, Permission, Product,
   ManagerActivityKind, MANAGER_ACTIVITY_LABEL,
 } from "../../types";
-import { can, isAdminRole, ROLE_LABELS_PLAIN, isFieldStaff } from "../../auth/permissions";
+import { can, isAdminRole, ROLE_LABELS_PLAIN, isFieldStaff, isOfficeStaff, accountTag } from "../../auth/permissions";
 import { survey, resetPerson, ResetSurvey, ResetProgress } from "../../data/resetPerson";
 import SalesReport from "../reports/SalesReport";
 import RepMonitor from "../reports/RepMonitor";
@@ -47,6 +47,7 @@ import ProductManager from "../products/ProductManager";
 import { FilterBox, ScrollList } from "../../components/FilterBox";
 import LeaveTracker from "../sales/LeaveTracker";
 import CustomSelect from "../../components/CustomSelect";
+import UserManagement from "./UserManagement";
 import Designations from "./Designations";
 import { useTeam, useCanSee } from "../../data/team";
 import MyTeam from "./MyTeam";
@@ -90,7 +91,17 @@ type SubScreen =
   | "officeReport"
   | "beats"
   | "planner"
-  | "managerLog";
+  | "managerLog"
+  | "people";
+
+/** Overview sections: who does the work (field, office), what the business owns, and the team as a whole. */
+type ModuleGroup = "field" | "office" | "business" | "team";
+const MODULE_GROUPS: { key: ModuleGroup; label: string }[] = [
+  { key: "field", label: "Field work" },
+  { key: "office", label: "Office work" },
+  { key: "business", label: "Business" },
+  { key: "team", label: "Team" },
+];
 
 function isValidUrl(url: string): boolean {
   try { return ['http:', 'https:'].includes(new URL(url).protocol) }
@@ -103,6 +114,10 @@ export default function AdminDashboard() {
   const { modal: adminLeaveModal, showConfirm: showAdminLeaveConfirm } =
     useConfirm();
   const [subScreen, setSubScreen] = useState<SubScreen>("dashboard");
+  // The report screens open from both the Overview rows and the Reports menu;
+  // Back returns to whichever one opened them.
+  const [detailBack, setDetailBack] = useState<SubScreen>("reportsHome");
+  const fromReports = (s: SubScreen) => () => { setDetailBack("reportsHome"); setSubScreen(s); };
   /** Set when Field activity is opened from a person's row, so it lands filtered. */
   const [fieldReportWho, setFieldReportWho] = useState<string | undefined>();
   const [allocations, setAllocations] = useState<any[]>([]);
@@ -168,7 +183,7 @@ export default function AdminDashboard() {
   // Which roles are swept, and who is individually let off. Exemptions are
   // stored as the people excluded rather than included, so somebody hired next
   // month is covered from their first day instead of quietly escaping.
-  const [attRoles, setAttRoles] = useState<string[]>(['offline_sales', 'sales_manager']);
+  const [attRoles, setAttRoles] = useState<string[]>(['offline_sales', 'sales_manager', 'staff']);
   const [attExempt, setAttExempt] = useState<string[]>([]);
   const [attSaving, setAttSaving] = useState(false);
   const [attSaved, setAttSaved] = useState(false);
@@ -349,13 +364,20 @@ export default function AdminDashboard() {
   const plansWaiting = usePendingPlans(appUser).length;
   const [planToOpen, setPlanToOpen] = useState<string | undefined>();
   /** Field days only: an office worker's day is not someone "out". */
+  // Job titles in use, for the admins' row. Read only by an admin.
+  const [jobTitleCount, setJobTitleCount] = useState(0);
+  useEffect(() => {
+    if (!isAdminRole(appUser)) return;
+    return onSnapshot(collection(db, "designations"),
+      (snap: any) => setJobTitleCount(snap.docs.filter((d: any) => d.data().active !== false).length));
+  }, [appUser?.uid, appUser?.role]);
   const fieldOutNow = todayDuty.filter((d: any) => d.status === "active" && d.kind !== "office").length;
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     if (p.get("go") === "tasks") { setTaskToOpen(p.get("task") || undefined); setSubScreen("tasks"); }
     if (p.get("go") === "plans") { setPlanToOpen(p.get("plan") || undefined); setSubScreen("plans"); }
     // A blocker an office worker wrote at the end of their day.
-    if (p.get("go") === "office") setSubScreen("officeMonitor");
+    if (p.get("go") === "office") { setDetailBack("dashboard"); setSubScreen("officeMonitor"); }
     if (p.get("go") === "toclose") setSubScreen("toClose");
   }, []);
   useEffect(() => {
@@ -378,10 +400,14 @@ export default function AdminDashboard() {
       if (a.fullDayAt) setAttFull(a.fullDayAt);
       if (typeof a.warnMinutes === 'number') setAttWarn(String(a.warnMinutes));
       if (a.halfDayResumeAt) setAttResume(a.halfDayResumeAt);
-      // Only roles with a punch-in button are offered now; an older saved
-      // list may still name online sales or marketing, which are Office.
-      if (Array.isArray(a.roles) && a.roles.length)
-        setAttRoles(a.roles.filter((r: string) => r === 'offline_sales' || r === 'sales_manager'));
+      // Only roles with a way to start the day are offered; an older saved
+      // list may still name online sales or marketing, which are Office now.
+      // A list saved before Office staff were offered (no rolesVersion 2) gains
+      // them, as the sweep itself does: that list never had the choice.
+      if (Array.isArray(a.roles) && a.roles.length) {
+        const kept = a.roles.filter((r: string) => r === 'offline_sales' || r === 'sales_manager' || r === 'staff');
+        setAttRoles(a.rolesVersion === 2 ? kept : [...new Set([...kept, 'staff'])]);
+      }
       if (Array.isArray(a.exemptUids)) setAttExempt(a.exemptUids);
     }).catch(() => {});
   }, [appUser?.role]);
@@ -639,11 +665,12 @@ export default function AdminDashboard() {
 
                 <Field
                   label="Roles this applies to"
-                  hint="Admins and Office staff are never marked: they have no punch-in button."
+                  hint="Admins are never marked. Office staff start their day with Start day on their work screen."
                 >
                   <div className="oc-wrap" style={{ gap: 8 }}>
                     {([
                       ['offline_sales', 'Staff · Field'],
+                      ['staff', 'Staff · Office'],
                       ['sales_manager', 'Manager'],
                     ] as [string, string][]).map(([role, label]) => {
                       const on = attRoles.includes(role);
@@ -748,6 +775,9 @@ export default function AdminDashboard() {
                             warnMinutes: warnN,
                             halfDayResumeAt: attResume,
                             roles: attRoles,
+                            // Saved from a screen that offers Office staff, so
+                            // leaving them out is a choice the sweep honours.
+                            rolesVersion: 2,
                             exemptUids: attExempt,
                           },
                         }, { merge: true });
@@ -1228,20 +1258,20 @@ export default function AdminDashboard() {
     return (
       <ReportsHome
         onBack={() => setSubScreen("dashboard")}
-        onOpenSales={() => setSubScreen("reports")}
-        onOpenOpportunities={() => setSubScreen("opportunities")}
-        onOpenMonitor={() => setSubScreen("monitor")}
-        onOpenOfficeMonitor={() => setSubScreen("officeMonitor")}
-        onOpenOfficeReport={() => setSubScreen("officeReport")}
-        onOpenManagers={isAdminRole(appUser) ? () => setSubScreen("managerLog") : undefined}
+        onOpenSales={fromReports("reports")}
+        onOpenOpportunities={fromReports("opportunities")}
+        onOpenMonitor={fromReports("monitor")}
+        onOpenOfficeMonitor={fromReports("officeMonitor")}
+        onOpenOfficeReport={fromReports("officeReport")}
+        onOpenManagers={isAdminRole(appUser) ? fromReports("managerLog") : undefined}
       />
     );
   if (subScreen === "opportunities")
-    return <OpportunitiesScreen onBack={() => setSubScreen("reportsHome")} />;
+    return <OpportunitiesScreen onBack={() => setSubScreen(detailBack)} />;
   if (subScreen === "reports")
     return <SalesReport onBack={() => setSubScreen("reportsHome")} />;
   if (subScreen === "monitor")
-    return <RepMonitor onBack={() => setSubScreen("reportsHome")} />;
+    return <RepMonitor onBack={() => setSubScreen(detailBack)} />;
   if (subScreen === "field")
     return (
       <RepMonitor
@@ -1286,7 +1316,7 @@ export default function AdminDashboard() {
     return <Planner onBack={() => setSubScreen("dashboard")} />;
 
   if (subScreen === "managerLog")
-    return <ManagerLog onBack={() => setSubScreen("reportsHome")} />;
+    return <ManagerLog onBack={() => setSubScreen(detailBack)} />;
 
   if (subScreen === "toClose")
     return <ToClose onBack={() => setSubScreen("dashboard")} />;
@@ -1299,12 +1329,16 @@ export default function AdminDashboard() {
     return <PlanReview initialPlanId={planToOpen} onBack={() => { setPlanToOpen(undefined); setSubScreen("dashboard"); }} />;
 
   if (subScreen === "officeReport")
-    return <OfficeReport onBack={() => setSubScreen("reportsHome")}
+    return <OfficeReport onBack={() => setSubScreen(detailBack)}
       onOpenPerson={(uid) => { setTasksFor(uid); setSubScreen("tasks"); }} />;
 
   if (subScreen === "officeMonitor")
-    return <OfficeMonitor onBack={() => setSubScreen("reportsHome")}
+    return <OfficeMonitor onBack={() => setSubScreen(detailBack)}
       onOpenPerson={(uid) => { setTasksFor(uid); setSubScreen("tasks"); }} />;
+
+  // Accounts, sign-ups and who reports to whom — the old top-bar Team link.
+  if (subScreen === "people")
+    return <UserManagement onBack={() => setSubScreen("dashboard")} />;
 
   if (subScreen === "designations")
     return <Designations onBack={() => setSubScreen("dashboard")} />;
@@ -1435,25 +1469,65 @@ export default function AdminDashboard() {
     beats: "assign_work",
     planner: "assign_work",
     managerLog: "view_reports",
+    officeMonitor: "view_reports",
+    officeReport: "view_reports",
+    people: "view_users",
   };
 
   // The nav doubles as a status board: every row carries its own live number,
   // so you can see which module needs you before clicking into it.
+  //
+  // Grouped by WHO DOES THE WORK (field / office), not by what the business
+  // owns. Sales, products, stock and credit belong to the company whatever
+  // the channel, so they sit under "business" once: when online sales arrive
+  // they become a channel filter inside those screens, not a second copy.
+  // A manager with nobody in the office under them has no office work to run,
+  // so the section goes. Their own tasks stay reachable while they have any
+  // open today. Admins keep it: everyone's work is theirs.
+  const hasOfficeTeam = isAdminRole(appUser)
+    || team.reporteesOf(appUser?.uid).some((u) => isOfficeStaff(u));
+  const myOpenTasks = myTasksToday.filter((x) => !isFinished(x)).length;
+  // Sign-ups waiting, and everyone else this viewer looks after.
+  const signUpsWaiting = team.users.filter((u) => u.status === "pending").length;
+  const peopleCount = team.approved.filter((u) => u.uid !== appUser?.uid && sees(u.uid)).length;
+  // Office people this viewer looks after, and how many have started their day.
+  const officeTeamSize = team.approved.filter((u) => isOfficeStaff(u) && sees(u.uid)).length;
+  const officeInNow = todayDuty.filter((d: any) => d.status === "active" && d.kind === "office").length;
+  const showOfficeWork = (screen: SubScreen) =>
+    hasOfficeTeam || (screen === "tasks" && myOpenTasks > 0);
   const modules = [
     {
+      name: "Monitor reps",
+      group: "field" as ModuleGroup,
+      desc: "Who is out, every visit, and their end of day",
+      screen: "monitor" as SubScreen,
+      value: fieldOutNow > 0 ? `${fieldOutNow} out now` : `${visitsThisMonth} visits this month`,
+      warn: fieldOutNow > 0,
+    },
+    {
+      name: "Worth going back to",
+      group: "field" as ModuleGroup,
+      desc: "Shops that bought before and are due a visit",
+      screen: "opportunities" as SubScreen,
+      value: "",
+    },
+    {
       name: "Stock",
+      group: "business" as ModuleGroup,
       desc: "Count, adjust and reconcile inventory",
       screen: "stock" as SubScreen,
       value: `${stockUnits.toLocaleString("en-IN")} units`,
     },
     {
       name: "Distributors & retailers",
+      group: "business" as ModuleGroup,
       desc: "Add accounts and keep their details current",
       screen: "parties" as SubScreen,
       value: `${parties.length} accounts`,
     },
     {
       name: "Allocations",
+      group: "business" as ModuleGroup,
       desc: "Plan, dispatch and track every stock movement",
       screen: "allocations" as SubScreen,
       value: readyToSend > 0 ? `${readyToSend} waiting` : "All sent",
@@ -1461,12 +1535,14 @@ export default function AdminDashboard() {
     },
     {
       name: "Products",
+      group: "business" as ModuleGroup,
       desc: "Set what you sell, and the price you sell it at",
       screen: "products" as SubScreen,
       value: `${products.length} products`,
     },
     {
       name: "Credit book",
+      group: "business" as ModuleGroup,
       desc: "See who owes what, and settle it",
       screen: "credits" as SubScreen,
       value: owedTotal > 0 ? `${inr(owedTotal)} due` : "Nothing due",
@@ -1474,18 +1550,21 @@ export default function AdminDashboard() {
     },
     {
       name: "Expenses",
+      group: "team" as ModuleGroup,
       desc: "Team spend, logged and approved",
       screen: "expenses" as SubScreen,
       value: `${inr(monthSpend)} this month`,
     },
     {
       name: "Beats",
+      group: "field" as ModuleGroup,
       desc: "The areas your team works, and the shops in each",
       screen: "beats" as SubScreen,
       value: routeCount > 0 ? `${routeCount} beats` : "None yet",
     },
     {
       name: "The week",
+      group: "field" as ModuleGroup,
       desc: "Give each rep their beats for the days ahead",
       screen: "planner" as SubScreen,
       value: plannedThisWeek > 0 ? `${plannedThisWeek} days planned` : "Nothing planned",
@@ -1493,6 +1572,7 @@ export default function AdminDashboard() {
     },
     {
       name: "Attendance",
+      group: "team" as ModuleGroup,
       desc: "Who is in, the month's register, and leave to approve",
       screen: "leaves" as SubScreen,
       value:
@@ -1508,6 +1588,7 @@ export default function AdminDashboard() {
     // so nobody knew which one held the answer they were after.
     {
       name: "Reports",
+      group: "business" as ModuleGroup,
       desc: "Growth against last period, attendance, and every visit in detail",
       screen: "reportsHome" as SubScreen,
       value: fieldOutNow > 0
@@ -1520,8 +1601,8 @@ export default function AdminDashboard() {
       name: "Team plans",
       desc: "Approve monthly plans and close the month",
       screen: "plans" as SubScreen,
-      office: true,
-      value: plansWaiting > 0 ? `${plansWaiting} to review` : "—",
+      group: "office" as ModuleGroup,
+      value: plansWaiting > 0 ? `${plansWaiting} to review` : "Nothing to review",
       warn: plansWaiting > 0,
     },
     // Everyone in management has tasks of their own and their team's.
@@ -1529,7 +1610,7 @@ export default function AdminDashboard() {
       name: "Tasks",
       desc: "Today's work, yours and your team's",
       screen: "tasks" as SubScreen,
-      office: true,
+      group: "office" as ModuleGroup,
       value: `${myTasksToday.filter((x) => !isFinished(x)).length} yours · ${teamTasksToday.filter((x) => !isFinished(x)).length} team`,
     },
     // Done work on their team, waiting for them to close. A count, not a
@@ -1538,29 +1619,67 @@ export default function AdminDashboard() {
       name: "To close",
       desc: "Done work on your team, waiting for you to close",
       screen: "toClose" as SubScreen,
-      office: true,
-      value: toCloseCount > 0 ? `${toCloseCount} waiting` : "—",
+      group: "office" as ModuleGroup,
+      value: toCloseCount > 0 ? `${toCloseCount} waiting` : "Nothing waiting",
       warn: toCloseCount > 0,
     },
+    {
+      name: "Monitor office staff",
+      group: "office" as ModuleGroup,
+      desc: "Their day, tasks, plans and end-of-day notes",
+      screen: "officeMonitor" as SubScreen,
+      value: officeTeamSize === 0 ? ""
+        : officeInNow > 0 ? `${officeInNow} of ${officeTeamSize} at work` : "Nobody started yet",
+    },
+    {
+      name: "Office work report",
+      group: "office" as ModuleGroup,
+      desc: "What the office got done over a period",
+      screen: "officeReport" as SubScreen,
+      value: "",
+    },
+    // Accounts and sign-ups. Was a Team link in the top bar.
+    {
+      name: "People",
+      group: "team" as ModuleGroup,
+      desc: "Accounts, sign-ups to approve, and who reports to whom",
+      screen: "people" as SubScreen,
+      value: signUpsWaiting > 0
+        ? `${signUpsWaiting} to approve`
+        : `${peopleCount} ${peopleCount === 1 ? "person" : "people"}`,
+      warn: signUpsWaiting > 0,
+    },
+    // The managers' own logs: admins only, as in Reports.
+    ...(isAdminRole(appUser)
+      ? [{
+          name: "Monitor managers",
+          group: "team" as ModuleGroup,
+          desc: "What your managers logged, day by day",
+          screen: "managerLog" as SubScreen,
+          value: managerLogsToday.length > 0 ? `${managerLogsToday.length} logged today` : "Nothing logged today",
+        }]
+      : []),
     // Job titles are an admin's to define, like Settings below: no
     // permission grants them, so the filter lets them through by name.
     ...(isAdminRole(appUser)
       ? [{
           name: "Job titles",
+          group: "team" as ModuleGroup,
           desc: "What your in-house team does",
           screen: "designations" as SubScreen,
-          value: "—",
+          value: jobTitleCount > 0 ? `${jobTitleCount} ${jobTitleCount === 1 ? "title" : "titles"}` : "None yet",
         }]
       : []),
     ...(appUser?.role === "super_admin"
       ? [{
           name: "Settings",
+          group: "team" as ModuleGroup,
           desc: "Mapper links and app configuration",
           screen: "settings" as SubScreen,
-          value: "—",
+          value: "",
         }]
       : []),
-  ].filter(
+  ].filter((m) => m.group !== "office" || showOfficeWork(m.screen)).filter(
     (m) => m.screen === "settings" || m.screen === "designations" || m.screen === "tasks" || m.screen === "plans" || m.screen === "toClose"
       || can(appUser, SCREEN_PERMISSION[m.screen]),
   );
@@ -1653,6 +1772,14 @@ export default function AdminDashboard() {
     <div style={{ minHeight: "var(--oc-screen)", background: t.bg }}>
       {/* Attention line — what is actually waiting, in one sentence */}
       <div style={{ padding: "30px 20px 10px", maxWidth: 720 }}>
+        {/* Hi, by first name — the same welcome the reps get. */}
+        <div data-testid="admin-greeting"
+          style={{ fontSize: 15, color: t.text, marginBottom: 14 }}>
+          Hi {(appUser?.name || "").trim().split(/\s+/)[0] || "there"}
+          {accountTag(appUser) && (
+            <span style={{ color: t.text3 }}> · {accountTag(appUser)}</span>
+          )}
+        </div>
         <div
           style={{
             fontSize: 11,
@@ -1797,12 +1924,11 @@ export default function AdminDashboard() {
               ))}
             </div>
 
-            {/* Modules — the nav doubles as a status board. Office work
-                (tasks, closing, monthly plans) sits under its own heading. */}
-            {[
-              { key: "main", label: "", items: modules.filter((m) => !(m as any).office) },
-              { key: "office", label: "Office work", items: modules.filter((m) => (m as any).office) },
-            ].filter((g) => g.items.length > 0).map((g) => (
+            {/* Modules — the nav doubles as a status board, in four sections:
+                field work, office work, business, team. */}
+            {MODULE_GROUPS
+              .map((g) => ({ ...g, items: modules.filter((m) => m.group === g.key) }))
+              .filter((g) => g.items.length > 0).map((g) => (
             <div key={g.key} data-testid={`modules-${g.key}`}>
             {g.label && (
               <div style={{
@@ -1820,7 +1946,7 @@ export default function AdminDashboard() {
                 <button
                   key={m.screen}
                   className="oc-row"
-                  onClick={() => setSubScreen(m.screen)}
+                  onClick={() => { setDetailBack("dashboard"); setSubScreen(m.screen); }}
                   style={{
                     display: "flex",
                     alignItems: "baseline",
@@ -1857,6 +1983,7 @@ export default function AdminDashboard() {
                       {m.desc}
                     </span>
                   </span>
+                  {m.value && (
                   <span
                     style={{
                       fontSize: 14,
@@ -1867,6 +1994,7 @@ export default function AdminDashboard() {
                   >
                     {m.value}
                   </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -1910,116 +2038,6 @@ export default function AdminDashboard() {
                 </div>
               </div>
             )}
-
-            {/* Visits today */}
-            {(() => {
-              /**
-               * One row per rep who has been into a shop today, from both flows.
-               *
-               * This read `visit_logs` alone, which the outlet flow never
-               * writes — so it said "nobody has logged a visit yet today" to a
-               * manager whose team had been round thirty shops.
-               */
-              const byRep = new Map<string, { name: string; visits: number; orders: number }>();
-              // Distance is claimed off the odometer, so it lives on the duty
-              // session rather than on any visit.
-              const kmByRep = new Map<string, number>();
-              todayDuty.forEach((s: any) => {
-                if (typeof s.claimedDistanceKm === "number")
-                  kmByRep.set(s.uid, (kmByRep.get(s.uid) ?? 0) + s.claimedDistanceKm);
-              });
-              visitLogs
-                .filter((l: any) => l.date === todayStr && !l.isNoEntry)
-                .forEach((l: any) => {
-                  const row = byRep.get(l.salesPersonId) ?? {
-                    name: l.salesPersonName, visits: 0, orders: 0,
-                  };
-                  row.visits += l.totalVisited || 0;
-                  row.orders += l.totalInterested || 0;
-                  byRep.set(l.salesPersonId, row);
-                });
-              outletVisits
-                .filter((v: any) => v.date === todayStr && v.status !== "abandoned")
-                .forEach((v: any) => {
-                  const row = byRep.get(v.uid) ?? { name: v.name, visits: 0, orders: 0 };
-                  row.visits += 1;
-                  if (v.orderPlaced) row.orders += 1;
-                  byRep.set(v.uid, row);
-                });
-              const todayLogs = [...byRep.entries()]
-                .map(([uid, r]) => ({ id: uid, ...r }))
-                .sort((a, b) => b.visits - a.visits);
-              return (
-                <div>
-                  <div
-                    style={{
-                      fontSize: 11,
-                      letterSpacing: "0.09em",
-                      textTransform: "uppercase",
-                      color: t.text3,
-                      marginBottom: 12,
-                    }}
-                  >
-                    Visits today
-                  </div>
-                  {todayLogs.length === 0 ? (
-                    <div style={{ fontSize: 14, color: t.text3 }}>
-                      Nobody has logged a visit yet today.
-                    </div>
-                  ) : (
-                    todayLogs.map((log: any) => (
-                      // Opens the day it summarises. Everything a manager wants
-                      // next — the stops on a map, times, distances, remarks,
-                      // what was ordered — is already in Field activity, so this
-                      // points at it rather than growing a second copy here.
-                      <button
-                        key={log.id}
-                        className="oc-row"
-                        onClick={() => { setFieldReportWho(log.id); setSubScreen("field"); }}
-                        style={{
-                          display: "flex",
-                          alignItems: "baseline",
-                          justifyContent: "space-between",
-                          gap: 16,
-                          width: "100%",
-                          textAlign: "left",
-                          background: "none",
-                          border: "none",
-                          padding: "11px 0",
-                          borderTop: `0.5px solid ${t.border}`,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontSize: 14,
-                            fontWeight: 400,
-                            color: t.text,
-                          }}
-                        >
-                          {log.name}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: 13,
-                            color: t.text2,
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {log.visits} {log.visits === 1 ? "visit" : "visits"}
-                          {log.orders > 0
-                            ? `, ${log.orders} ${log.orders === 1 ? "order" : "orders"}`
-                            : ""}
-                          {kmByRep.get(log.id)
-                            ? ` · ${kmByRep.get(log.id)} km`
-                            : ""}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              );
-            })()}
 
             {/* Online marketing */}
             {isAdminRole(appUser) && (
@@ -2069,11 +2087,13 @@ export default function AdminDashboard() {
             className="fade-in"
             style={{ display: "flex", flexDirection: "column", gap: 24 }}
           >
-            {/* Offline | Online */}
+            {/* Field | Online — channels of the one Sales screen. When online
+                orders are connected this gains an "All"; it never becomes a
+                second sales section. */}
             <div style={{ display: "flex", gap: 6 }}>
               {(
                 [
-                  ["offline", "Offline"],
+                  ["offline", "Field"],
                   ["online", "Online"],
                 ] as [SalesTab, string][]
               ).map(([val, label]) => (
@@ -2091,8 +2111,8 @@ export default function AdminDashboard() {
             {salesTab === "online" && (
               <EmptyState
                 title="Online sales"
-                body="E-commerce orders and digital campaigns will land here. Offline sales is where the activity is today."
-                actionLabel="View offline sales"
+                body="Amazon, Flipkart and website orders will land here, against the same products and targets. Field sales is where the activity is today."
+                actionLabel="View field sales"
                 onAction={() => setSalesTab("offline")}
               />
             )}

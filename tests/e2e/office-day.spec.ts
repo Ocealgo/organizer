@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo, noOneOnDuty, task, dayFromToday } from './fixtures/seed'
+import { reportsTo, noOneOnDuty, task, dayFromToday, autoMarkedLeave } from './fixtures/seed'
 
 /**
  * Office staff start and end their day on the work screen. It is the same
@@ -84,4 +84,23 @@ test('their manager sees them in, and Field staff see nothing new', async ({ pag
   const rep = await asAlso('rep')
   await expect(rep.getByTestId('field-greeting')).toBeVisible()
   await expect(rep.getByTestId('office-day')).toHaveCount(0)
+})
+
+/**
+ * Office staff are held to the same cutoffs as a field rep's punch-in. The
+ * suite runs at 11am, between the half-day (10:00) and full-day (14:00) times.
+ */
+test('before starting, the box says when today becomes a day off', async ({ page, loginAs }) => {
+  await loginAs('staff')
+  await expect(page.getByTestId('office-day-start-note'))
+    .toContainText('Start by 14:00, or today is recorded as a full day off.')
+  await expect(page.getByTestId('office-day').getByRole('button', { name: 'Start day' })).toBeEnabled()
+})
+
+test('a half day marked for a missed start holds Start day until the afternoon, as for a rep', async ({ page, loginAs }) => {
+  await autoMarkedLeave('staff', dayFromToday(0), 'half_day')
+  await loginAs('staff')
+  const card = page.getByTestId('office-day')
+  await expect(card).toContainText('Half day — starts at 13:00')
+  await expect(card.getByRole('button', { name: 'Start day' })).toBeDisabled()
 })

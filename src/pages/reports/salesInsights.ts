@@ -4,6 +4,7 @@ import {
   type OutletVisit, type Party, type SalesRoute, type SalesTarget, type UnifiedAllocation,
 } from '../../types'
 import { localDateStr } from '../../utils/date'
+import type { SaleLine } from '../../data/saleLines'
 
 /**
  * The three questions Reports home answers first, worked out away from the
@@ -350,24 +351,25 @@ export function lastMonths(today: string, count: number): string[] {
   })
 }
 
-/** Orders by calendar month, cancellations excluded. */
+/**
+ * Sales by calendar month, from sale lines — every channel they hold.
+ * Cancellations are already gone (the adapters leave them out).
+ */
 export function monthlyTotals(
-  allocations: UnifiedAllocation[], months: string[], today: string,
+  lines: SaleLine[], months: string[], today: string,
   productId?: ProductPick,
 ): MonthTotal[] {
   const current = today.slice(0, 7)
   const wanted = productMatcher(productId)
   return months.map(month => {
-    const mine = allocations.filter(a => a.status !== 'cancelled' && a.createdAt
-      && wanted(a.productId)
-      && localDateStr(new Date(a.createdAt)).slice(0, 7) === month)
+    const mine = lines.filter(l => l.month === month && wanted(l.productId))
     const firstDay = mine.length
-      ? Math.min(...mine.map(a => new Date(a.createdAt).getDate())) : null
+      ? Math.min(...mine.map(l => Number(l.date.slice(8, 10)))) : null
     return {
       month,
       label: new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }),
-      value: Math.round(mine.reduce((n, a) => n + (a.totalAmount || 0), 0)),
-      packets: mine.reduce((n, a) => n + (a.packets || 0), 0),
+      value: Math.round(mine.reduce((n, l) => n + l.amount, 0)),
+      packets: mine.reduce((n, l) => n + l.packets, 0),
       orders: mine.length,
       complete: month < current,
       partial: false,

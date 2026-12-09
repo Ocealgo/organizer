@@ -167,10 +167,9 @@ test.describe('forgetting a password', () => {
 })
 
 test.describe('a password reset by somebody else', () => {
-  /** Open the Team screen, whichever way this viewport hides it. */
-  async function openTeam(page: import('@playwright/test').Page, isMobile: boolean) {
-    if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
-    await page.locator('header').getByRole('button', { name: 'Team' }).click()
+  /** Open People, from the Team section of the Overview. */
+  async function openTeam(page: import('@playwright/test').Page, _isMobile: boolean) {
+    await page.getByTestId('modules-team').getByRole('button', { name: /^People/ }).click()
     await page.getByRole('tab', { name: /Active/ }).click().catch(() => {})
     await page.getByRole('button', { name: /^Active/ }).click().catch(() => {})
   }
@@ -263,15 +262,17 @@ test.describe('a password reset by somebody else', () => {
 })
 
 test.describe('what each role may open', () => {
-  test('a rep has no Team link — user management is not theirs', async ({ page, loginAs, isMobile }) => {
+  test('a rep has no People row — user management is not theirs', async ({ page, loginAs, isMobile }) => {
     await loginAs('rep')
+    await expect(page.getByTestId('field-greeting')).toBeVisible()
+    await expect(page.getByRole('button', { name: /^People/ })).toHaveCount(0)
+    // Nor is it in the top bar any more, for anybody.
     if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
     await expect(page.locator('header').getByRole('button', { name: 'Team' })).toHaveCount(0)
   })
 
-  test('a manager on the shipped defaults can see the team', async ({ page, loginAs, isMobile }) => {
+  test('a manager on the shipped defaults can see the team', async ({ page, loginAs }) => {
     await loginAs('manager')
-    if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
-    await expect(page.locator('header').getByRole('button', { name: 'Team' })).toBeVisible()
+    await expect(page.getByTestId('modules-team').getByRole('button', { name: /^People/ })).toBeVisible()
   })
 })

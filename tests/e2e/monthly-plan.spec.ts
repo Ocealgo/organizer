@@ -163,8 +163,9 @@ test('approving creates the tasks on their days, Done counts toward the plan, an
 test('another manager does not see the plan', async ({ page, loginAs }) => {
   await monthlyPlan('staff', 'submitted', [[0, 'Brochure first draft']])
   await loginAs('managerPlus')
-  await openTeamPlans(page)
-  await expect(page.getByTestId('plan-of-e2e_staff')).toHaveCount(0)
+  // Nobody in the office reports to Meena, so she has no Office work section.
+  await expect(page.getByTestId('modules-business')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Team plans/ })).toHaveCount(0)
 })
 
 test('Monitor office shows each office worker\'s tasks and plan', async ({ page, loginAs }) => {

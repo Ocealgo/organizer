@@ -7,9 +7,8 @@ import { setRole, designation, giveTitle } from './fixtures/seed'
  * Field is offline_sales, Office is staff, Manager is sales_manager.
  */
 
-async function openTeam(page: any, isMobile: boolean, tab: 'Active' | 'Pending' = 'Active') {
-  if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
-  await page.locator('header').getByRole('button', { name: 'Team' }).click()
+async function openTeam(page: any, _isMobile: boolean, tab: 'Active' | 'Pending' = 'Active') {
+  await page.getByTestId('modules-team').getByRole('button', { name: /^People/ }).click()
   await page.getByRole('button', { name: new RegExp(`^${tab}`) }).click()
 }
 
