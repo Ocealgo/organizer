@@ -445,7 +445,7 @@ export default function UserManagement({ onBack }: Props) {
 
       <PageHeader
         eyebrow={viewerIsAdmin ? 'Admin' : 'Manager'}
-        title="Team"
+        title="People"
         subtitle={viewerIsAdmin
           ? 'Accounts are deactivated rather than deleted, so the same email can be brought back later.'
           : 'You can approve or reject new signups as Field or Office staff. Role changes and deactivation stay with an admin.'}

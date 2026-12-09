@@ -47,6 +47,7 @@ import ProductManager from "../products/ProductManager";
 import { FilterBox, ScrollList } from "../../components/FilterBox";
 import LeaveTracker from "../sales/LeaveTracker";
 import CustomSelect from "../../components/CustomSelect";
+import UserManagement from "./UserManagement";
 import Designations from "./Designations";
 import { useTeam, useCanSee } from "../../data/team";
 import MyTeam from "./MyTeam";
@@ -90,7 +91,8 @@ type SubScreen =
   | "officeReport"
   | "beats"
   | "planner"
-  | "managerLog";
+  | "managerLog"
+  | "people";
 
 /** Overview sections: who does the work (field, office), what the business owns, and the team as a whole. */
 type ModuleGroup = "field" | "office" | "business" | "team";
@@ -1326,6 +1328,10 @@ export default function AdminDashboard() {
     return <OfficeMonitor onBack={() => setSubScreen(detailBack)}
       onOpenPerson={(uid) => { setTasksFor(uid); setSubScreen("tasks"); }} />;
 
+  // Accounts, sign-ups and who reports to whom — the old top-bar Team link.
+  if (subScreen === "people")
+    return <UserManagement onBack={() => setSubScreen("dashboard")} />;
+
   if (subScreen === "designations")
     return <Designations onBack={() => setSubScreen("dashboard")} />;
 
@@ -1457,6 +1463,7 @@ export default function AdminDashboard() {
     managerLog: "view_reports",
     officeMonitor: "view_reports",
     officeReport: "view_reports",
+    people: "view_users",
   };
 
   // The nav doubles as a status board: every row carries its own live number,
@@ -1472,6 +1479,9 @@ export default function AdminDashboard() {
   const hasOfficeTeam = isAdminRole(appUser)
     || team.reporteesOf(appUser?.uid).some((u) => isOfficeStaff(u));
   const myOpenTasks = myTasksToday.filter((x) => !isFinished(x)).length;
+  // Sign-ups waiting, and everyone else this viewer looks after.
+  const signUpsWaiting = team.users.filter((u) => u.status === "pending").length;
+  const peopleCount = team.approved.filter((u) => u.uid !== appUser?.uid && sees(u.uid)).length;
   // Office people this viewer looks after, and how many have started their day.
   const officeTeamSize = team.approved.filter((u) => isOfficeStaff(u) && sees(u.uid)).length;
   const officeInNow = todayDuty.filter((d: any) => d.status === "active" && d.kind === "office").length;
@@ -1619,6 +1629,17 @@ export default function AdminDashboard() {
       desc: "What the office got done over a period",
       screen: "officeReport" as SubScreen,
       value: "",
+    },
+    // Accounts and sign-ups. Was a Team link in the top bar.
+    {
+      name: "People",
+      group: "team" as ModuleGroup,
+      desc: "Accounts, sign-ups to approve, and who reports to whom",
+      screen: "people" as SubScreen,
+      value: signUpsWaiting > 0
+        ? `${signUpsWaiting} to approve`
+        : `${peopleCount} ${peopleCount === 1 ? "person" : "people"}`,
+      warn: signUpsWaiting > 0,
     },
     // The managers' own logs: admins only, as in Reports.
     ...(isAdminRole(appUser)

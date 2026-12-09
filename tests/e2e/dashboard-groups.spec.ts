@@ -22,7 +22,7 @@ test('an admin sees field work, office work, business and team, each with its ow
     ['Team plans', 'Tasks', 'To close', 'Monitor office staff', 'Office work report'])
   await expect(rowsIn(page, 'business')).toContainText(
     ['Stock', 'Distributors & retailers', 'Allocations', 'Products', 'Credit book', 'Reports'])
-  await expect(rowsIn(page, 'team')).toContainText(['Expenses', 'Attendance', 'Monitor managers', 'Job titles'])
+  await expect(rowsIn(page, 'team')).toContainText(['Expenses', 'Attendance', 'People', 'Monitor managers', 'Job titles'])
   // A figure that says something, or none at all — never a bare dash.
   for (const g of ['field', 'office', 'business', 'team'])
     await expect(page.getByTestId(`modules-${g}`)).not.toContainText('—')

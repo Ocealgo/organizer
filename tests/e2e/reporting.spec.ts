@@ -10,10 +10,9 @@ import {
  * the cases where a line exists.
  */
 
-/** Open Team, whichever way this viewport hides it. */
-async function openTeam(page: any, isMobile: boolean) {
-  if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
-  await page.locator('header').getByRole('button', { name: 'Team' }).click()
+/** Open People, from the Team section of the Overview. */
+async function openTeam(page: any, _isMobile: boolean) {
+  await page.getByTestId('modules-team').getByRole('button', { name: /^People/ }).click()
   await page.getByRole('button', { name: /^Active/ }).click()
 }
 

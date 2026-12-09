@@ -253,8 +253,7 @@ test.describe('an outlet visit', () => {
 
     // And the supervisor half is still one tap away.
     await page.getByRole('button', { name: 'Your team', exact: true }).click()
-    if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
-    await expect(page.locator('header').getByRole('button', { name: 'Team' })).toBeVisible()
+    await expect(page.getByTestId('modules-team').getByRole('button', { name: /^People/ })).toBeVisible()
   })
 
   test('a duplicate phone number is refused', async ({ page, loginAs, stubCamera }) => {
