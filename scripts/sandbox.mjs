@@ -1021,13 +1021,20 @@ async function officeWeek() {
 
 async function main() {
   console.log(`\n  Rebuilding the ${PROJECT_ID} world…`)
-  await resetWorld()
-  await seedWorld()
-  await sandboxExtras()
-  await recentMonth()
-  await autoClosedDay()
-  await managerWeek()
-  await officeWeek()
+  // A line per step, so a slow or stuck emulator shows where it stopped.
+  const t0 = Date.now()
+  const step = async (name, fn) => {
+    process.stdout.write(`    ${name}…`)
+    await fn()
+    console.log(` ${((Date.now() - t0) / 1000).toFixed(0)}s`)
+  }
+  await step('clearing', resetWorld)
+  await step('accounts and parties', seedWorld)
+  await step('stock, products, beats, targets', sandboxExtras)
+  await step('four months of field work', recentMonth)
+  await step('a day closed by the system', autoClosedDay)
+  await step('a week of manager activity', managerWeek)
+  await step('a week in the office', officeWeek)
   await closeAdmin()
 
   console.log('\n  Signed-out and ready. Every account uses the same password.\n')
