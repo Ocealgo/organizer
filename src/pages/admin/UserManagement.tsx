@@ -4,7 +4,7 @@ import { httpsCallable } from 'firebase/functions'
 import { onSnapshot } from '../../data/live'
 import { db, functions } from '../../firebase'
 import { AppUser, UserRole, Permission, PermissionMap, Designation, Task } from '../../types'
-import { reassignTask, refreshTaskViewers } from '../../data/tasks'
+import { reassignTask, refreshTaskViewers, isFinished } from '../../data/tasks'
 import CustomSelect from '../../components/CustomSelect'
 import { canSee } from '../../data/team'
 import { useAuth } from '../../context/AuthContext'
@@ -276,7 +276,7 @@ export default function UserManagement({ onBack }: Props) {
     if (toField) {
       try {
         const snap = await getDocs(query(collection(db, 'tasks'), where('assigneeUid', '==', uid)))
-        openTasks = snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => x.status !== 'done')
+        openTasks = snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => !isFinished(x))
       } catch { /* a manager cannot list them; they cannot change roles either */ }
     }
     const taskHeir = (target.managerId && users.find(u => u.uid === target.managerId)) || appUser!

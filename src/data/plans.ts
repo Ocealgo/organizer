@@ -4,7 +4,7 @@ import { collection, doc, getDoc, setDoc, updateDoc, writeBatch, deleteField, qu
 import { db } from '../firebase'
 import { onSnapshot } from './live'
 import { addSignOffAlert } from './team'
-import { viewersFor } from './tasks'
+import { viewersFor, isFinished } from './tasks'
 import { monthlyPlanId } from '../types'
 import type { AppUser, MonthlyPlan, PlanLine, PlanRow, Task, TaskPriority } from '../types'
 
@@ -37,11 +37,11 @@ export function linesFrom(rows: PlanRow[]): PlanLine[] {
 
 export const planTaskId = (planId: string, rowKey: string) => `plan_${planId}_${rowKey}`
 
-/** Done counts per line, from the plan's tasks. */
+/** Finished counts per line, from the plan's tasks: Done and Closed both count. */
 export function achievedFrom(plan: MonthlyPlan, tasks: Task[]): Record<string, number> {
   const out: Record<string, number> = {}
   for (const t of tasks) {
-    if (t.planId !== plan.id || t.status !== 'done' || !t.planLineKey) continue
+    if (t.planId !== plan.id || !isFinished(t) || !t.planLineKey) continue
     out[t.planLineKey] = (out[t.planLineKey] ?? 0) + 1
   }
   return out

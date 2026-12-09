@@ -31,6 +31,22 @@
         { "fieldPath": "viewerUids", "arrayConfig": "CONTAINS" },
         { "fieldPath": "date", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "viewerUids", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "viewerUids", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "closedAt", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

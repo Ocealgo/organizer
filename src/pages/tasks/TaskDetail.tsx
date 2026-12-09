@@ -7,8 +7,9 @@ import { useTheme } from '../../context/ThemeContext'
 import { isAdminRole } from '../../auth/permissions'
 import type { Team } from '../../data/team'
 import {
-  STATUS_LABEL, STATUS_ORDER, PRIORITY_LABEL,
+  STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, mayClose, sourceOf,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
+  closeTask, reopenTask,
 } from '../../data/tasks'
 import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
 import { PageHeader, Field, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
@@ -35,6 +36,8 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   const [draft, setDraft] = useState({ title: '', date: '', priority: 'medium' as TaskPriority, notes: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [reopening, setReopening] = useState(false)
+  const [reopenNote, setReopenNote] = useState('')
 
   useEffect(() => onSnapshot(doc(db, 'tasks', id), snap => {
     if (!snap.exists()) { setMissing(true); return }
@@ -55,11 +58,16 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   )
   if (!task) return null
 
-  // Mirrors firestore.rules: only the owner (whoever created it) moves it or
-  // edits it; anyone on it comments and adds links.
+  // Mirrors firestore.rules. The person it is for moves it (To do … Done);
+  // whoever set it edits it; their manager or an admin closes and reopens it.
+  // Closed is read-only apart from comments, links and reopening.
   const isOwner = task.reporterUid === appUser.uid
-  const canEdit = isOwner
-  const canMove = isOwner
+  const closed = task.status === 'closed'
+  const canEdit = isOwner && !closed
+  const canMove = task.assigneeUid === appUser.uid && !closed
+  const closer = mayClose(appUser, team.byUid.get(task.assigneeUid), task.assigneeUid)
+  const canClose = closer && task.status === 'done'
+  const canReopen = closer && isFinished(task)
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setError('')
@@ -77,11 +85,14 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
       case 'commented': return 'commented'
       case 'linked': return `added a link: ${h.to}`
       case 'unlinked': return `removed a link: ${h.to}`
+      case 'closed': return 'closed it'
+      case 'reopened': return `reopened it: “${h.to}”`
     }
   }
 
   const reassignTo = assignableFor(appUser, team)
-  const overdue = task.status !== 'done' && task.date < localDateStr()
+  const overdue = !isFinished(task) && task.date < localDateStr()
+  const stamp = (at?: number | null) => at ? when(at) : ''
 
   return (
     <div data-testid="task-detail" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
@@ -91,16 +102,58 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
           PRIORITY_LABEL[task.priority],
           `for ${task.assigneeName}`,
           task.reporterUid !== task.assigneeUid ? `set by ${task.reporterName}` : '',
+          SOURCE_LABEL[sourceOf(task)],
         ].filter(Boolean).join(' · ')}
         onBack={onBack} />
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 720 }}>
         {task.notes && !editing && <div style={{ fontSize: 14, color: t.text2, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{task.notes}</div>}
 
+        {(task.completedAt || closed || task.reopenCount) ? (
+          <div data-testid="task-closing" style={{ fontSize: 13, color: t.text2, lineHeight: 1.6 }}>
+            {task.completedAt ? <div>Done {stamp(task.completedAt)}</div> : null}
+            {closed && <div>Closed by {task.closedByName} · {stamp(task.closedAt)}</div>}
+            {task.reopenCount ? (
+              <div style={{ color: t.warn }}>
+                Reopened {task.reopenCount} time{task.reopenCount === 1 ? '' : 's'}
+                {task.lastReopenNote ? ` · last time: “${task.lastReopenNote}”` : ''}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {(canClose || canReopen) && (
+          <div data-testid="close-reopen" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {canClose && (
+                <PrimaryButton disabled={busy} onClick={() => run(() => closeTask(appUser, task))}>Close</PrimaryButton>
+              )}
+              {canReopen && !reopening && (
+                <GhostButton disabled={busy} onClick={() => setReopening(true)}>Reopen</GhostButton>
+              )}
+            </div>
+            {reopening && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <Field label="Why is it going back?" hint="They see this. Required.">
+                  <textarea rows={2} value={reopenNote} maxLength={500} onChange={e => setReopenNote(e.target.value)}
+                    aria-label="Why is it going back"
+                    style={{ ...inputStyle(t, { missing: !reopenNote.trim() }), resize: 'vertical', fontFamily: 'inherit' }} />
+                </Field>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <PrimaryButton disabled={busy || !reopenNote.trim()} onClick={() => run(async () => {
+                    await reopenTask(appUser, task, reopenNote); setReopening(false); setReopenNote('')
+                  })}>Reopen to In progress</PrimaryButton>
+                  <GhostButton onClick={() => { setReopening(false); setReopenNote('') }}>Cancel</GhostButton>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {canMove && (
           <div data-testid="move-to">
             <div style={{ marginBottom: 8 }}><Eyebrow>Move to</Eyebrow></div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {STATUS_ORDER.filter(s => s !== task.status).map(s => (
+              {WORKER_STATUSES.filter(s => s !== task.status).map(s => (
                 <GhostButton key={s} disabled={busy} onClick={() => run(() => moveTask(appUser, task, s))}>
                   {STATUS_LABEL[s]}
                 </GhostButton>

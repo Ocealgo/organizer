@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { isOfficeStaff } from '../../auth/permissions'
-import { useTeam, canSee } from '../../data/team'
+import { useTeam, canSee, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
+import ScopePicker from '../../components/ScopePicker'
+import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
 import {
   usePlansForMonth, usePendingPlans, approvePlan, returnPlan, trimPlan, closeMonth,
   achievedFrom, monthTitle, PLAN_STATUS_LABEL,
@@ -15,7 +17,7 @@ import CustomSelect from '../../components/CustomSelect'
 import PeriodPicker, { usePeriod } from '../../components/PeriodPicker'
 import TaskDetail from '../tasks/TaskDetail'
 import { usePlanBrowse } from './PlanBrowse'
-import { STATUS_LABEL, STATUS_ORDER } from '../../data/tasks'
+import { STATUS_LABEL, isFinished } from '../../data/tasks'
 import type { Task } from '../../types'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import { useConfirm } from '../../hooks/useConfirm'
@@ -51,6 +53,9 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
   const setMonth = (m: string) => { period.setKind('month'); period.setMonth(m) }
   useEffect(() => { if (fromLink) setMonth(fromLink[2]) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [view, setView] = useState<'plans' | 'board'>('plans')
+  // Whose plans: My team (direct reports), or Everyone for an admin.
+  const scopes = scopesFor(appUser, { mine: false })
+  const [scope, setScope] = useState<Scope>('team')
   /** Office staff shown; null means everyone. */
   const [chosen, setChosen] = useState<string[] | null>(null)
   const [taskOpen, setTaskOpen] = useState<string | undefined>()
@@ -63,8 +68,11 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
   const [removing, setRemoving] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
 
-  const people = useMemo(() => appUser ? reviewableStaff(appUser, team.approved).sort((a, b) => a.name.localeCompare(b.name)) : [],
-    [appUser, team.approved])
+  const people = useMemo(() => {
+    if (!appUser) return []
+    const test = scopeTest(appUser, team, scope)
+    return reviewableStaff(appUser, team.approved).filter(u => test(u.uid)).sort((a, b) => a.name.localeCompare(b.name))
+  }, [appUser, team, scope])
   const planOf = (uid: string) => plans.find(p => p.uid === uid)
   const shownPeople = chosen ? people.filter(u => chosen.includes(u.uid)) : people
   const toggle = (uid: string) => {
@@ -73,7 +81,9 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
     const next = cur.includes(uid) ? cur.filter(x => x !== uid) : [...cur, uid]
     setChosen(next.length === people.length ? null : next)
   }
-  const waiting = pending.length
+  // Waiting on you, within the scope picked.
+  const pendingShown = pending.filter(p => people.some(u => u.uid === p.uid))
+  const waiting = pendingShown.length
   const when = (at?: number) => at ? new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
   // The plan being reviewed, a week, a line or a page at a time.
   const reviewBrowse = usePlanBrowse(openUid ? (planOf(openUid)?.rows ?? []) : [], month)
@@ -205,11 +215,11 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
       <PageHeader eyebrow="Plans" title="Team plans"
         subtitle={waiting > 0 ? `${waiting} waiting on you` : 'Nothing waiting on you'} onBack={onBack} />
       <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 860 }}>
-        {pending.length > 0 && (
+        {pendingShown.length > 0 && (
           <div data-testid="plans-waiting">
-            <div style={{ marginBottom: 6 }}><Eyebrow>Waiting on you · {pending.length}</Eyebrow></div>
+            <div style={{ marginBottom: 6 }}><Eyebrow>Waiting on you · {pendingShown.length}</Eyebrow></div>
             <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-              {pending.map(p => (
+              {pendingShown.map(p => (
                 <button key={p.id} className="oc-row" data-testid={`waiting-${p.id}`}
                   onClick={() => { setMonth(p.month); setOpenUid(p.uid) }}
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%',
@@ -233,6 +243,7 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
           </div>
         )}
         <div data-testid="plans-filters" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <ScopePicker scopes={scopes} value={scope} onChange={s => { setScope(s); setChosen(null) }} testId="plans-scope" />
           <PeriodPicker p={period} testId="plans-period" />
           {people.length > 0 && (
             <div data-testid="plans-people" style={{ maxWidth: 420 }}>
@@ -251,7 +262,8 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
             options={[{ id: 'plans', label: 'Plans' }, { id: 'board', label: 'Board' }]} />
         </div>
         {people.length === 0 ? (
-          <EmptyState title="No office staff on your team" body="Plans come from Office staff who report to you, or who have no manager yet." />
+          <EmptyState title={scope === 'team' ? 'No office staff on your team' : 'No office staff yet'}
+            body={scope === 'team' ? 'Plans come from Office staff who report to you.' : 'Plans come from Office staff.'} />
         ) : view === 'board' ? (
           <TeamBoard tasks={rangeTasks.filter(x => shownPeople.some(u => u.uid === x.assigneeUid))}
             label={period.label} onOpen={setTaskOpen} />
@@ -266,7 +278,7 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
               const d = Object.values(ach).reduce((a, b) => a + b, 0)
               const needsYou = p && (p.status === 'submitted' || p.status === 'month_submitted')
               const inRange = rangeTasks.filter(x => x.assigneeUid === u.uid)
-              const inRangeDone = inRange.filter(x => x.status === 'done').length
+              const inRangeDone = inRange.filter(isFinished).length
               return (
                 <button key={u.uid} className="oc-row" data-testid={`plan-of-${u.uid}`} onClick={() => setOpenUid(u.uid)}
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%',
@@ -302,22 +314,26 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
  */
 function TeamBoard({ tasks, label, onOpen }: { tasks: Task[]; label: string; onOpen: (id: string) => void }) {
   const { t } = useTheme()
+  const { appUser } = useAuth()
+  const board = useBoardColumns(appUser?.uid)
   const today = localDateStr()
   const short = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
   if (tasks.length === 0) {
     return <EmptyState title="No tasks in this stretch" body={`Nobody chosen has tasks for ${label}.`} />
   }
   return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <BoardColumnPicker cols={board.cols} toggle={board.toggle} />
     <div className="oc-scroll-x" data-testid="team-board"
-      style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(210px, 1fr))', gap: 12 }}>
-      {STATUS_ORDER.map(s => {
+      style={{ display: 'grid', gridTemplateColumns: `repeat(${board.cols.length}, minmax(210px, 1fr))`, gap: 12 }}>
+      {board.cols.map(s => {
         const col = tasks.filter(x => x.status === s).sort((a, b) => a.date.localeCompare(b.date))
         return (
           <div key={s} data-testid={`board-col-${s}`} style={{ background: t.tint, borderRadius: 6, padding: '10px 10px 12px', minHeight: 140 }}>
             <div style={{ fontSize: 12, color: t.text3, marginBottom: 8 }}>{STATUS_LABEL[s]} · {col.length}</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {col.map(x => {
-                const late = x.status !== 'done' && x.date < today
+                const late = !isFinished(x) && x.date < today
                 return (
                   <button key={x.id} type="button" className="oc-row" data-testid={`card-${x.id}`} onClick={() => onOpen(x.id!)}
                     style={{ textAlign: 'left', background: t.bg, border: `0.5px solid ${t.border}`, borderRadius: 6,
@@ -333,6 +349,7 @@ function TeamBoard({ tasks, label, onOpen }: { tasks: Task[]; label: string; onO
           </div>
         )
       })}
+    </div>
     </div>
   )
 }

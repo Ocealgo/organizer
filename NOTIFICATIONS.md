@@ -86,7 +86,9 @@ alert below, as before.
 |---|---|---|---|
 | `team_changed` | *Ravi now reports to you* | the new manager | an admin sets somebody's "Reports to" in Team — `UserManagement.tsx` |
 | `task_assigned` | *Manoj gave you a task for 2026-12-05: Design the Diwali poster* | the assignee (not when you set your own) | a task is created or reassigned — `src/data/tasks.ts` |
-| `task_status` | *Divya moved "Diwali poster" to In review* | whoever set the task | the assignee moves it to In review, Blocked or Done |
+| `task_status` | *Divya moved "Diwali poster" to In review* | whoever set the task, when that is not the person it is for | the person it is for moves it to In review or Blocked. Not on Done: the To close count on the dashboard shows finished work instead — `moveTask` in `src/data/tasks.ts` |
+| `task_closed` | *Manoj closed "Diwali poster"* | the person it is for (not when an admin closes their own) | their manager or an admin moves it from Done to Closed, one at a time or with Close all shown — `closeTask` / `closeTasks` |
+| `task_reopened` | *Manoj reopened "Diwali poster": the gold is too dark* | the person it is for | their manager or an admin sends Done or Closed work back to In progress, with a note — `reopenTask` |
 | `task_comment` | *Manoj on "Diwali poster": use the gold palette* | the assignee and whoever set it, except the writer | a comment is posted |
 
 Task alerts carry `url: "/?go=tasks&task=<id>"`; the work screen and the dashboard open that task.

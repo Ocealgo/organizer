@@ -2051,7 +2051,12 @@ export interface ManagerActivityAudit {
  * field app already tracks their day), and the rules refuse one for them.
  * A task comes from a monthly plan (planId) or is added by hand.
  */
-export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done'
+/**
+ * `done` is the worker saying it is finished; `closed` is their manager (or an
+ * admin) accepting it. Both count as finished everywhere (see isFinished), so
+ * nothing waits on a manager being around to close.
+ */
+export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'closed'
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
 
 export interface Task {
@@ -2085,7 +2090,15 @@ export interface Task {
   commentCount: number
   createdAt: number
   updatedAt?: number
-  completedAt?: number
+  /** When it was last marked Done. Kept when it is closed. */
+  completedAt?: number | null
+  /** Closing: when, and by whom (their manager, or an admin). */
+  closedAt?: number | null
+  closedByUid?: string | null
+  closedByName?: string | null
+  /** How many times a closer sent it back, and what they said last time. */
+  reopenCount?: number
+  lastReopenNote?: string
 }
 
 export interface TaskComment {
@@ -2108,7 +2121,7 @@ export interface TaskLink {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'closed' | 'reopened'
   from?: string
   to?: string
   by: string; byName: string

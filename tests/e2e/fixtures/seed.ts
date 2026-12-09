@@ -709,6 +709,27 @@ export async function task(
 }
 
 /**
+ * Finished work: Done (waiting to close), or Closed by `closedBy`, optionally
+ * reopened along the way. `doneDaysLate` marks it done that many days after
+ * its planned day (negative is early); it is done today otherwise.
+ */
+export async function finishedTask(
+  who: UserKey, by: UserKey, date: string, title: string,
+  opts: { closedBy?: UserKey; reopens?: number; doneDaysLate?: number } = {},
+): Promise<string> {
+  const now = testNow()
+  const completedAt = opts.doneDaysLate === undefined
+    ? now
+    : new Date(date + 'T12:00:00').getTime() + opts.doneDaysLate * 86400000
+  const closer = opts.closedBy ? USERS[opts.closedBy] : null
+  return task(who, by, date, title, {
+    status: closer ? 'closed' : 'done', completedAt,
+    ...(closer ? { closedAt: now, closedByUid: closer.uid, closedByName: closer.name } : {}),
+    ...(opts.reopens ? { reopenCount: opts.reopens, lastReopenNote: 'Needed another pass' } : {}),
+  })
+}
+
+/**
  * A monthly plan for `who`, in the suite's current month. Rows are
  * [day-offset-from-today, title, duty?]. Lines are grouped by duty as the app
  * does (see linesFrom in src/data/plans.ts).

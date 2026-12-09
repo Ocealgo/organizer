@@ -891,7 +891,7 @@ service cloud.firestore {
     function taskShapeOk(d) {
       return d.title is string && d.title.size() > 0 && d.title.size() <= 300
         && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && d.status in ['todo', 'in_progress', 'in_review', 'blocked', 'done']
+        && d.status in ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']
         && d.priority in ['low', 'medium', 'high', 'urgent']
         // Time spent, in minutes, only ever on logged work.
         && (!('minutes' in d) || (d.get('logged', false) == true
@@ -907,6 +907,20 @@ service cloud.firestore {
 
     function seesTask(t) {
       return isAdmin() || (approved() && request.auth.uid in t.data.viewerUids);
+    }
+
+    // The statuses the person a task is for moves it between. `closed` is not
+    // theirs: their manager (or an admin) closes finished work.
+    function workerStatus(s) {
+      return s in ['todo', 'in_progress', 'in_review', 'blocked', 'done'];
+    }
+
+    // Who closes and reopens finished work: the assignee's reporting manager,
+    // or any admin or super admin. Never the person themself, except admins,
+    // who may close their own.
+    function mayCloseTask(uid) {
+      return isAdmin()
+        || (approved() && uid != request.auth.uid && managerOf(uid) == request.auth.uid);
     }
 
     // ── MONTHLY PLANS ───────────────────────────────────────────────────────
@@ -999,6 +1013,9 @@ service cloud.firestore {
         && !isFieldRole(userData().role)
         && taskShapeOk(request.resource.data)
         && loggedOk(request.resource.data)
+        // Born open (or Done, for logged work): never already closed or reopened.
+        && workerStatus(request.resource.data.status)
+        && !request.resource.data.keys().hasAny(['closedAt', 'closedByUid', 'closedByName', 'reopenCount', 'lastReopenNote'])
         && request.resource.data.commentCount == 0
         && mayAssignTask(request.resource.data.assigneeUid)
         && viewersOk(request.resource.data)
@@ -1007,20 +1024,52 @@ service cloud.firestore {
             || (planTaskOk(request.resource.data)
                 && request.resource.data.reporterUid == request.resource.data.assigneeUid));
 
-      // Moving a task through its statuses is the owner's, like every other
-      // change (the rule below). The person it is for comments and adds links.
+      // The person it is for moves it between To do, In progress, In review,
+      // Blocked and Done, whoever set it. Done carries the moment it was done;
+      // anything else carries none.
+      allow update: if approved()
+        && resource.data.assigneeUid == request.auth.uid
+        && workerStatus(resource.data.status)
+        && workerStatus(request.resource.data.status)
+        && onlyChanged(['status', 'completedAt', 'updatedAt'])
+        && (request.resource.data.status == 'done'
+              ? request.resource.data.completedAt is int
+              : request.resource.data.get('completedAt', null) == null);
 
-      // Only the task's owner (whoever created it) edits it: title, day,
-      // priority, notes, who it is for. Reassigning is checked like a new
-      // assignment.
+      // Whoever set it edits it: title, day, priority, notes, who it is for.
+      // Not its status, and nothing once it is closed. Reassigning is checked
+      // like a new assignment.
       allow update: if approved()
         && resource.data.reporterUid == request.auth.uid
-        && isUnchanged('reporterUid') && isUnchanged('createdAt')
-        && isUnchanged('planId') && isUnchanged('planLineKey')
-        && isUnchanged('logged')
+        && resource.data.status != 'closed'
+        && onlyChanged(['title', 'date', 'priority', 'notes', 'assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
         && taskShapeOk(request.resource.data)
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);
+
+      // Close: Done to Closed, stamped with who and when.
+      allow update: if mayCloseTask(resource.data.assigneeUid)
+        && resource.data.status == 'done'
+        && request.resource.data.status == 'closed'
+        && onlyChanged(['status', 'closedAt', 'closedByUid', 'closedByName', 'updatedAt'])
+        && request.resource.data.closedAt is int
+        && request.resource.data.closedByUid == request.auth.uid
+        && request.resource.data.closedByName is string;
+
+      // Reopen: Done or Closed back to In progress, with a note, counted. The
+      // closing stamp and the Done time are cleared.
+      allow update: if mayCloseTask(resource.data.assigneeUid)
+        && resource.data.status in ['done', 'closed']
+        && request.resource.data.status == 'in_progress'
+        && onlyChanged(['status', 'reopenCount', 'lastReopenNote', 'completedAt',
+                        'closedAt', 'closedByUid', 'closedByName', 'updatedAt'])
+        && request.resource.data.reopenCount == resource.data.get('reopenCount', 0) + 1
+        && request.resource.data.lastReopenNote is string
+        && request.resource.data.lastReopenNote.size() > 0
+        && request.resource.data.lastReopenNote.size() <= 500
+        && request.resource.data.get('completedAt', null) == null
+        && request.resource.data.get('closedAt', null) == null
+        && request.resource.data.get('closedByUid', null) == null;
 
       // Housekeeping an admin does when people move, never the content: hand a
       // task to someone else (a person moved to Field), or update who may see

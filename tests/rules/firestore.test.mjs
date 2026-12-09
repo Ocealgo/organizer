@@ -1793,12 +1793,26 @@ describe('tasks', () => {
   })
 
   // ── changing ──
-  it('only the owner CAN move it; the person it is for CANNOT move or rewrite it', async () => {
+  it('the person it is for CAN move it, whoever set it; they CANNOT rewrite it', async () => {
     await seedTask('t1', task(O1, U.mgr))
-    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
-    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', completedAt: 3, updatedAt: 3 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'todo', completedAt: null, updatedAt: 4 }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { title: 'Something easier' }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { date: '2026-12-31' }))
+  })
+
+  it('whoever set it CANNOT move it when it is somebody else\'s, only edit it', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    // Nor sneak a move in with an edit.
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { title: 'Poster', status: 'done', completedAt: 2 }))
+  })
+
+  it('Done CANNOT be marked without when, and nothing else CAN carry a Done time', async () => {
+    await seedTask('t1', task(O1, O1))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_review', completedAt: 2, updatedAt: 2 }))
   })
 
   it('whoever set it CAN edit it; another manager CANNOT', async () => {
@@ -1815,6 +1829,84 @@ describe('tasks', () => {
     // to unassigned staff: fine
     await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'),
       { assigneeUid: O3, assigneeName: O3, viewerUids: viewers(O3, U.mgr) }))
+  })
+
+  // ── closing and reopening ──
+  const close = (by) => ({ status: 'closed', closedAt: 5, closedByUid: by, closedByName: by, updatedAt: 5 })
+  const reopen = (count, note = 'The colours are off') => ({
+    status: 'in_progress', reopenCount: count, lastReopenNote: note,
+    completedAt: null, closedAt: null, closedByUid: null, closedByName: null, updatedAt: 6,
+  })
+  const doneTask = (assignee, reporter, over = {}) => task(assignee, reporter, { status: 'done', completedAt: 4, ...over })
+
+  it('the assignee\'s own manager CAN close Done work; another manager CANNOT', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'tasks', 't1'), close(U.mgrPlus)))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), close(U.mgr)))
+  })
+
+  it('an admin and a super admin CAN close anyone\'s Done work', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await seedTask('t2', doneTask(O3, O3))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), close(U.admin)))
+    await assertSucceeds(updateDoc(doc(asUser(U.sa), 'tasks', 't2'), close(U.sa)))
+  })
+
+  it('the assignee CANNOT close their own work, nor can whoever set it unless they close it', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), close(O1)))
+    // Staff nobody manages: only an admin closes theirs.
+    await seedTask('t2', doneTask(O3, U.mgr, { viewerUids: viewers(O3, U.mgr) }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't2'), close(U.mgr)))
+  })
+
+  it('an admin CAN close their own task; a manager CANNOT close their own', async () => {
+    await seedTask('t1', { ...doneTask(U.admin, U.admin), viewerUids: [U.admin] })
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), close(U.admin)))
+    await seedTask('t2', { ...doneTask(U.mgr, U.mgr), viewerUids: [U.mgr] })
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't2'), close(U.mgr)))
+  })
+
+  it('only Done work CAN be closed, and the closer CANNOT stamp somebody else\'s name', async () => {
+    await seedTask('t1', task(O1, O1, { status: 'in_review' }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), close(U.mgr)))
+    await seedTask('t2', doneTask(O1, O1))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't2'), close(U.admin)))
+  })
+
+  it('a task CANNOT be made already closed', async () => {
+    await assertFails(put(O1, 't1', task(O1, O1, { status: 'closed' })))
+    await assertFails(put(O1, 't2', task(O1, O1, { reopenCount: 3 })))
+  })
+
+  it('a closer CAN reopen Done or Closed work with a note, and the count goes up by one', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), reopen(1)))
+    await seedTask('t2', doneTask(O1, O1, { status: 'closed', closedAt: 5, closedByUid: U.mgr, closedByName: U.mgr, reopenCount: 1 }))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'tasks', 't2'), reopen(2)))
+  })
+
+  it('a reopen CANNOT skip the note, fake the count, or come from the assignee or another manager', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), reopen(1, '')))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), reopen(0)))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), reopen(5)))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), reopen(1)))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'tasks', 't1'), reopen(1)))
+  })
+
+  it('a closed task is read-only: no move, no edit; comments and links still CAN be added', async () => {
+    await seedTask('t1', doneTask(O1, U.mgr, { status: 'closed', closedAt: 5, closedByUid: U.mgr, closedByName: U.mgr }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'todo', completedAt: null, updatedAt: 6 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { title: 'Changed after closing', updatedAt: 6 }))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 't1', 'comments', 'c1'), { text: 'Thanks', byUid: O1, byName: O1, at: 6 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { commentCount: 1, updatedAt: 6 }))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 't1', 'links', 'l1'), { url: 'https://x.test', byUid: O1, byName: O1, at: 6 }))
+  })
+
+  it('the assignee CANNOT move a closed task back to Done or anywhere else', async () => {
+    await seedTask('t1', doneTask(O1, O1, { status: 'closed', closedAt: 5, closedByUid: U.mgr, closedByName: U.mgr }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', completedAt: 7, updatedAt: 7 }))
   })
 
   // ── comments and history ──
@@ -2033,9 +2125,9 @@ describe('task ownership and links', () => {
     await assertFails(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), { title: 'Admin edit' }))
   })
 
-  it('the person a task is for CANNOT move it when someone else owns it, only comment', async () => {
+  it('the person a task is for CAN move it when someone else set it, but CANNOT edit it', async () => {
     await seedTask(task(U.mgr))
-    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2, completedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2, completedAt: 2 }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { priority: 'urgent' }))
     await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 't1', 'comments', 'c1'), { text: 'Done, please check', byUid: O1, byName: O1, at: 2 }))
   })

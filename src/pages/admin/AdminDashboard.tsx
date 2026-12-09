@@ -51,10 +51,12 @@ import Designations from "./Designations";
 import { useTeam, useCanSee } from "../../data/team";
 import MyTeam from "./MyTeam";
 import TasksTab from "../tasks/TasksTab";
+import ToClose, { waitingToClose } from "../tasks/ToClose";
 import PlanReview from "../plans/PlanReview";
 import OfficeMonitor from "../reports/OfficeMonitor";
+import OfficeReport from "../reports/OfficeReport";
 import { usePendingPlans } from "../../data/plans";
-import { useTasks } from "../../data/tasks";
+import { useTasks, useTasksWithStatus, isFinished } from "../../data/tasks";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -82,8 +84,10 @@ type SubScreen =
   | "settings"
   | "designations"
   | "tasks"
+  | "toClose"
   | "plans"
   | "officeMonitor"
+  | "officeReport"
   | "beats"
   | "planner"
   | "managerLog";
@@ -336,6 +340,9 @@ export default function AdminDashboard() {
   const [taskToOpen, setTaskToOpen] = useState<string | undefined>();
   const todayIso = localDateStr();
   const { tasks: tasksToday } = useTasks(appUser, todayIso, todayIso);
+  // Done work waiting on this viewer to close, in their team: what the To close tile counts.
+  const { tasks: doneTasks } = useTasksWithStatus(appUser, "done");
+  const toCloseCount = useMemo(() => waitingToClose(appUser, team, doneTasks, "team").length, [appUser, team, doneTasks]);
   const myTasksToday = tasksToday.filter((x) => x.assigneeUid === appUser?.uid);
   const teamTasksToday = tasksToday.filter((x) => x.assigneeUid !== appUser?.uid && sees(x.assigneeUid));
   // Any month: a December plan sent in November still waits on someone.
@@ -349,6 +356,7 @@ export default function AdminDashboard() {
     if (p.get("go") === "plans") { setPlanToOpen(p.get("plan") || undefined); setSubScreen("plans"); }
     // A blocker an office worker wrote at the end of their day.
     if (p.get("go") === "office") setSubScreen("officeMonitor");
+    if (p.get("go") === "toclose") setSubScreen("toClose");
   }, []);
   useEffect(() => {
     const today = localDateStr();
@@ -1224,6 +1232,7 @@ export default function AdminDashboard() {
         onOpenOpportunities={() => setSubScreen("opportunities")}
         onOpenMonitor={() => setSubScreen("monitor")}
         onOpenOfficeMonitor={() => setSubScreen("officeMonitor")}
+        onOpenOfficeReport={() => setSubScreen("officeReport")}
         onOpenManagers={isAdminRole(appUser) ? () => setSubScreen("managerLog") : undefined}
       />
     );
@@ -1279,12 +1288,19 @@ export default function AdminDashboard() {
   if (subScreen === "managerLog")
     return <ManagerLog onBack={() => setSubScreen("reportsHome")} />;
 
+  if (subScreen === "toClose")
+    return <ToClose onBack={() => setSubScreen("dashboard")} />;
+
   if (subScreen === "tasks")
     return <TasksTab focusUid={tasksFor} initialTaskId={taskToOpen}
       onBack={() => { setTasksFor(undefined); setTaskToOpen(undefined); setSubScreen("dashboard"); }} />;
 
   if (subScreen === "plans")
     return <PlanReview initialPlanId={planToOpen} onBack={() => { setPlanToOpen(undefined); setSubScreen("dashboard"); }} />;
+
+  if (subScreen === "officeReport")
+    return <OfficeReport onBack={() => setSubScreen("reportsHome")}
+      onOpenPerson={(uid) => { setTasksFor(uid); setSubScreen("tasks"); }} />;
 
   if (subScreen === "officeMonitor")
     return <OfficeMonitor onBack={() => setSubScreen("reportsHome")}
@@ -1504,6 +1520,7 @@ export default function AdminDashboard() {
       name: "Team plans",
       desc: "Approve monthly plans and close the month",
       screen: "plans" as SubScreen,
+      office: true,
       value: plansWaiting > 0 ? `${plansWaiting} to review` : "—",
       warn: plansWaiting > 0,
     },
@@ -1512,7 +1529,18 @@ export default function AdminDashboard() {
       name: "Tasks",
       desc: "Today's work, yours and your team's",
       screen: "tasks" as SubScreen,
-      value: `${myTasksToday.filter((x) => x.status !== "done").length} yours · ${teamTasksToday.filter((x) => x.status !== "done").length} team`,
+      office: true,
+      value: `${myTasksToday.filter((x) => !isFinished(x)).length} yours · ${teamTasksToday.filter((x) => !isFinished(x)).length} team`,
+    },
+    // Done work on their team, waiting for them to close. A count, not a
+    // notification per task: Done already counts as finished everywhere.
+    {
+      name: "To close",
+      desc: "Done work on your team, waiting for you to close",
+      screen: "toClose" as SubScreen,
+      office: true,
+      value: toCloseCount > 0 ? `${toCloseCount} waiting` : "—",
+      warn: toCloseCount > 0,
     },
     // Job titles are an admin's to define, like Settings below: no
     // permission grants them, so the filter lets them through by name.
@@ -1533,7 +1561,7 @@ export default function AdminDashboard() {
         }]
       : []),
   ].filter(
-    (m) => m.screen === "settings" || m.screen === "designations" || m.screen === "tasks" || m.screen === "plans"
+    (m) => m.screen === "settings" || m.screen === "designations" || m.screen === "tasks" || m.screen === "plans" || m.screen === "toClose"
       || can(appUser, SCREEN_PERMISSION[m.screen]),
   );
 
@@ -1769,12 +1797,26 @@ export default function AdminDashboard() {
               ))}
             </div>
 
-            {/* Modules — the nav doubles as a status board */}
+            {/* Modules — the nav doubles as a status board. Office work
+                (tasks, closing, monthly plans) sits under its own heading. */}
+            {[
+              { key: "main", label: "", items: modules.filter((m) => !(m as any).office) },
+              { key: "office", label: "Office work", items: modules.filter((m) => (m as any).office) },
+            ].filter((g) => g.items.length > 0).map((g) => (
+            <div key={g.key} data-testid={`modules-${g.key}`}>
+            {g.label && (
+              <div style={{
+                fontSize: 11, letterSpacing: "0.09em", textTransform: "uppercase",
+                color: t.text3, margin: "8px 0 12px",
+              }}>
+                {g.label}
+              </div>
+            )}
             <div
               className="oc-modules"
               style={{ borderBottom: `0.5px solid ${t.border}` }}
             >
-              {modules.map((m) => (
+              {g.items.map((m) => (
                 <button
                   key={m.screen}
                   className="oc-row"
@@ -1828,6 +1870,8 @@ export default function AdminDashboard() {
                 </button>
               ))}
             </div>
+            </div>
+            ))}
 
             {/* Logs today — what the managers put down.
                 Admins only. A manager reads their own back from their day

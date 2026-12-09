@@ -108,3 +108,32 @@ export function useCanSee(viewer: AppUser | null | undefined, team?: Team) {
     return sees
   }, [viewer, t])
 }
+
+// ── Whose work a screen shows ────────────────────────────────────────────────
+
+/**
+ * Mine, My team (direct reports: managerId is the viewer), or Everyone.
+ * Admins and super admins get all three; managers get Mine and My team.
+ */
+export type Scope = 'mine' | 'team' | 'everyone'
+
+export const SCOPE_LABEL: Record<Scope, string> = { mine: 'Mine', team: 'My team', everyone: 'Everyone' }
+
+/** The scopes this viewer may pick from, optionally without Mine (screens about other people). */
+export function scopesFor(viewer: AppUser | null | undefined, opts: { mine?: boolean } = {}): Scope[] {
+  const admin = viewer?.role === 'admin' || viewer?.role === 'super_admin'
+  const lead = admin || viewer?.role === 'sales_manager'
+  if (!lead) return ['mine']
+  return [...(opts.mine === false ? [] : ['mine' as const]), 'team' as const, ...(admin ? ['everyone' as const] : [])]
+}
+
+/** Whether a person's work belongs in `scope` for this viewer. */
+export function inScope(viewer: AppUser | null | undefined, team: Team, scope: Scope) {
+  const reports = new Set(team.reporteesOf(viewer?.uid).map(u => u.uid))
+  return (uid: string | undefined) => {
+    if (!viewer || !uid) return false
+    if (scope === 'mine') return uid === viewer.uid
+    if (scope === 'team') return reports.has(uid)
+    return canSee(viewer, team.byUid.get(uid), uid)
+  }
+}
