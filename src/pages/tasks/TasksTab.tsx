@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasks, STATUS_LABEL, STATUS_ORDER, PRIORITY_LABEL, isFinished } from '../../data/tasks'
+import { useTasks, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf } from '../../data/tasks'
+import { isOfficeStaff } from '../../auth/permissions'
 import ScopePicker from '../../components/ScopePicker'
 import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
 import ClosedView from './ClosedView'
@@ -62,6 +63,11 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   const [status, setStatus] = useState<TaskStatus | 'all'>('all')
   const [view, setView] = useState<'list' | 'board' | 'closed'>('list')
   const board = useBoardColumns(appUser?.uid)
+  // Office staff see every column, and Closed reads Approved; the column
+  // chooser and the closing wording are for the managers who close.
+  const office = isOfficeStaff(appUser)
+  const cols = office ? STATUS_ORDER : board.cols
+  const label = (s: TaskStatus) => statusLabelFor(appUser, s)
   const [openId, setOpenId] = useState<string | undefined>(initialTaskId)
   const [adding, setAdding] = useState(false)
 
@@ -96,7 +102,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   if (openId) return <TaskDetail id={openId} team={team} onBack={() => setOpenId(undefined)} />
 
   const focusName = focusUid ? team.byUid.get(focusUid)?.name : undefined
-  const overdue = (x: Task) => !isFinished(x) && x.date < today
+  const overdue = (x: Task) => isOverdue(x, today)
   const periodLabel = period === 'day' ? dayLabel(day, today)
     : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
     : period === 'month' ? new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
@@ -117,14 +123,15 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
           {[
             scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
-            overdue(x) ? `overdue since ${dayLabel(x.date, today)}` : '',
+            x.targetDate && !isFinished(x) && !overdue(x) ? `target ${dayLabel(x.targetDate, today)}` : '',
+            overdue(x) ? `overdue since ${dayLabel(dueOf(x), today)}` : '',
             x.commentCount > 0 ? `${x.commentCount} comment${x.commentCount === 1 ? '' : 's'}` : '',
             x.reopenCount ? `reopened ${x.reopenCount}×` : '',
           ].filter(Boolean).join(' · ') || ' '}
         </span>
       </span>
       <span style={{ fontSize: 13, color: x.status === 'blocked' ? t.warn : t.text2, whiteSpace: 'nowrap' }}>
-        {STATUS_LABEL[x.status]}
+        {label(x.status)}
       </span>
     </button>
   )
@@ -135,8 +142,8 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
     <div data-testid="tasks-tab" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow={focusName ? `Tasks · ${focusName}` : 'Tasks'}
         title={period === 'custom' ? 'Tasks' : periodLabel}
-        subtitle={view === 'closed' ? 'Closed work, by the day it was closed'
-          : `${counts.all - finished} open · ${counts.done ?? 0} done · ${counts.closed ?? 0} closed`}
+        subtitle={view === 'closed' ? (office ? 'Your finished and approved work' : 'Closed work, by the day it was closed')
+          : `${counts.all - finished} open · ${counts.done ?? 0} done · ${counts.closed ?? 0} ${office ? 'approved' : 'closed'}`}
         onBack={onBack}
         right={<GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
 
@@ -162,8 +169,8 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
           )}
           {period === 'custom' && (
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
-              <Field label="From"><DateInput type="date" value={from} onChange={setFrom} /></Field>
-              <Field label="To"><DateInput type="date" value={to} onChange={setTo} /></Field>
+              <Field label="From"><DateInput type="date" value={from} onChange={setFrom} ariaLabel="From" /></Field>
+              <Field label="To"><DateInput type="date" value={to} onChange={setTo} ariaLabel="To" /></Field>
             </div>
           )}
         </div>
@@ -174,14 +181,14 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
           {view === 'list' ? (
             <ChipGroup value={status} onChange={setStatus}
               options={[{ id: 'all' as const, label: `All ${counts.all}` },
-                ...STATUS_ORDER.map(s => ({ id: s, label: `${STATUS_LABEL[s]} ${counts[s]}` }))]} />
-          ) : view === 'board' ? <BoardColumnPicker cols={board.cols} toggle={board.toggle} /> : <span />}
+                ...STATUS_ORDER.map(s => ({ id: s, label: `${label(s)} ${counts[s]}` }))]} />
+          ) : view === 'board' && !office ? <BoardColumnPicker cols={board.cols} toggle={board.toggle} /> : <span />}
           <ChipGroup value={view} onChange={setView}
-            options={[{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }, { id: 'closed', label: 'Closed' }]} />
+            options={[{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }, { id: 'closed', label: office ? 'Overview' : 'Closed' }]} />
         </div>
 
         {view === 'closed' ? (
-          <ClosedView range={range} periodLabel={periodLabel} inScope={wanted} onOpen={setOpenId} />
+          <ClosedView range={range} periodLabel={periodLabel} inScope={wanted} onOpen={setOpenId} approvedWords={office} />
         ) : !loaded ? null : (view === 'list' ? shown : inScope).length === 0 ? (
           <EmptyState title={period === 'day' ? 'Nothing on this day' : 'No tasks in this range'}
             body={scope === 'mine'
@@ -200,10 +207,10 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
           </div>
         ) : (
           <div className="oc-scroll-x" data-testid="task-board"
-            style={{ display: 'grid', gridTemplateColumns: `repeat(${board.cols.length}, minmax(200px, 1fr))`, gap: 12 }}>
-            {board.cols.map(s => (
+            style={{ display: 'grid', gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))`, gap: 12 }}>
+            {cols.map(s => (
               <div key={s} data-testid={`task-col-${s}`} style={{ background: t.tint, borderRadius: 6, padding: '10px 12px', minHeight: 120 }}>
-                <div style={{ fontSize: 12, color: t.text3, marginBottom: 4 }}>{STATUS_LABEL[s]} · {counts[s]}</div>
+                <div style={{ fontSize: 12, color: t.text3, marginBottom: 4 }}>{label(s)} · {counts[s]}</div>
                 {inScope.filter(x => x.status === s).sort((a, b) => a.date.localeCompare(b.date)).map(x => <Row key={x.id} x={x} />)}
               </div>
             ))}

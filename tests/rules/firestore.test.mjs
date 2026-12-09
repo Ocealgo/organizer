@@ -1831,6 +1831,16 @@ describe('tasks', () => {
       { assigneeUid: O3, assigneeName: O3, viewerUids: viewers(O3, U.mgr) }))
   })
 
+  // ── target date ──
+  it('a task CAN carry a target date on or after its day, and only whoever set it CAN change it', async () => {
+    await assertSucceeds(put(O1, 't1', task(O1, O1, { targetDate: '2026-12-09' })))
+    await assertFails(put(O1, 't2', task(O1, O1, { targetDate: '2026-12-01' })))
+    await assertFails(put(O1, 't3', task(O1, O1, { targetDate: 'next week' })))
+    await seedTask('t4', task(O1, U.mgr))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't4'), { targetDate: '2026-12-10', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't4'), { targetDate: '2026-12-20', updatedAt: 3 }))
+  })
+
   // ── closing and reopening ──
   const close = (by) => ({ status: 'closed', closedAt: 5, closedByUid: by, closedByName: by, updatedAt: 5 })
   const reopen = (count, note = 'The colours are off') => ({

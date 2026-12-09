@@ -2065,6 +2065,12 @@ export interface Task {
   notes?: string
   /** The day it shows up on, YYYY-MM-DD. */
   date: string
+  /**
+   * When it has to be finished by, YYYY-MM-DD, if whoever set it said so.
+   * Optional; without it the day it shows up on is the deadline. Late and
+   * overdue are judged against this (see dueOf).
+   */
+  targetDate?: string
   status: TaskStatus
   priority: TaskPriority
   assigneeUid: string; assigneeName: string

@@ -893,6 +893,9 @@ service cloud.firestore {
         && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && d.status in ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']
         && d.priority in ['low', 'medium', 'high', 'urgent']
+        // An optional target date: a date, and not before the day it starts.
+        && (!('targetDate' in d) || (d.targetDate is string
+            && d.targetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && d.targetDate >= d.date))
         // Time spent, in minutes, only ever on logged work.
         && (!('minutes' in d) || (d.get('logged', false) == true
             && d.minutes is int && d.minutes > 0 && d.minutes <= 720));
@@ -1042,7 +1045,7 @@ service cloud.firestore {
       allow update: if approved()
         && resource.data.reporterUid == request.auth.uid
         && resource.data.status != 'closed'
-        && onlyChanged(['title', 'date', 'priority', 'notes', 'assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
+        && onlyChanged(['title', 'date', 'targetDate', 'priority', 'notes', 'assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
         && taskShapeOk(request.resource.data)
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);

@@ -154,7 +154,7 @@ export default function OfficeReport({ onBack, onOpenPerson }: {
                   explain="Planned tasks in the period that are Done or Closed. Logged work is counted separately." />
                 <StatCard value={now.onTimePct === null ? '—' : `${now.onTimePct}%`} label="On time"
                   context={was.onTimePct === null ? `nothing in the ${days} days before` : `${was.onTimePct}% in the ${days} days before`}
-                  explain="Of finished planned work, the share done by its planned day." />
+                  explain="Of finished planned work, the share done by its target date, or by its day when it has none." />
                 <StatCard value={now.overdue} label="Overdue now" context="Planned before today, not finished" />
                 <StatCard value={waiting} label="Waiting to close" context="Done, not closed yet" />
                 <StatCard value={now.reopened} label="Reopened" context="Sent back at least once" />

@@ -13,12 +13,14 @@ import { closedRows, closedTotals, downloadClosedPdf, downloadClosedXlsx } from 
  *
  * "Waiting to close" is Done work in the same scope and filters, waiting now.
  */
-export default function ClosedView({ range, periodLabel, inScope, onOpen }: {
+export default function ClosedView({ range, periodLabel, inScope, onOpen, approvedWords }: {
   range: { from: string; to: string }
   periodLabel: string
   /** The scope picked on the screen around it (Mine, My team, Everyone). */
   inScope: (uid: string) => boolean
   onOpen: (id: string) => void
+  /** Office staff's own Overview: Closed reads Approved, and To close reads waiting for approval. */
+  approvedWords?: boolean
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
@@ -57,16 +59,21 @@ export default function ClosedView({ range, periodLabel, inScope, onOpen }: {
     } finally { setBusy('') }
   }
 
+  const W = approvedWords
+    ? { closed: 'Approved', by: 'Approved by', when: 'approved', waiting: 'Waiting for approval', waitingCtx: 'Done, not approved yet',
+        none: 'Nothing approved in this period', noneBody: 'Your work shows here once your manager approves it.' }
+    : { closed: 'Closed', by: 'Closed by', when: 'closed', waiting: 'Waiting to close', waitingCtx: 'Done, not closed yet',
+        none: 'Nothing closed in this period', noneBody: 'Closed work shows here by the day it was closed.' }
   const cell = { padding: '9px 10px 9px 0', borderBottom: `0.5px solid ${t.border}`, verticalAlign: 'top' as const }
 
   return (
     <div data-testid="closed-view" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ fontSize: 12, color: t.text3 }}>By the day it was closed · {periodLabel}</div>
+      <div style={{ fontSize: 12, color: t.text3 }}>By the day it was {W.when} · {periodLabel}</div>
       <StatGrid>
-        <StatCard value={totals.closed} label="Closed" context={periodLabel} />
-        <StatCard value={totals.onTime} label="On time" context="Done by its planned day" />
-        <StatCard value={totals.late} label="Late" context="Done after its planned day" />
-        <StatCard value={totals.waiting} label="Waiting to close" context="Done, not closed yet" />
+        <StatCard value={totals.closed} label={W.closed} context={periodLabel} />
+        <StatCard value={totals.onTime} label="On time" context="Done by its target date, or its day" />
+        <StatCard value={totals.late} label="Late" context="Done after it" />
+        <StatCard value={totals.waiting} label={W.waiting} context={W.waitingCtx} />
         <StatCard value={totals.reopened} label="Reopened" context="Sent back at least once" />
       </StatGrid>
 
@@ -90,14 +97,14 @@ export default function ClosedView({ range, periodLabel, inScope, onOpen }: {
       {error && <Note tone="warn">{error}</Note>}
 
       {!loaded ? null : rows.length === 0 ? (
-        <EmptyState title="Nothing closed in this period"
-          body={totals.waiting ? `${totals.waiting} done and waiting to be closed.` : 'Closed work shows here by the day it was closed.'} />
+        <EmptyState title={W.none}
+          body={totals.waiting ? `${totals.waiting} done and ${approvedWords ? 'waiting for approval' : 'waiting to be closed'}.` : W.noneBody} />
       ) : (
         <div className="oc-scroll-x">
           <table data-testid="closed-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14, minWidth: 820 }}>
             <thead>
               <tr style={{ color: t.text3, fontSize: 12, textAlign: 'left' }}>
-                {['Person', 'Task', 'Planned', 'Done', '', 'Closed by', 'Source', 'Reopened'].map((h, i) => (
+                {['Person', 'Task', 'Planned', 'Done', '', W.by, 'Source', 'Reopened'].map((h, i) => (
                   <th key={i} style={{ fontWeight: 400, padding: '8px 10px 8px 0', borderBottom: `0.5px solid ${t.border}` }}>{h}</th>
                 ))}
               </tr>
@@ -108,7 +115,7 @@ export default function ClosedView({ range, periodLabel, inScope, onOpen }: {
                   <td style={{ ...cell, color: t.text, whiteSpace: 'nowrap' }}>{r.person}</td>
                   <td style={{ ...cell, color: t.text }}>
                     {r.title}
-                    <div style={{ fontSize: 12, color: t.text3 }}>closed {r.closed}</div>
+                    <div style={{ fontSize: 12, color: t.text3 }}>{W.when} {r.closed}</div>
                   </td>
                   <td style={{ ...cell, color: t.text2, whiteSpace: 'nowrap' }}>{r.planned}</td>
                   <td style={{ ...cell, color: t.text2, whiteSpace: 'nowrap' }}>{r.done}</td>

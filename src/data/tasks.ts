@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy } from 'firebase/firestore'
+import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField } from 'firebase/firestore'
 import { db } from '../firebase'
 import { onSnapshot } from './live'
-import { isAdminRole, isFieldStaff } from '../auth/permissions'
+import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
 import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory } from '../types'
 import { localDateStr } from '../utils/date'
 
@@ -41,6 +41,21 @@ export function mayClose(viewer: AppUser | null | undefined, assignee: { uid: st
   return !!assignee && uid !== viewer.uid && assignee.managerId === viewer.uid
 }
 
+/**
+ * The words for a status, for whoever is reading. Office staff see Closed as
+ * Approved — it is their manager accepting the work — while managers, who do
+ * the closing, see Closed. The stored value is `closed` for both.
+ */
+export function statusLabelFor(viewer: { role: AppUser['role'] } | null | undefined, s: TaskStatus): string {
+  return s === 'closed' && isOfficeStaff(viewer) ? 'Approved' : STATUS_LABEL[s]
+}
+
+/** The day it must be finished by: its target date when it has one, else its day. */
+export const dueOf = (t: Pick<Task, 'date' | 'targetDate'>) => t.targetDate || t.date
+
+/** Not finished, and its due day has gone. */
+export const isOverdue = (t: Task, today: string) => !isFinished(t) && dueOf(t) < today
+
 /** Where a task came from, for the Closed view. */
 export type TaskSource = 'assigned' | 'self' | 'plan' | 'logged'
 export const SOURCE_LABEL: Record<TaskSource, string> = {
@@ -54,8 +69,8 @@ export function sourceOf(t: Task): TaskSource {
 
 /** The day it was marked Done, YYYY-MM-DD (local), or null. */
 export const doneDay = (t: Task) => t.completedAt ? localDateStr(new Date(t.completedAt)) : null
-/** Finished on or before its planned day. */
-export const onTime = (t: Task) => { const d = doneDay(t); return !!d && d <= t.date }
+/** Finished on or before its due day (target date, or its planned day). */
+export const onTime = (t: Task) => { const d = doneDay(t); return !!d && d <= dueOf(t) }
 export const PRIORITY_LABEL: Record<TaskPriority, string> = {
   low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent',
 }
@@ -81,7 +96,7 @@ function alertTo(batch: ReturnType<typeof writeBatch>, toUid: string, type: stri
 }
 
 export async function createTask(by: AppUser, assignee: AppUser, f: {
-  title: string; date: string; priority: TaskPriority; notes?: string
+  title: string; date: string; priority: TaskPriority; notes?: string; targetDate?: string
 }): Promise<string> {
   const ref = doc(collection(db, 'tasks'))
   const now = Date.now()
@@ -89,6 +104,7 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   const task: Omit<Task, 'id'> = {
     title: f.title.trim(), date: f.date, status: 'todo', priority: f.priority,
     ...(f.notes?.trim() ? { notes: f.notes.trim() } : {}),
+    ...(f.targetDate ? { targetDate: f.targetDate } : {}),
     assigneeUid: assignee.uid, assigneeName: assignee.name,
     reporterUid: by.uid, reporterName: by.name,
     viewerUids: viewersFor(assignee, by.uid),
@@ -169,7 +185,8 @@ function closeInto(batch: ReturnType<typeof writeBatch>, by: AppUser, t: Task, n
   })
   historyLine(batch, t.id!, { action: 'closed', from: 'done', to: 'closed', by: by.uid, byName: by.name, at: now })
   if (t.assigneeUid !== by.uid) {
-    alertTo(batch, t.assigneeUid, 'task_closed', `${by.name} closed "${t.title}"`, t.id!)
+    // Told to the person who did it, in their words: their manager approved it.
+    alertTo(batch, t.assigneeUid, 'task_closed', `${by.name} approved "${t.title}"`, t.id!)
   }
 }
 
@@ -217,10 +234,13 @@ export async function reopenTask(by: AppUser, t: Task, note: string) {
   await batch.commit()
 }
 
-export async function editTask(by: AppUser, t: Task, patch: Partial<Pick<Task, 'title' | 'date' | 'priority' | 'notes'>>) {
+export async function editTask(by: AppUser, t: Task, patch: Partial<Pick<Task, 'title' | 'date' | 'priority' | 'notes'>> & { targetDate?: string | null }) {
   const now = Date.now()
   const batch = writeBatch(db)
-  batch.update(doc(db, 'tasks', t.id!), { ...patch, updatedAt: now })
+  // An emptied target date is removed, not stored blank.
+  const write: Record<string, unknown> = { ...patch, updatedAt: now }
+  if ('targetDate' in patch && !patch.targetDate) write.targetDate = deleteField()
+  batch.update(doc(db, 'tasks', t.id!), write)
   const what = Object.keys(patch).join(', ')
   historyLine(batch, t.id!, { action: 'edited', to: what, by: by.uid, byName: by.name, at: now })
   await batch.commit()

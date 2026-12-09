@@ -7,7 +7,7 @@ import { useTheme } from '../../context/ThemeContext'
 import { isAdminRole } from '../../auth/permissions'
 import type { Team } from '../../data/team'
 import {
-  STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, mayClose, sourceOf,
+  STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask,
 } from '../../data/tasks'
@@ -33,7 +33,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   const [linkLabel, setLinkLabel] = useState('')
   const [comment, setComment] = useState('')
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState({ title: '', date: '', priority: 'medium' as TaskPriority, notes: '' })
+  const [draft, setDraft] = useState({ title: '', date: '', targetDate: '', priority: 'medium' as TaskPriority, notes: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reopening, setReopening] = useState(false)
@@ -79,26 +79,30 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   const describe = (h: TaskHistory) => {
     switch (h.action) {
       case 'created': return `created it for ${h.to}`
-      case 'status': return `moved it from ${STATUS_LABEL[h.from as Task['status']] ?? h.from} to ${STATUS_LABEL[h.to as Task['status']] ?? h.to}`
+      case 'status': return `moved it from ${label(h.from as Task['status']) ?? h.from} to ${label(h.to as Task['status']) ?? h.to}`
       case 'assigned': return `gave it to ${h.to} (was ${h.from})`
       case 'edited': return `changed the ${h.to}`
       case 'commented': return 'commented'
       case 'linked': return `added a link: ${h.to}`
       case 'unlinked': return `removed a link: ${h.to}`
-      case 'closed': return 'closed it'
+      case 'closed': return approved ? 'approved it' : 'closed it'
       case 'reopened': return `reopened it: “${h.to}”`
     }
   }
 
   const reassignTo = assignableFor(appUser, team)
-  const overdue = !isFinished(task) && task.date < localDateStr()
+  const overdue = isOverdue(task, localDateStr())
+  /** Office staff read Closed as Approved: their manager accepting the work. */
+  const approved = statusLabelFor(appUser, 'closed') === 'Approved'
+  const label = (s: Task['status']) => statusLabelFor(appUser, s)
+  const short = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
   const stamp = (at?: number | null) => at ? when(at) : ''
 
   return (
     <div data-testid="task-detail" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
-      <PageHeader eyebrow={`Task · ${STATUS_LABEL[task.status]}`} title={task.title}
+      <PageHeader eyebrow={`Task · ${label(task.status)}`} title={task.title}
         subtitle={[
-          task.date + (overdue ? ' · overdue' : ''),
+          task.date + (task.targetDate ? ` · target ${short(task.targetDate)}` : '') + (overdue ? ' · overdue' : ''),
           PRIORITY_LABEL[task.priority],
           `for ${task.assigneeName}`,
           task.reporterUid !== task.assigneeUid ? `set by ${task.reporterName}` : '',
@@ -111,7 +115,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
         {(task.completedAt || closed || task.reopenCount) ? (
           <div data-testid="task-closing" style={{ fontSize: 13, color: t.text2, lineHeight: 1.6 }}>
             {task.completedAt ? <div>Done {stamp(task.completedAt)}</div> : null}
-            {closed && <div>Closed by {task.closedByName} · {stamp(task.closedAt)}</div>}
+            {closed && <div>{approved ? 'Approved' : 'Closed'} by {task.closedByName} · {stamp(task.closedAt)}</div>}
             {task.reopenCount ? (
               <div style={{ color: t.warn }}>
                 Reopened {task.reopenCount} time{task.reopenCount === 1 ? '' : 's'}
@@ -165,7 +169,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
         {canEdit && !editing && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <GhostButton onClick={() => {
-              setDraft({ title: task.title, date: task.date, priority: task.priority, notes: task.notes ?? '' })
+              setDraft({ title: task.title, date: task.date, targetDate: task.targetDate ?? '', priority: task.priority, notes: task.notes ?? '' })
               setEditing(true)
             }}>Edit</GhostButton>
           </div>
@@ -175,6 +179,10 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <Field label="Task"><input value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} style={inputStyle(t)} /></Field>
             <Field label="Day"><DateInput type="date" value={draft.date} onChange={v => setDraft({ ...draft, date: v })} /></Field>
+            <Field label="Target date" hint="Optional. When it has to be finished by.">
+              <DateInput type="date" value={draft.targetDate} min={draft.date} ariaLabel="Target date"
+                onChange={v => setDraft({ ...draft, targetDate: v })} />
+            </Field>
             <Field label="Priority">
               <ChipGroup value={draft.priority} onChange={p => setDraft({ ...draft, priority: p })}
                 options={(['low', 'medium', 'high', 'urgent'] as TaskPriority[]).map(p => ({ id: p, label: PRIORITY_LABEL[p] }))} />
@@ -195,10 +203,11 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
               </Field>
             )}
             <div style={{ display: 'flex', gap: 8 }}>
-              <PrimaryButton disabled={busy || !draft.title.trim()} onClick={() => run(async () => {
+              <PrimaryButton disabled={busy || !draft.title.trim() || (!!draft.targetDate && draft.targetDate < draft.date)} onClick={() => run(async () => {
                 const patch: Record<string, unknown> = {}
                 if (draft.title.trim() !== task.title) patch.title = draft.title.trim()
                 if (draft.date !== task.date) patch.date = draft.date
+                if (draft.targetDate !== (task.targetDate ?? '')) patch.targetDate = draft.targetDate || null
                 if (draft.priority !== task.priority) patch.priority = draft.priority
                 if (draft.notes.trim() !== (task.notes ?? '')) patch.notes = draft.notes.trim()
                 if (Object.keys(patch).length) await editTask(appUser, task, patch)

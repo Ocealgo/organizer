@@ -8,7 +8,8 @@ import { getFixOrReason } from '../../device/location'
 import { useConfirm } from '../../hooks/useConfirm'
 import { localDateStr } from '../../utils/date'
 import type { AppUser, DutySession } from '../../types'
-import { PrimaryButton, GhostButton, inputStyle } from '../../components/ui'
+import { PrimaryButton, GhostButton, ChipGroup, inputStyle } from '../../components/ui'
+import { logWork, minutesLabel } from '../../data/tasks'
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 const span = (ms: number) => {
@@ -30,6 +31,11 @@ const span = (ms: number) => {
  * what a day in the office was; this is the rest of it, in their words. A
  * blocker is sent to their manager (or, with no manager, the admins). The
  * note can be corrected for the rest of that day.
+ *
+ * Work that was never a task (a call, a meeting, something somebody asked
+ * for) is logged here too, a line each with the time it took: the end of the
+ * day is when people know what they did, rather than a button to remember
+ * all day. Each line is saved as logged work, as it was before.
  */
 const NOTE_MAX = 2000
 const BLOCKER_MAX = 1000
@@ -67,6 +73,10 @@ export default function OfficeDay({ tasksToday }: { tasksToday: { done: number; 
   const [sheet, setSheet] = useState<'end' | 'edit' | null>(null)
   const [note, setNote] = useState('')
   const [blockers, setBlockers] = useState('')
+  /** Work that was not a task, to log with the day. */
+  const [logs, setLogs] = useState<{ title: string; minutes: number }[]>([])
+  const [logTitle, setLogTitle] = useState('')
+  const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
 
   // Keep "on for 3h 10m" moving while the screen is open.
   useEffect(() => {
@@ -100,13 +110,25 @@ export default function OfficeDay({ tasksToday }: { tasksToday: { done: number; 
   }
 
   const openSheet = (kind: 'end' | 'edit') => {
-    setNote(session?.endNote ?? ''); setBlockers(session?.blockers ?? ''); setSheet(kind)
+    setNote(session?.endNote ?? ''); setBlockers(session?.blockers ?? '')
+    setLogs([]); setLogTitle(''); setLogMins(''); setSheet(kind)
+  }
+  const addLog = () => {
+    if (!logTitle.trim()) return
+    setLogs(l => [...l, { title: logTitle.trim().slice(0, 300), minutes: Number(logMins) || 0 }])
+    setLogTitle(''); setLogMins('')
   }
 
   const submit = async () => {
     if (!session || !note.trim()) return
     setBusy(true)
     try {
+      // A line typed but not added is still meant: add it.
+      const lines = logTitle.trim() ? [...logs, { title: logTitle.trim(), minutes: Number(logMins) || 0 }] : logs
+      for (const l of lines) {
+        await logWork(appUser, { title: l.title, date: session.date, minutes: l.minutes || undefined })
+      }
+      setLogs([]); setLogTitle(''); setLogMins('')
       if (sheet === 'end') {
         const { fix, issue } = await getFixOrReason({ capturedBy: appUser.uid })
         await saveNote(appUser, session, note, blockers, {
@@ -190,6 +212,28 @@ export default function OfficeDay({ tasksToday }: { tasksToday: { done: number; 
               placeholder="Calls, meetings, things people asked for… — required"
               style={{ ...inputStyle(t, { missing: !note.trim() }), resize: 'vertical', lineHeight: 1.5 }} />
           </label>
+          <div data-testid="end-day-logs" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: 13, color: t.text2 }}>Work that wasn't a task (optional)</span>
+            {logs.map((l, i) => (
+              <div key={i} style={{ display: 'flex', alignItems: 'baseline', gap: 10, fontSize: 14, color: t.text,
+                borderTop: `0.5px solid ${t.border}`, padding: '7px 0' }}>
+                <span style={{ flex: 1, minWidth: 0 }}>{l.title}
+                  <span style={{ color: t.text3 }}>{l.minutes ? ` · ${minutesLabel(l.minutes)}` : ''}</span></span>
+                <button type="button" className="oc-action" onClick={() => setLogs(x => x.filter((_, j) => j !== i))}
+                  style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, color: t.text2, cursor: 'pointer' }}>Remove</button>
+              </div>
+            ))}
+            <input value={logTitle} onChange={e => setLogTitle(e.target.value)} maxLength={300}
+              aria-label="Work that wasn't a task" placeholder="e.g. Call with the printer about labels"
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addLog() } }}
+              style={inputStyle(t)} />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <ChipGroup value={logMins} onChange={setLogMins}
+                options={[{ id: '15' as const, label: '15m' }, { id: '30' as const, label: '30m' },
+                  { id: '60' as const, label: '1h' }, { id: '120' as const, label: '2h' }]} />
+              <GhostButton disabled={!logTitle.trim()} onClick={addLog}>Add another</GhostButton>
+            </div>
+          </div>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: 13, color: t.text2 }}>Anything blocking you? {appUser.managerName ? `${appUser.managerName} is told.` : 'Your manager is told.'}</span>
             <textarea rows={2} value={blockers} maxLength={BLOCKER_MAX} onChange={e => setBlockers(e.target.value)}

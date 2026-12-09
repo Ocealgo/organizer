@@ -36,6 +36,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   const { t } = useTheme()
   const [title, setTitle] = useState('')
   const [date, setDate] = useState(defaultDate || localDateStr())
+  const [targetDate, setTargetDate] = useState('')
   const [priority, setPriority] = useState<TaskPriority>('medium')
   const [notes, setNotes] = useState('')
   const [assignee, setAssignee] = useState(defaultAssignee || appUser?.uid || '')
@@ -49,9 +50,10 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
     if (!title.trim()) return setError('Say what the task is.')
     const who = people.find(p => p.uid === assignee)
     if (!who) return setError('Pick who it is for.')
+    if (targetDate && targetDate < date) return setError('The target date cannot be before the day it starts.')
     setSaving(true)
     try {
-      onDone(await createTask(appUser, who, { title, date, priority, notes }))
+      onDone(await createTask(appUser, who, { title, date, priority, notes, targetDate: targetDate || undefined }))
     } catch (e: any) {
       setError(e?.code === 'permission-denied'
         ? 'That task was refused. You can only give tasks to yourself and to your own team.'
@@ -68,6 +70,9 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
       <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
         <Field label="Day">
           <DateInput type="date" value={date} onChange={setDate} />
+        </Field>
+        <Field label="Target date" hint="Optional. When it has to be finished by.">
+          <DateInput type="date" value={targetDate} onChange={setTargetDate} min={date} ariaLabel="Target date" />
         </Field>
         {people.length > 1 && (
           <Field label="For">

@@ -11,8 +11,7 @@ import TasksTab from '../tasks/TasksTab'
 import { useTasks, moveTask, STATUS_LABEL, PRIORITY_LABEL } from '../../data/tasks'
 import { useTeam } from '../../data/team'
 import TaskForm from '../tasks/TaskForm'
-import LogWorkForm from '../tasks/LogWorkForm'
-import { minutesLabel, isFinished } from '../../data/tasks'
+import { minutesLabel, isFinished, isOverdue } from '../../data/tasks'
 import OfficeDay from './OfficeDay'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
@@ -34,7 +33,7 @@ export default function WorkView({ primary }: {
   const { t } = useTheme()
   const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
-  const [adding, setAdding] = useState<'task' | 'log' | null>(null)
+  const [adding, setAdding] = useState(false)
   const team = useTeam()
   const today = localDateStr()
   const { tasks: todays } = useTasks(appUser, today, today)
@@ -109,23 +108,12 @@ export default function WorkView({ primary }: {
                     {loggedMins ? ` · ${minutesLabel(loggedMins)} logged` : ''}
                   </span>
                 </span>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <GhostButton onClick={() => setAdding(a => a === 'log' ? null : 'log')}>
-                    {adding === 'log' ? 'Close' : 'Log what I did'}
-                  </GhostButton>
-                  <GhostButton onClick={() => setAdding(a => a === 'task' ? null : 'task')}>
-                    {adding === 'task' ? 'Close' : 'Add a task'}
-                  </GhostButton>
-                </div>
+                {/* Work that was never a task is logged when ending the day. */}
+                <GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'Add a task'}</GhostButton>
               </div>
-              {adding === 'task' && (
+              {adding && (
                 <div style={{ margin: '8px 0 14px' }}>
-                  <TaskForm team={team} defaultDate={today} onCancel={() => setAdding(null)} onDone={() => setAdding(null)} />
-                </div>
-              )}
-              {adding === 'log' && (
-                <div style={{ margin: '8px 0 14px' }}>
-                  <LogWorkForm date={today} onCancel={() => setAdding(null)} onDone={() => setAdding(null)} />
+                  <TaskForm team={team} defaultDate={today} onCancel={() => setAdding(false)} onDone={() => setAdding(false)} />
                 </div>
               )}
               {mine.length === 0 ? (
@@ -152,7 +140,7 @@ export default function WorkView({ primary }: {
                             {isDone ? '✓' : ''}
                           </button>
                         ) : (
-                          <span aria-label={`"${x.title}" is closed`} title={`Closed by ${x.closedByName ?? 'your manager'}`}
+                          <span aria-label={`"${x.title}" is approved`} title={`Approved by ${x.closedByName ?? 'your manager'}`}
                             style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: 'inline-flex', alignItems: 'center',
                               justifyContent: 'center', border: `0.5px dashed ${t.border2}`, color: t.text3, fontSize: 13,
                               background: isDone ? t.tint : 'transparent' }}>
@@ -165,7 +153,8 @@ export default function WorkView({ primary }: {
                             textDecoration: isDone ? 'line-through' : 'none' }}>{x.title}</span>
                           <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
                             {[x.logged ? `Logged${x.minutes ? ` · ${minutesLabel(x.minutes)}` : ''}` : '',
-                              isClosed ? `Closed by ${x.closedByName ?? 'your manager'}` : '',
+                              isClosed ? `Approved by ${x.closedByName ?? 'your manager'}` : '',
+                              x.targetDate && !isDone ? `${isOverdue(x, today) ? 'overdue · ' : ''}target ${new Date(x.targetDate + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}` : '',
                               x.reopenCount && !isDone ? `Reopened: ${x.lastReopenNote ?? ''}` : '',
                               x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
                               x.reporterUid !== appUser.uid ? `from ${x.reporterName}` : '',

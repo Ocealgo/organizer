@@ -1,5 +1,5 @@
 import type { DutySession, MonthlyPlan, Task } from '../../types'
-import { isFinished, onTime, sourceOf, type TaskSource } from '../../data/tasks'
+import { isFinished, isOverdue, onTime, sourceOf, type TaskSource } from '../../data/tasks'
 import { achievedFrom } from '../../data/plans'
 import { localDateStr } from '../../utils/date'
 
@@ -57,7 +57,7 @@ export function headline(tasks: Task[], days: DutySession[], today: string): Off
     planned: p.length,
     finished: fin.length,
     onTimePct: fin.length ? Math.round((ok / fin.length) * 100) : null,
-    overdue: p.filter(x => !isFinished(x) && x.date < today).length,
+    overdue: p.filter(x => isOverdue(x, today)).length,
     reopened: tasks.filter(x => (x.reopenCount ?? 0) > 0).length,
     loggedMinutes: tasks.reduce((n, x) => n + (x.logged ? x.minutes ?? 0 : 0), 0),
     daysPresent: new Set(days.map(d => `${d.uid}|${d.date}`)).size,

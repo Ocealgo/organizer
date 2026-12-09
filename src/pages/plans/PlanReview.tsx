@@ -17,7 +17,7 @@ import CustomSelect from '../../components/CustomSelect'
 import PeriodPicker, { usePeriod } from '../../components/PeriodPicker'
 import TaskDetail from '../tasks/TaskDetail'
 import { usePlanBrowse } from './PlanBrowse'
-import { STATUS_LABEL, isFinished } from '../../data/tasks'
+import { STATUS_LABEL, isFinished, isOverdue } from '../../data/tasks'
 import type { Task } from '../../types'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import { useConfirm } from '../../hooks/useConfirm'
@@ -333,7 +333,7 @@ function TeamBoard({ tasks, label, onOpen }: { tasks: Task[]; label: string; onO
             <div style={{ fontSize: 12, color: t.text3, marginBottom: 8 }}>{STATUS_LABEL[s]} · {col.length}</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {col.map(x => {
-                const late = !isFinished(x) && x.date < today
+                const late = isOverdue(x, today)
                 return (
                   <button key={x.id} type="button" className="oc-row" data-testid={`card-${x.id}`} onClick={() => onOpen(x.id!)}
                     style={{ textAlign: 'left', background: t.bg, border: `0.5px solid ${t.border}`, borderRadius: 6,

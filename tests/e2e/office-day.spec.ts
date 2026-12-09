@@ -38,24 +38,25 @@ test('a blocker reaches their manager, and the note and logged work show in Moni
   await task('staff', 'staff', dayFromToday(0), 'Write the brochure copy')
   await loginAs('staff')
 
-  // Something done that was never a task.
-  await page.getByRole('button', { name: 'Log what I did' }).click()
-  const log = page.getByTestId('log-work-form')
-  await log.getByLabel('What you did').fill('Meeting with the packaging vendor')
-  await log.getByRole('button', { name: '1h' }).click()
-  await log.getByRole('button', { name: 'Log it' }).click()
-  const today = page.getByTestId('today-tasks')
-  await expect(today).toContainText('Meeting with the packaging vendor')
-  await expect(today).toContainText('Logged · 1h')
-  await expect(today).toContainText('1h logged')
-
   const card = page.getByTestId('office-day')
   await card.getByRole('button', { name: 'Start day' }).click()
   await card.getByRole('button', { name: 'End day' }).click()
   const sheet = page.getByTestId('end-day-sheet')
   await sheet.getByLabel('What did you get done today').fill('Vendor meeting, then brochure research')
+  // Something done that was never a task, logged with the day.
+  const logs = sheet.getByTestId('end-day-logs')
+  await logs.getByLabel("Work that wasn't a task").fill('Meeting with the packaging vendor')
+  await logs.getByRole('button', { name: '1h', exact: true }).click()
+  await logs.getByRole('button', { name: 'Add another' }).click()
+  await expect(logs).toContainText('Meeting with the packaging vendor · 1h')
   await sheet.getByLabel('Anything blocking you').fill('Waiting on label proofs from the printer')
   await sheet.getByRole('button', { name: 'End day' }).click()
+  const today = page.getByTestId('today-tasks')
+  await expect(today).toContainText('Meeting with the packaging vendor')
+  await expect(today).toContainText('Logged · 1h')
+  await expect(today).toContainText('1h logged')
+  // Logging lives in the end of the day now, not as a button of its own.
+  await expect(page.getByRole('button', { name: 'Log what I did' })).toHaveCount(0)
   await expect(page.getByTestId('office-day-note')).toContainText('Blocked: Waiting on label proofs')
 
   const mgr = await asAlso('manager')

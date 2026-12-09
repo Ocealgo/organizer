@@ -6,7 +6,7 @@ import type { DutySession } from '../../types'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasks, minutesLabel, isFinished, useClosedTasks, useTasksWithStatus } from '../../data/tasks'
+import { useTasks, minutesLabel, isFinished, isOverdue, useClosedTasks, useTasksWithStatus } from '../../data/tasks'
 import { closedTotals } from '../tasks/closedReport'
 import ScopePicker from '../../components/ScopePicker'
 import { usePlansForMonth, achievedFrom, PLAN_STATUS_LABEL } from '../../data/plans'
@@ -87,7 +87,7 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
   const rows = people.map(u => {
     const mine = tasks.filter(x => x.assigneeUid === u.uid)
     const done = mine.filter(isFinished).length
-    const overdue = mine.filter(x => !isFinished(x) && x.date < today).length
+    const overdue = mine.filter(x => isOverdue(x, today)).length
     const closing = closedTotals(closedInRange.filter(x => x.assigneeUid === u.uid), waitingNow.filter(x => x.assigneeUid === u.uid))
     const blocked = mine.filter(x => x.status === 'blocked').length
     const plan = plans.find(p => p.uid === u.uid)

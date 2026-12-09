@@ -190,11 +190,11 @@ test('a manager closes their reportee\'s Done work from To close, and they are t
 
   await page.goto('/')
   await page.getByRole('button', { name: /^Notifications/ }).click()
-  await expect(page.getByText('Manoj Manager closed "Press release"')).toBeVisible()
+  await expect(page.getByText('Manoj Manager approved "Press release"')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.goto('/')
-  // Closed: still finished, and no longer hers to untick.
-  await expect(page.getByTestId('today-tasks')).toContainText('Closed by Manoj Manager')
+  // Approved (closed): still finished, and no longer hers to untick.
+  await expect(page.getByTestId('today-tasks')).toContainText('Approved by Manoj Manager')
   await expect(page.getByRole('button', { name: 'Mark "Press release" not done' })).toHaveCount(0)
 })
 
@@ -283,10 +283,10 @@ test('Monitor office staff shows closing totals per person', async ({ page, logi
   await expect(row.getByTestId('office-reopened')).toHaveText('1')
 })
 
-test('board columns can be ticked off, at least one stays, and the choice is remembered', async ({ page, loginAs }) => {
-  await task('staff', 'staff', dayFromToday(0), 'Board card')
-  await loginAs('staff')
-  await openAllTasks(page)
+test('a manager ticks board columns off, at least one stays, and the choice is remembered', async ({ page, loginAs }) => {
+  await task('manager', 'manager', dayFromToday(0), 'Board card')
+  await loginAs('manager')
+  await openDashboardTasks(page)
   await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
   for (const s of ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']) {
     await expect(page.getByTestId(`task-col-${s}`)).toBeVisible()
@@ -302,10 +302,54 @@ test('board columns can be ticked off, at least one stays, and the choice is rem
   await expect(page.getByTestId('task-col-closed')).toHaveCount(0)
 
   await page.reload()
-  await openAllTasks(page)
+  await openDashboardTasks(page)
   await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
   await expect(page.getByTestId('task-col-todo')).toBeVisible()
   await expect(page.getByTestId('task-col-done')).toHaveCount(0)
+})
+
+test('office staff see every column with no chooser, Approved for Closed, and an Overview', async ({ page, loginAs }) => {
+  await reportsTo('staff', 'manager')
+  await finishedTask('staff', 'staff', dayFromToday(0), 'Approved story', { closedBy: 'manager', doneDaysLate: 0 })
+  await loginAs('staff')
+  await openAllTasks(page)
+  await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
+  await expect(page.getByTestId('board-columns')).toHaveCount(0)
+  for (const s of ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']) {
+    await expect(page.getByTestId(`task-col-${s}`)).toBeVisible()
+  }
+  await expect(page.getByTestId('task-col-closed')).toContainText('Approved · 1')
+
+  await page.getByTestId('task-status').getByRole('button', { name: 'Overview', exact: true }).click()
+  const view = page.getByTestId('closed-view')
+  await expect(view).toContainText('By the day it was approved')
+  await expect(view.locator('.oc-stats')).toContainText('1Approved')
+  await expect(page.getByTestId('closed-table').getByRole('row', { name: /Approved story/ })).toContainText('Manoj Manager')
+})
+
+test('a task can have a target date; it shows on the day and overdue counts from it', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  // Started two days ago with a target of yesterday: overdue since yesterday.
+  await task('staff', 'manager', dayFromToday(-2), 'Late brochure', { targetDate: dayFromToday(-1) })
+  // Started two days ago with a target three days out: not overdue yet.
+  await task('staff', 'manager', dayFromToday(-2), 'Long report', { targetDate: dayFromToday(3) })
+  await loginAs('manager')
+  await openDashboardTasks(page)
+  await page.getByRole('button', { name: 'New task' }).click()
+  const form = page.getByTestId('task-form')
+  await form.getByPlaceholder('e.g. Design the Diwali poster').fill('Festival banner')
+  await form.getByLabel('Target date').fill(dayFromToday(4))
+  await page.getByRole('button', { name: 'Add task' }).click()
+  await page.getByRole('button', { name: /Festival banner/ }).click()
+  await expect(page.getByTestId('task-detail')).toContainText(`target ${pickerName(dayFromToday(4))}`)
+
+  const sana = await asAlso('staff')
+  await openAllTasks(sana)
+  await sana.getByTestId('task-period').getByRole('button', { name: 'Custom', exact: true }).click()
+  await sana.getByLabel('From').fill(dayFromToday(-3))
+  await expect(sana.getByRole('button', { name: /Late brochure/ })).toContainText('overdue since')
+  await expect(sana.getByRole('button', { name: /Long report/ })).not.toContainText('overdue')
+  await expect(sana.getByRole('button', { name: /Long report/ })).toContainText('target')
 })
 
 test('an admin picks Mine, My team or Everyone; a manager only Mine or My team', async ({ page, loginAs, asAlso }) => {
