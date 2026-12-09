@@ -33,6 +33,7 @@ import {
   companyStock, companyAllocation, assignedDay, todayLocal,
 } from '../tests/e2e/fixtures/seed.ts'
 import { divideByProductAcrossDays, dayTotalsFromProducts } from '../src/types.ts'
+import { DEFAULT_SALES_MANAGER_PERMISSIONS } from '../src/auth/permissions.ts'
 
 /**
  * Two public holidays, one gone and one ahead, so the planner's calendar shows
@@ -349,6 +350,17 @@ const SUPER = {
   name: 'Sara Superadmin', role: 'super_admin',
 }
 
+/**
+ * A manager whose team is field reps only — Arjun reports to Kiran, and the two
+ * reps nobody is named over show to every manager anyway. Nobody in the office
+ * reports to Kiran, so their Overview has no Office work section: the view of a
+ * manager who runs reps and nothing else. Manoj keeps the office team.
+ */
+const KIRAN = {
+  uid: 'sandbox_manager3', email: 'manager3@ocealgo.test', phone: '9800000010',
+  name: 'Kiran Manager', role: 'sales_manager',
+}
+
 /** Shops on each beat, in their own areas, so the Area column has places to name. */
 const SHOPS = [
   { id: 'sb_fort_1', name: 'Fort Supermart', place: 'Fort Kochi', type: 'grocery', category: 'Supermarket' },
@@ -562,6 +574,16 @@ async function recentMonth() {
       role: u.role, status: 'approved', createdAt: Date.now(),
     })
   }
+  await getAuth().createUser({
+    uid: KIRAN.uid, email: KIRAN.email, password: PASSWORD, displayName: KIRAN.name,
+    phoneNumber: `+91${KIRAN.phone}`,
+  })
+  await db.doc(`users/${KIRAN.uid}`).set({
+    email: KIRAN.email, name: KIRAN.name, phone: `+91${KIRAN.phone}`,
+    role: KIRAN.role, status: 'approved', createdAt: Date.now(),
+    permissions: DEFAULT_SALES_MANAGER_PERMISSIONS,
+  })
+  await db.doc(`users/${ARJUN.uid}`).update({ managerId: KIRAN.uid, managerName: KIRAN.name })
 
   // ── shops, in their places ────────────────────────────────────────────────
   for (const s of SHOPS) {
@@ -1158,6 +1180,7 @@ async function main() {
   }
   console.log(`    ${'rep3'.padEnd(PAD)}  ${ARJUN.email.padEnd(24)} ${ARJUN.phone}  ${ARJUN.role}  (sandbox only)`)
   console.log(`    ${'super'.padEnd(PAD)}  ${SUPER.email.padEnd(24)} ${SUPER.phone}  ${SUPER.role}  (sandbox only)`)
+  console.log(`    ${'manager3'.padEnd(PAD)}  ${KIRAN.email.padEnd(24)} ${KIRAN.phone}  ${KIRAN.role}  (sandbox only)`)
   console.log(`    ${'office1'.padEnd(PAD)}  ${DIVYA.email.padEnd(24)} ${DIVYA.phone}  ${DIVYA.role}  (sandbox only)`)
   console.log(`\n    password  ${PASSWORD}`)
   console.log('\n  Either the email or the mobile number signs them in.')
@@ -1174,6 +1197,9 @@ async function main() {
   console.log('  Closing: as manager, the To close tile has her Done work; Tasks → My team')
   console.log('  → Closed shows what was closed this week, with Excel and PDF.')
   console.log('  Reports → Office work report: a month of charts for Sana and Divya.')
+  console.log('\n  Field-only manager: manager3 (Kiran) has Arjun under them and no office')
+  console.log('  staff, so their Overview has no Office work section. Arjun\'s leave request')
+  console.log('  waits on Kiran, not on Manoj.')
   console.log('\n  Multi-product orders: a third product, Hand & Facial Wipes, is in stock.')
   console.log('  Sign in as rep, start the day, Log a visit → Anand Stores → Book an order,')
   console.log('  and tick Baby Wet Wipes 72s and Hand & Facial Wipes together. The last 45')
