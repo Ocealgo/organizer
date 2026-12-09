@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { can, ROLE_LABELS_PLAIN, isFieldStaff } from '../../auth/permissions'
 import { useTeam } from '../../data/team'
+import { isFinished } from '../../data/tasks'
 import { usePendingPlans, monthTitle } from '../../data/plans'
 import { unfiledPastWeeks } from '../../data/expenses'
 import { localDateStr } from '../../utils/date'
@@ -56,7 +57,7 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, tasksTod
     const visits = outletVisits.filter((v: any) => v.uid === u.uid && v.date === today && v.status !== 'abandoned').length
 
     const theirs = tasksToday.filter(x => x.assigneeUid === u.uid)
-    const openTasks = theirs.filter(x => x.status !== 'done').length
+    const openTasks = theirs.filter(x => !isFinished(x)).length
     const clock = (at: number) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
     const officeDay = duty.find((d: any) => d.kind === 'office')
     const taskLine = theirs.length === 0 ? 'No tasks today' : openTasks === 0 ? `${theirs.length} tasks · all done` : `${openTasks} of ${theirs.length} tasks open`

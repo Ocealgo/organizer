@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo, noOneOnDuty } from './fixtures/seed'
+import { reportsTo, noOneOnDuty, task, dayFromToday } from './fixtures/seed'
 
 /**
  * Office staff start and end their day on the work screen. It is the same
@@ -9,7 +9,7 @@ import { reportsTo, noOneOnDuty } from './fixtures/seed'
 
 test.beforeEach(async () => { await noOneOnDuty() })
 
-test('an office worker starts and ends the day', async ({ page, loginAs }) => {
+test('an office worker starts the day, and ends it with a note of what they got done', async ({ page, loginAs }) => {
   await loginAs('staff')
   const card = page.getByTestId('office-day')
   await expect(card).toContainText('Start your day')
@@ -17,8 +17,57 @@ test('an office worker starts and ends the day', async ({ page, loginAs }) => {
   await expect(card).toContainText('On since')
 
   await card.getByRole('button', { name: 'End day' }).click()
-  await page.getByRole('button', { name: 'End day', exact: true }).last().click()
+  const sheet = page.getByTestId('end-day-sheet')
+  const end = sheet.getByRole('button', { name: 'End day' })
+  // The note is what ends the day: without it the button stays off.
+  await expect(end).toBeDisabled()
+  await sheet.getByLabel('What did you get done today').fill('Called two label printers for quotes')
+  await end.click()
   await expect(card).toContainText('Day done')
+  await expect(page.getByTestId('office-day-note')).toContainText('Called two label printers for quotes')
+
+  // Corrected the same day.
+  await card.getByRole('button', { name: 'Edit note' }).click()
+  await sheet.getByLabel('What did you get done today').fill('Called two label printers; Ravi chose one')
+  await sheet.getByRole('button', { name: 'Save note' }).click()
+  await expect(page.getByTestId('office-day-note')).toContainText('Ravi chose one')
+})
+
+test('a blocker reaches their manager, and the note and logged work show in Monitor office staff', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  await task('staff', 'staff', dayFromToday(0), 'Write the brochure copy')
+  await loginAs('staff')
+
+  const card = page.getByTestId('office-day')
+  await card.getByRole('button', { name: 'Start day' }).click()
+  await card.getByRole('button', { name: 'End day' }).click()
+  const sheet = page.getByTestId('end-day-sheet')
+  await sheet.getByLabel('What did you get done today').fill('Vendor meeting, then brochure research')
+  // Something done that was never a task, logged with the day.
+  const logs = sheet.getByTestId('end-day-logs')
+  await logs.getByLabel("Work that wasn't a task").fill('Meeting with the packaging vendor')
+  await logs.getByRole('button', { name: '1h', exact: true }).click()
+  await logs.getByRole('button', { name: 'Add another' }).click()
+  await expect(logs).toContainText('Meeting with the packaging vendor · 1h')
+  await sheet.getByLabel('Anything blocking you').fill('Waiting on label proofs from the printer')
+  await sheet.getByRole('button', { name: 'End day' }).click()
+  const today = page.getByTestId('today-tasks')
+  await expect(today).toContainText('Meeting with the packaging vendor')
+  await expect(today).toContainText('Logged · 1h')
+  await expect(today).toContainText('1h logged')
+  // Logging lives in the end of the day now, not as a button of its own.
+  await expect(page.getByRole('button', { name: 'Log what I did' })).toHaveCount(0)
+  await expect(page.getByTestId('office-day-note')).toContainText('Blocked: Waiting on label proofs')
+
+  const mgr = await asAlso('manager')
+  await mgr.getByRole('button', { name: /^Notifications/ }).click()
+  await expect(mgr.getByText('Sana Staff is blocked: Waiting on label proofs from the printer')).toBeVisible()
+  await mgr.goto('/?go=office')
+  const row = mgr.getByTestId('office-row-e2e_staff')
+  await expect(row.getByTestId('office-logged')).toHaveText('1 · 1h')
+  await expect(row.getByTestId('office-notes')).toHaveText('⚠ Blocked')
+  await expect(mgr.getByTestId('office-note-e2e_staff')).toContainText('Vendor meeting, then brochure research')
+  await expect(mgr.getByTestId('office-note-e2e_staff')).toContainText('Blocked: Waiting on label proofs')
 })
 
 test('their manager sees them in, and Field staff see nothing new', async ({ page, loginAs, asAlso }) => {

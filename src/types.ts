@@ -1039,6 +1039,16 @@ export interface DutySession {
    */
   kind?: 'field' | 'office'
 
+  /**
+   * Office days only: what they got done besides their tasks, written when
+   * they end the day (required then). Absent on a day the system closed.
+   */
+  endNote?: string
+  /** Office days only: anything in their way. Their manager is told. */
+  blockers?: string
+  /** When the note was last changed after the day ended. */
+  noteEditedAt?: number
+
   routeId?: string
   routeName?: string
 
@@ -2041,7 +2051,12 @@ export interface ManagerActivityAudit {
  * field app already tracks their day), and the rules refuse one for them.
  * A task comes from a monthly plan (planId) or is added by hand.
  */
-export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done'
+/**
+ * `done` is the worker saying it is finished; `closed` is their manager (or an
+ * admin) accepting it. Both count as finished everywhere (see isFinished), so
+ * nothing waits on a manager being around to close.
+ */
+export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'closed'
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
 
 export interface Task {
@@ -2050,6 +2065,12 @@ export interface Task {
   notes?: string
   /** The day it shows up on, YYYY-MM-DD. */
   date: string
+  /**
+   * When it has to be finished by, YYYY-MM-DD, if whoever set it said so.
+   * Optional; without it the day it shows up on is the deadline. Late and
+   * overdue are judged against this (see dueOf).
+   */
+  targetDate?: string
   status: TaskStatus
   priority: TaskPriority
   assigneeUid: string; assigneeName: string
@@ -2060,6 +2081,14 @@ export interface Task {
    * manager only ever sees their own team's work.
    */
   viewerUids: string[]
+  /**
+   * Work written down after it was done ("Log what I did"): created as done,
+   * by and for the same person. Counted with the rest, but separable from
+   * planned and assigned work.
+   */
+  logged?: boolean
+  /** Time it took, in minutes. Only on logged work, and optional there. */
+  minutes?: number
   /** Set when the task was created by approving a monthly plan. */
   planId?: string
   /** Which line of that plan it counts toward. */
@@ -2067,7 +2096,15 @@ export interface Task {
   commentCount: number
   createdAt: number
   updatedAt?: number
-  completedAt?: number
+  /** When it was last marked Done. Kept when it is closed. */
+  completedAt?: number | null
+  /** Closing: when, and by whom (their manager, or an admin). */
+  closedAt?: number | null
+  closedByUid?: string | null
+  closedByName?: string | null
+  /** How many times a closer sent it back, and what they said last time. */
+  reopenCount?: number
+  lastReopenNote?: string
 }
 
 export interface TaskComment {
@@ -2090,7 +2127,7 @@ export interface TaskLink {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'closed' | 'reopened'
   from?: string
   to?: string
   by: string; byName: string

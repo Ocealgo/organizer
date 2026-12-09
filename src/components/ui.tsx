@@ -353,8 +353,14 @@ export function inputStyle(t: ReturnType<typeof useTheme>['t'], opts?: { missing
 /** Label above, optional hint below the label, error below the control.
  *  Colour goes only to the error and to a required field still left empty —
  *  `required` and `missing` work as they do on Eyebrow. */
-export function Field({ label, hint, error, required, missing, children }: {
+export function Field({ label, hint, note, error, required, missing, children }: {
   label: string; hint?: string; error?: string
+  /**
+   * Help shown under the input rather than between label and input. Use it
+   * for a field that sits beside others in a row: a hint above would push
+   * this input lower than its neighbours'.
+   */
+  note?: string
   required?: boolean; missing?: boolean
   children: ReactNode
 }) {
@@ -371,7 +377,25 @@ export function Field({ label, hint, error, required, missing, children }: {
       </div>
       {hint && <div style={{ fontSize: 12, color: t.text3, marginBottom: 7 }}>{hint}</div>}
       {children}
+      {note && <div style={{ fontSize: 12, color: t.text3, marginTop: 6 }}>{note}</div>}
       {error && <div style={{ fontSize: 12, color: t.warn, marginTop: 6 }}>{error}</div>}
+    </div>
+  )
+}
+
+/**
+ * A form in a box of its own, titled, so it is plain which piece of the screen
+ * the inputs belong to. The same card the field app's Today's expenses uses.
+ */
+export function FormBox({ title, sub, children, testId }: {
+  title: string; sub?: string; children: ReactNode; testId?: string
+}) {
+  const { t } = useTheme()
+  return (
+    <div data-testid={testId} style={{ border: `0.5px solid ${t.border2}`, borderRadius: 6, padding: '14px 16px' }}>
+      <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>{title}</div>
+      {sub && <div style={{ fontSize: 13, color: t.text3, marginTop: 4, lineHeight: 1.5 }}>{sub}</div>}
+      <div style={{ marginTop: 14 }}>{children}</div>
     </div>
   )
 }

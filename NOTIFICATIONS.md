@@ -86,7 +86,9 @@ alert below, as before.
 |---|---|---|---|
 | `team_changed` | *Ravi now reports to you* | the new manager | an admin sets somebody's "Reports to" in Team — `UserManagement.tsx` |
 | `task_assigned` | *Manoj gave you a task for 2026-12-05: Design the Diwali poster* | the assignee (not when you set your own) | a task is created or reassigned — `src/data/tasks.ts` |
-| `task_status` | *Divya moved "Diwali poster" to In review* | whoever set the task | the assignee moves it to In review, Blocked or Done |
+| `task_status` | *Divya moved "Diwali poster" to In review* | whoever set the task, when that is not the person it is for | the person it is for moves it to In review or Blocked. Not on Done: the To close count on the dashboard shows finished work instead — `moveTask` in `src/data/tasks.ts` |
+| `task_closed` | *Manoj approved "Diwali poster"* | the person it is for (not when an admin closes their own) | their manager or an admin moves it from Done to Closed, one at a time or with Close all shown — `closeTask` / `closeTasks` |
+| `task_reopened` | *Manoj reopened "Diwali poster": the gold is too dark* | the person it is for | their manager or an admin sends Done or Closed work back to In progress, with a note — `reopenTask` |
 | `task_comment` | *Manoj on "Diwali poster": use the gold palette* | the assignee and whoever set it, except the writer | a comment is posted |
 
 Task alerts carry `url: "/?go=tasks&task=<id>"`; the work screen and the dashboard open that task.
@@ -96,6 +98,7 @@ Task alerts carry `url: "/?go=tasks&task=<id>"`; the work screen and the dashboa
 | `plan_approved` | *Manoj approved your December 2026 plan · 46 tasks are on your days* | the worker | approval, which also creates the tasks |
 | `month_submitted` | *Divya submitted their December 2026 for review* | their manager + admins | the worker submits the month |
 | `month_closed` | *Manoj closed your December 2026: 40 of 46 tasks done* | the worker | the reviewer closes the month (counts frozen) |
+| `day_blocked` | *Sana Staff is blocked: waiting on the printer for label proofs* | their manager (admins if they have none) | an office worker writes a blocker when ending their day, or adds one to that day's note — `src/pages/staff/OfficeDay.tsx` |
 
 Plan alerts link to `/?go=plan` (the worker's plan) or `/?go=plans` (Team plans).
 

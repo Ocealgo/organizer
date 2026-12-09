@@ -11,6 +11,7 @@ import TasksTab from '../tasks/TasksTab'
 import { useTasks, moveTask, STATUS_LABEL, PRIORITY_LABEL } from '../../data/tasks'
 import { useTeam } from '../../data/team'
 import TaskForm from '../tasks/TaskForm'
+import { minutesLabel, isFinished, isOverdue } from '../../data/tasks'
 import OfficeDay from './OfficeDay'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
@@ -85,9 +86,10 @@ export default function WorkView({ primary }: {
     appUser.managerName ? `Reports to ${appUser.managerName}` : 'No manager assigned yet',
   ].filter(Boolean).join(' · ')
   const mine = todays.filter(x => x.assigneeUid === appUser.uid)
-    .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || a.createdAt - b.createdAt)
-  const done = mine.filter(x => x.status === 'done').length
+    .sort((a, b) => Number(isFinished(a)) - Number(isFinished(b)) || a.createdAt - b.createdAt)
+  const done = mine.filter(isFinished).length
   const open = mine.length - done
+  const loggedMins = mine.reduce((n, x) => n + (x.logged ? x.minutes ?? 0 : 0), 0)
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
@@ -103,8 +105,10 @@ export default function WorkView({ primary }: {
                   Today's tasks · {mine.length}
                   <span style={{ fontWeight: 400, color: t.text3 }}>
                     {mine.length ? (open === 0 ? ' · all done' : ` · ${open} to do`) : ''}
+                    {loggedMins ? ` · ${minutesLabel(loggedMins)} logged` : ''}
                   </span>
                 </span>
+                {/* Work that was never a task is logged when ending the day. */}
                 <GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'Add a task'}</GhostButton>
               </div>
               {adding && (
@@ -119,13 +123,14 @@ export default function WorkView({ primary }: {
               ) : (
                 <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
                   {mine.map(x => {
-                    const isDone = x.status === 'done'
+                    const isDone = isFinished(x)
+                    const isClosed = x.status === 'closed'
                     return (
                       <div key={x.id} data-testid={`today-${x.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10,
                         borderTop: `0.5px solid ${t.border}`, minHeight: 48 }}>
-                        {/* Only the owner moves a task: a tick box on your own, a
-                            plain mark on one someone else set for you. */}
-                        {x.reporterUid === appUser.uid ? (
+                        {/* The person a task is for ticks it Done, whoever set it.
+                            Once their manager has closed it, the mark stays put. */}
+                        {!isClosed ? (
                           <button type="button" className="oc-action" aria-pressed={isDone}
                             aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
                             onClick={() => moveTask(appUser, x, isDone ? 'todo' : 'done')}
@@ -135,7 +140,7 @@ export default function WorkView({ primary }: {
                             {isDone ? '✓' : ''}
                           </button>
                         ) : (
-                          <span aria-hidden title={`Set by ${x.reporterName}; they move it`}
+                          <span aria-label={`"${x.title}" is approved`} title={`Approved by ${x.closedByName ?? 'your manager'}`}
                             style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: 'inline-flex', alignItems: 'center',
                               justifyContent: 'center', border: `0.5px dashed ${t.border2}`, color: t.text3, fontSize: 13,
                               background: isDone ? t.tint : 'transparent' }}>
@@ -147,7 +152,11 @@ export default function WorkView({ primary }: {
                           <span style={{ display: 'block', fontSize: 14, color: isDone ? t.text3 : t.text,
                             textDecoration: isDone ? 'line-through' : 'none' }}>{x.title}</span>
                           <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
-                            {[x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
+                            {[x.logged ? `Logged${x.minutes ? ` · ${minutesLabel(x.minutes)}` : ''}` : '',
+                              isClosed ? `Approved by ${x.closedByName ?? 'your manager'}` : '',
+                              x.targetDate && !isDone ? `${isOverdue(x, today) ? 'overdue · ' : ''}target ${new Date(x.targetDate + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}` : '',
+                              x.reopenCount && !isDone ? `Reopened: ${x.lastReopenNote ?? ''}` : '',
+                              x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
                               x.reporterUid !== appUser.uid ? `from ${x.reporterName}` : '',
                               x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
                               x.notes ? x.notes.slice(0, 80) : ''].filter(Boolean).join(' · ') || ' '}

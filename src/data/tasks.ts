@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, getDocs, query, where, writeBatch, increment } from 'firebase/firestore'
+import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField } from 'firebase/firestore'
 import { db } from '../firebase'
 import { onSnapshot } from './live'
-import { isAdminRole, isFieldStaff } from '../auth/permissions'
+import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
 import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory } from '../types'
+import { localDateStr } from '../utils/date'
 
 /**
  * Tasks: Office work, dated to the day it shows up on.
@@ -14,9 +15,62 @@ import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory } from '../ty
  */
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
-  todo: 'To do', in_progress: 'In progress', in_review: 'In review', blocked: 'Blocked', done: 'Done',
+  todo: 'To do', in_progress: 'In progress', in_review: 'In review', blocked: 'Blocked', done: 'Done', closed: 'Closed',
 }
-export const STATUS_ORDER: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'blocked', 'done']
+export const STATUS_ORDER: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']
+/** The statuses the person a task is for moves it between. Closed is their manager's. */
+export const WORKER_STATUSES: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'blocked', 'done']
+
+/**
+ * Finished work: Done (the worker says so) or Closed (accepted). Every open,
+ * overdue and achieved count uses this, so a manager who has not got round to
+ * closing never makes somebody's work look unfinished.
+ */
+export const isFinished = (s: TaskStatus | { status: TaskStatus }) =>
+  (typeof s === 'string' ? s : s.status) === 'done' || (typeof s === 'string' ? s : s.status) === 'closed'
+
+/**
+ * May `viewer` close or reopen work done by `assignee`? Their reporting
+ * manager, or any admin. Never the person themself, unless they are an admin.
+ * Mirrors mayCloseTask in firestore.rules.
+ */
+export function mayClose(viewer: AppUser | null | undefined, assignee: { uid: string; managerId?: string } | undefined, assigneeUid?: string): boolean {
+  if (!viewer || viewer.status !== 'approved') return false
+  if (isAdminRole(viewer)) return true
+  const uid = assignee?.uid ?? assigneeUid
+  return !!assignee && uid !== viewer.uid && assignee.managerId === viewer.uid
+}
+
+/**
+ * The words for a status, for whoever is reading. Office staff see Closed as
+ * Approved — it is their manager accepting the work — while managers, who do
+ * the closing, see Closed. The stored value is `closed` for both.
+ */
+export function statusLabelFor(viewer: { role: AppUser['role'] } | null | undefined, s: TaskStatus): string {
+  return s === 'closed' && isOfficeStaff(viewer) ? 'Approved' : STATUS_LABEL[s]
+}
+
+/** The day it must be finished by: its target date when it has one, else its day. */
+export const dueOf = (t: Pick<Task, 'date' | 'targetDate'>) => t.targetDate || t.date
+
+/** Not finished, and its due day has gone. */
+export const isOverdue = (t: Task, today: string) => !isFinished(t) && dueOf(t) < today
+
+/** Where a task came from, for the Closed view. */
+export type TaskSource = 'assigned' | 'self' | 'plan' | 'logged'
+export const SOURCE_LABEL: Record<TaskSource, string> = {
+  assigned: 'Assigned', self: 'Self-made', plan: 'Monthly plan', logged: 'Logged',
+}
+export function sourceOf(t: Task): TaskSource {
+  if (t.logged) return 'logged'
+  if (t.planId) return 'plan'
+  return t.reporterUid === t.assigneeUid ? 'self' : 'assigned'
+}
+
+/** The day it was marked Done, YYYY-MM-DD (local), or null. */
+export const doneDay = (t: Task) => t.completedAt ? localDateStr(new Date(t.completedAt)) : null
+/** Finished on or before its due day (target date, or its planned day). */
+export const onTime = (t: Task) => { const d = doneDay(t); return !!d && d <= dueOf(t) }
 export const PRIORITY_LABEL: Record<TaskPriority, string> = {
   low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent',
 }
@@ -42,7 +96,7 @@ function alertTo(batch: ReturnType<typeof writeBatch>, toUid: string, type: stri
 }
 
 export async function createTask(by: AppUser, assignee: AppUser, f: {
-  title: string; date: string; priority: TaskPriority; notes?: string
+  title: string; date: string; priority: TaskPriority; notes?: string; targetDate?: string
 }): Promise<string> {
   const ref = doc(collection(db, 'tasks'))
   const now = Date.now()
@@ -50,6 +104,7 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   const task: Omit<Task, 'id'> = {
     title: f.title.trim(), date: f.date, status: 'todo', priority: f.priority,
     ...(f.notes?.trim() ? { notes: f.notes.trim() } : {}),
+    ...(f.targetDate ? { targetDate: f.targetDate } : {}),
     assigneeUid: assignee.uid, assigneeName: assignee.name,
     reporterUid: by.uid, reporterName: by.name,
     viewerUids: viewersFor(assignee, by.uid),
@@ -64,8 +119,53 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   return ref.id
 }
 
+/**
+ * "Log what I did": something already done, written down so the day shows it.
+ *
+ * A task created as done, for and by the same person, marked `logged` so a
+ * manager can tell it from planned or assigned work. The link, when there is
+ * one, goes on in the same batch.
+ */
+export async function logWork(by: AppUser, f: {
+  title: string; date: string; minutes?: number; url?: string
+}): Promise<string> {
+  const ref = doc(collection(db, 'tasks'))
+  const now = Date.now()
+  const batch = writeBatch(db)
+  const task: Omit<Task, 'id'> = {
+    title: f.title.trim(), date: f.date, status: 'done', priority: 'medium',
+    logged: true,
+    ...(f.minutes && f.minutes > 0 ? { minutes: Math.round(f.minutes) } : {}),
+    assigneeUid: by.uid, assigneeName: by.name,
+    reporterUid: by.uid, reporterName: by.name,
+    viewerUids: viewersFor(by, by.uid),
+    commentCount: 0, createdAt: now, completedAt: now,
+  }
+  batch.set(ref, task)
+  historyLine(batch, ref.id, { action: 'created', to: by.name, by: by.uid, byName: by.name, at: now })
+  if (f.url?.trim()) {
+    batch.set(doc(collection(db, 'tasks', ref.id, 'links')), {
+      url: f.url.trim(), byUid: by.uid, byName: by.name, at: now,
+    })
+  }
+  await batch.commit()
+  return ref.id
+}
+
+/** "1h 30m", "45m". */
+export function minutesLabel(m: number): string {
+  const h = Math.floor(m / 60), r = Math.round(m % 60)
+  return h ? `${h}h${r ? ` ${String(r).padStart(2, '0')}m` : ''}` : `${r}m`
+}
+
+/**
+ * The person a task is for moves it between To do, In progress, In review,
+ * Blocked and Done. Whoever set it hears when it goes to In review or Blocked
+ * (the two that ask something of them); not on Done, which the To close count
+ * already shows, so a manager is not told about every finished task.
+ */
 export async function moveTask(by: AppUser, t: Task, status: TaskStatus) {
-  if (t.status === status) return
+  if (t.status === status || status === 'closed' || t.status === 'closed') return
   const now = Date.now()
   const batch = writeBatch(db)
   batch.update(doc(db, 'tasks', t.id!), {
@@ -73,17 +173,74 @@ export async function moveTask(by: AppUser, t: Task, status: TaskStatus) {
     completedAt: status === 'done' ? now : null,
   })
   historyLine(batch, t.id!, { action: 'status', from: t.status, to: status, by: by.uid, byName: by.name, at: now })
-  // Only the owner moves a task; tell the person it is for.
-  if (t.assigneeUid !== by.uid) {
-    alertTo(batch, t.assigneeUid, 'task_status', `${by.name} moved "${t.title}" to ${STATUS_LABEL[status]}`, t.id!)
+  if (t.reporterUid !== by.uid && (status === 'in_review' || status === 'blocked')) {
+    alertTo(batch, t.reporterUid, 'task_status', `${by.name} moved "${t.title}" to ${STATUS_LABEL[status]}`, t.id!)
   }
   await batch.commit()
 }
 
-export async function editTask(by: AppUser, t: Task, patch: Partial<Pick<Task, 'title' | 'date' | 'priority' | 'notes'>>) {
+function closeInto(batch: ReturnType<typeof writeBatch>, by: AppUser, t: Task, now: number) {
+  batch.update(doc(db, 'tasks', t.id!), {
+    status: 'closed', closedAt: now, closedByUid: by.uid, closedByName: by.name, updatedAt: now,
+  })
+  historyLine(batch, t.id!, { action: 'closed', from: 'done', to: 'closed', by: by.uid, byName: by.name, at: now })
+  if (t.assigneeUid !== by.uid) {
+    // Told to the person who did it, in their words: their manager approved it.
+    alertTo(batch, t.assigneeUid, 'task_closed', `${by.name} approved "${t.title}"`, t.id!)
+  }
+}
+
+/** Accept finished work: Done to Closed. Its manager or an admin. */
+export async function closeTask(by: AppUser, t: Task) {
+  if (t.status !== 'done') return
+  const batch = writeBatch(db)
+  closeInto(batch, by, t, Date.now())
+  await batch.commit()
+}
+
+/**
+ * Close many at once ("Close all shown"). Three writes per task, so batches of
+ * 150 stay under Firestore's 500. Returns how many were closed.
+ */
+export async function closeTasks(by: AppUser, ts: Task[]): Promise<number> {
+  const todo = ts.filter(x => x.status === 'done')
+  for (let i = 0; i < todo.length; i += 150) {
+    const batch = writeBatch(db)
+    const now = Date.now()
+    todo.slice(i, i + 150).forEach(x => closeInto(batch, by, x, now))
+    await batch.commit()
+  }
+  return todo.length
+}
+
+/**
+ * Send Done or Closed work back to In progress, saying why. Counted on the
+ * task. The closing stamp goes, since it is not closed any more; so does the
+ * Done time, which is set again when it is next marked Done.
+ */
+export async function reopenTask(by: AppUser, t: Task, note: string) {
+  const why = note.trim().slice(0, 500)
+  if (!why || (t.status !== 'done' && t.status !== 'closed')) return
   const now = Date.now()
   const batch = writeBatch(db)
-  batch.update(doc(db, 'tasks', t.id!), { ...patch, updatedAt: now })
+  batch.update(doc(db, 'tasks', t.id!), {
+    status: 'in_progress', reopenCount: (t.reopenCount ?? 0) + 1, lastReopenNote: why,
+    completedAt: null, closedAt: null, closedByUid: null, closedByName: null, updatedAt: now,
+  })
+  historyLine(batch, t.id!, { action: 'reopened', from: t.status, to: why, by: by.uid, byName: by.name, at: now })
+  if (t.assigneeUid !== by.uid) {
+    alertTo(batch, t.assigneeUid, 'task_reopened', `${by.name} reopened "${t.title}": ${why.slice(0, 160)}`, t.id!)
+  }
+  await batch.commit()
+}
+
+export async function editTask(by: AppUser, t: Task, patch: Partial<Pick<Task, 'title' | 'date' | 'priority' | 'notes'>> & { targetDate?: string | null }) {
+  const now = Date.now()
+  const batch = writeBatch(db)
+  // An emptied target date is removed, not stored blank.
+  const write: Record<string, unknown> = { ...patch, updatedAt: now }
+  if ('targetDate' in patch && !patch.targetDate) write.targetDate = deleteField()
+  batch.update(doc(db, 'tasks', t.id!), write)
   const what = Object.keys(patch).join(', ')
   historyLine(batch, t.id!, { action: 'edited', to: what, by: by.uid, byName: by.name, at: now })
   await batch.commit()
@@ -136,6 +293,56 @@ export function useTasks(viewer: AppUser | null | undefined, from: string, to: s
       : query(base, where('viewerUids', 'array-contains', viewer.uid), where('date', '>=', from), where('date', '<=', to))
     return onSnapshot(q, snap => {
       setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)))
+      setLoaded(true)
+    })
+  }, [viewer?.uid, admin, from, to])
+  return { tasks, loaded }
+}
+
+/**
+ * Every task with one status, whatever its day: Done ones for the To close
+ * list. Admins read them all; anyone else, the ones they are on.
+ */
+export function useTasksWithStatus(viewer: AppUser | null | undefined, status: TaskStatus) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const admin = isAdminRole(viewer)
+  useEffect(() => {
+    if (!viewer) return
+    setLoaded(false)
+    const base = collection(db, 'tasks')
+    const q = admin
+      ? query(base, where('status', '==', status))
+      : query(base, where('viewerUids', 'array-contains', viewer.uid), where('status', '==', status))
+    return onSnapshot(q, snap => {
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)))
+      setLoaded(true)
+    })
+  }, [viewer?.uid, admin, status])
+  return { tasks, loaded }
+}
+
+/**
+ * Tasks closed between two days (inclusive, local), whatever day they were
+ * planned for: the Closed view and its totals.
+ */
+export function useClosedTasks(viewer: AppUser | null | undefined, from: string, to: string) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const admin = isAdminRole(viewer)
+  useEffect(() => {
+    if (!viewer) return
+    setLoaded(false)
+    const start = new Date(from + 'T00:00:00').getTime()
+    const end = new Date(to + 'T00:00:00').getTime() + 86400000 - 1
+    const base = collection(db, 'tasks')
+    const q = admin
+      ? query(base, where('closedAt', '>=', start), where('closedAt', '<=', end), orderBy('closedAt'))
+      : query(base, where('viewerUids', 'array-contains', viewer.uid),
+          where('closedAt', '>=', start), where('closedAt', '<=', end), orderBy('closedAt'))
+    return onSnapshot(q, snap => {
+      // closedAt is cleared on reopen, so anything here is closed now.
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => x.status === 'closed'))
       setLoaded(true)
     })
   }, [viewer?.uid, admin, from, to])

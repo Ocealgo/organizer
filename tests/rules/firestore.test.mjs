@@ -1793,12 +1793,26 @@ describe('tasks', () => {
   })
 
   // ── changing ──
-  it('only the owner CAN move it; the person it is for CANNOT move or rewrite it', async () => {
+  it('the person it is for CAN move it, whoever set it; they CANNOT rewrite it', async () => {
     await seedTask('t1', task(O1, U.mgr))
-    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
-    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', completedAt: 3, updatedAt: 3 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'todo', completedAt: null, updatedAt: 4 }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { title: 'Something easier' }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { date: '2026-12-31' }))
+  })
+
+  it('whoever set it CANNOT move it when it is somebody else\'s, only edit it', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { status: 'in_progress', updatedAt: 2 }))
+    // Nor sneak a move in with an edit.
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { title: 'Poster', status: 'done', completedAt: 2 }))
+  })
+
+  it('Done CANNOT be marked without when, and nothing else CAN carry a Done time', async () => {
+    await seedTask('t1', task(O1, O1))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_review', completedAt: 2, updatedAt: 2 }))
   })
 
   it('whoever set it CAN edit it; another manager CANNOT', async () => {
@@ -1815,6 +1829,94 @@ describe('tasks', () => {
     // to unassigned staff: fine
     await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'),
       { assigneeUid: O3, assigneeName: O3, viewerUids: viewers(O3, U.mgr) }))
+  })
+
+  // ── target date ──
+  it('a task CAN carry a target date on or after its day, and only whoever set it CAN change it', async () => {
+    await assertSucceeds(put(O1, 't1', task(O1, O1, { targetDate: '2026-12-09' })))
+    await assertFails(put(O1, 't2', task(O1, O1, { targetDate: '2026-12-01' })))
+    await assertFails(put(O1, 't3', task(O1, O1, { targetDate: 'next week' })))
+    await seedTask('t4', task(O1, U.mgr))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't4'), { targetDate: '2026-12-10', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't4'), { targetDate: '2026-12-20', updatedAt: 3 }))
+  })
+
+  // ── closing and reopening ──
+  const close = (by) => ({ status: 'closed', closedAt: 5, closedByUid: by, closedByName: by, updatedAt: 5 })
+  const reopen = (count, note = 'The colours are off') => ({
+    status: 'in_progress', reopenCount: count, lastReopenNote: note,
+    completedAt: null, closedAt: null, closedByUid: null, closedByName: null, updatedAt: 6,
+  })
+  const doneTask = (assignee, reporter, over = {}) => task(assignee, reporter, { status: 'done', completedAt: 4, ...over })
+
+  it('the assignee\'s own manager CAN close Done work; another manager CANNOT', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'tasks', 't1'), close(U.mgrPlus)))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), close(U.mgr)))
+  })
+
+  it('an admin and a super admin CAN close anyone\'s Done work', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await seedTask('t2', doneTask(O3, O3))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), close(U.admin)))
+    await assertSucceeds(updateDoc(doc(asUser(U.sa), 'tasks', 't2'), close(U.sa)))
+  })
+
+  it('the assignee CANNOT close their own work, nor can whoever set it unless they close it', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), close(O1)))
+    // Staff nobody manages: only an admin closes theirs.
+    await seedTask('t2', doneTask(O3, U.mgr, { viewerUids: viewers(O3, U.mgr) }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't2'), close(U.mgr)))
+  })
+
+  it('an admin CAN close their own task; a manager CANNOT close their own', async () => {
+    await seedTask('t1', { ...doneTask(U.admin, U.admin), viewerUids: [U.admin] })
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), close(U.admin)))
+    await seedTask('t2', { ...doneTask(U.mgr, U.mgr), viewerUids: [U.mgr] })
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't2'), close(U.mgr)))
+  })
+
+  it('only Done work CAN be closed, and the closer CANNOT stamp somebody else\'s name', async () => {
+    await seedTask('t1', task(O1, O1, { status: 'in_review' }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), close(U.mgr)))
+    await seedTask('t2', doneTask(O1, O1))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't2'), close(U.admin)))
+  })
+
+  it('a task CANNOT be made already closed', async () => {
+    await assertFails(put(O1, 't1', task(O1, O1, { status: 'closed' })))
+    await assertFails(put(O1, 't2', task(O1, O1, { reopenCount: 3 })))
+  })
+
+  it('a closer CAN reopen Done or Closed work with a note, and the count goes up by one', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), reopen(1)))
+    await seedTask('t2', doneTask(O1, O1, { status: 'closed', closedAt: 5, closedByUid: U.mgr, closedByName: U.mgr, reopenCount: 1 }))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'tasks', 't2'), reopen(2)))
+  })
+
+  it('a reopen CANNOT skip the note, fake the count, or come from the assignee or another manager', async () => {
+    await seedTask('t1', doneTask(O1, O1))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), reopen(1, '')))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), reopen(0)))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), reopen(5)))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), reopen(1)))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'tasks', 't1'), reopen(1)))
+  })
+
+  it('a closed task is read-only: no move, no edit; comments and links still CAN be added', async () => {
+    await seedTask('t1', doneTask(O1, U.mgr, { status: 'closed', closedAt: 5, closedByUid: U.mgr, closedByName: U.mgr }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'todo', completedAt: null, updatedAt: 6 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { title: 'Changed after closing', updatedAt: 6 }))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 't1', 'comments', 'c1'), { text: 'Thanks', byUid: O1, byName: O1, at: 6 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { commentCount: 1, updatedAt: 6 }))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 't1', 'links', 'l1'), { url: 'https://x.test', byUid: O1, byName: O1, at: 6 }))
+  })
+
+  it('the assignee CANNOT move a closed task back to Done or anywhere else', async () => {
+    await seedTask('t1', doneTask(O1, O1, { status: 'closed', closedAt: 5, closedByUid: U.mgr, closedByName: U.mgr }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', completedAt: 7, updatedAt: 7 }))
   })
 
   // ── comments and history ──
@@ -1973,9 +2075,37 @@ describe('office day', () => {
     odometerStatus: 'no_vehicle', odometerIssueNote: 'Office day', ...over,
   })
 
-  it('an Office worker CAN start their day with no meter reading, and end it', async () => {
+  it('an Office worker CAN start their day with no meter reading, and end it with a note', async () => {
     await assertSucceeds(setDoc(doc(asUser(O), 'duty_sessions', 'd1'), day(O)))
-    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed' }))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'),
+      { endAt: 2, status: 'closed', endNote: 'Calls with two printers', blockers: '' }))
+  })
+
+  it('an office day CANNOT be ended without a note; a field day still CAN', async () => {
+    await seed((db) => setDoc(doc(db, 'duty_sessions', 'd1'), day(O)))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed' }))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed', endNote: '' }))
+    await seed((db) => setDoc(doc(db, 'duty_sessions', 'f1'), {
+      uid: U.rep, name: U.rep, date: '2026-12-07', startAt: 1, status: 'active', createdAt: 1,
+      odometerStatus: 'no_vehicle', odometerIssueNote: 'Bus',
+    }))
+    await assertSucceeds(updateDoc(doc(asUser(U.rep), 'duty_sessions', 'f1'), { endAt: 2, status: 'closed' }))
+  })
+
+  it('the note CAN be corrected for a day after ending, by its owner only, and nothing else with it', async () => {
+    const endAt = Date.now() - 60_000
+    await seed((db) => setDoc(doc(db, 'duty_sessions', 'd1'), day(O, { status: 'closed', endAt, endNote: 'First go' })))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'),
+      { endNote: 'Second go', blockers: 'Waiting on label proofs', noteEditedAt: Date.now() }))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: 'Same', endAt: endAt + 3600_000 }))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: '' }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'duty_sessions', 'd1'), { endNote: 'Manager wrote this' }))
+  })
+
+  it('the note CANNOT be changed more than a day after the day ended', async () => {
+    await seed((db) => setDoc(doc(db, 'duty_sessions', 'd1'),
+      day(O, { status: 'closed', endAt: Date.now() - 2 * 86400000, endNote: 'Old' })))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: 'Rewritten later' }))
   })
 
   it('nobody CAN start a day for somebody else', async () => {
@@ -2005,9 +2135,9 @@ describe('task ownership and links', () => {
     await assertFails(updateDoc(doc(asUser(U.admin), 'tasks', 't1'), { title: 'Admin edit' }))
   })
 
-  it('the person a task is for CANNOT move it when someone else owns it, only comment', async () => {
+  it('the person a task is for CAN move it when someone else set it, but CANNOT edit it', async () => {
     await seedTask(task(U.mgr))
-    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2, completedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', updatedAt: 2, completedAt: 2 }))
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { priority: 'urgent' }))
     await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 't1', 'comments', 'c1'), { text: 'Done, please check', byUid: O1, byName: O1, at: 2 }))
   })
@@ -2024,6 +2154,26 @@ describe('task ownership and links', () => {
     await assertSucceeds(link(U.mgr, 'https://canva.com/y', 'l2'))
     await assertFails(link(U.mgrPlus, 'https://canva.com/z', 'l3'))
     await assertFails(link(O1, 'javascript:alert(1)', 'l4'))
+  })
+
+  it('logged work CAN be your own, done, with a time; CANNOT be logged for someone else or left undone', async () => {
+    const logged = (over = {}) => task(O1, { status: 'done', logged: true, minutes: 30, completedAt: 1, ...over })
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 'lg1'), logged()))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'tasks', 'lg2'), (({ minutes, ...rest }) => rest)(logged())))
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 'lg3'), logged({ status: 'todo' })))
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 'lg4'), logged({ minutes: 721 })))
+    // A manager cannot write work into somebody's day as if they did it.
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'lg5'),
+      task(U.mgr, { status: 'done', logged: true })))
+    // Time spent belongs to logged work only.
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 'lg6'), task(O1, { minutes: 30 })))
+  })
+
+  it('a logged task CANNOT be turned into a planned one, or a planned one into logged', async () => {
+    await seedTask(task(O1, { status: 'done', logged: true }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { logged: false }))
+    await seed((db) => setDoc(doc(db, 'tasks', 't2'), task(O1)))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't2'), { logged: true }))
   })
 
   it('a link CAN be removed by whoever added it or the task owner, by nobody else', async () => {

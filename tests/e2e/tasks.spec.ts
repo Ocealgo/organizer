@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo, task, dayFromToday } from './fixtures/seed'
+import { reportsTo, task, dayFromToday, finishedTask } from './fixtures/seed'
 
 /**
  * Tasks: Office work, by the day it shows up on. Office staff, managers and
@@ -97,29 +97,32 @@ test('a manager gives their reportee a task, and it lands on their day', async (
   await expect(sana.getByText(/Manoj Manager gave you a task for .*: Diwali poster/)).toBeVisible()
 })
 
-test('the person a task is for comments; only its owner moves it, and they hear about it', async ({ page, loginAs, asAlso }) => {
+test('the person a task is for moves it, whoever set it, and whoever set it hears about In review', async ({ page, loginAs, asAlso }) => {
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Brochure redesign')
   await loginAs('staff')
-  // Manoj set it: Sana sees no tick box and no Move to, but can comment.
-  await expect(page.getByRole('button', { name: 'Mark "Brochure redesign" done' })).toHaveCount(0)
+  // Manoj set it, and Sana still ticks it and moves it.
+  await expect(page.getByRole('button', { name: 'Mark "Brochure redesign" done' })).toBeVisible()
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Brochure redesign/ }).click()
-  await expect(page.getByTestId('move-to')).toHaveCount(0)
   await page.getByPlaceholder('Write a comment').fill('Draft is in the shared folder')
   await page.getByRole('button', { name: 'Post' }).click()
+  const move = page.getByTestId('move-to')
+  // Closed is never hers to pick.
+  await expect(move.getByRole('button', { name: 'Closed', exact: true })).toHaveCount(0)
+  await move.getByRole('button', { name: 'In review', exact: true }).click()
+  await expect(page.getByTestId('task-history')).toContainText('Sana Staff moved it from To do to In review')
 
   const mgr = await asAlso('manager')
   await mgr.getByRole('button', { name: /^Notifications/ }).click()
   await expect(mgr.getByText(/Sana Staff on "Brochure redesign": Draft is in the shared folder/)).toBeVisible()
+  await expect(mgr.getByText(/Sana Staff moved "Brochure redesign" to In review/)).toBeVisible()
   await mgr.keyboard.press('Escape')
   await mgr.getByRole('button', { name: /^Tasks/ }).first().click()
   await mgr.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await mgr.getByRole('button', { name: /Brochure redesign/ }).click()
-  await mgr.getByTestId('move-to').getByRole('button', { name: 'In review', exact: true }).click()
-  await expect(mgr.getByTestId('task-history')).toContainText('Manoj Manager moved it from To do to In review')
-
-  await page.getByRole('button', { name: /^Notifications/ }).click()
-  await expect(page.getByText(/Manoj Manager moved "Brochure redesign" to In review/)).toBeVisible()
+  // Manoj set it: he edits it, but moving it is Sana's.
+  await expect(mgr.getByTestId('move-to')).toHaveCount(0)
+  await expect(mgr.getByTestId('task-detail').getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
 })
 
 test('another manager sees none of it, and cannot pick that reportee', async ({ page, loginAs }) => {
@@ -135,15 +138,15 @@ test('another manager sees none of it, and cannot pick that reportee', async ({ 
   await expect(page.getByTestId('task-form').getByText('Sana Staff')).toHaveCount(0)
 })
 
-test('only the owner edits or moves a task; the person it is for adds links', async ({ page, loginAs, asAlso }) => {
+test('only whoever set it edits it; the person it is for moves it and adds links', async ({ page, loginAs, asAlso }) => {
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Diwali carousel')
   await loginAs('staff')
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Diwali carousel/ }).click()
   const detail = page.getByTestId('task-detail')
-  // Manoj set it, so only Manoj edits or moves it; Sana comments and adds links.
+  // Manoj set it, so only Manoj edits it; Sana moves it, comments and adds links.
   await expect(detail.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
-  await expect(detail.getByTestId('move-to')).toHaveCount(0)
+  await expect(detail.getByTestId('move-to')).toBeVisible()
 
   const links = detail.getByTestId('task-links')
   await links.getByLabel('Link', { exact: true }).fill('drive.google.com/drive/folders/abc')
@@ -159,4 +162,210 @@ test('only the owner edits or moves a task; the person it is for adds links', as
   await mgr.getByRole('button', { name: /Diwali carousel/ }).click()
   await expect(mgr.getByTestId('task-detail').getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
   await expect(mgr.getByTestId('task-links').getByRole('link', { name: 'Draft slides' })).toBeVisible()
+})
+
+// ── Closing ─────────────────────────────────────────────────────────────────
+// The worker finishes (Done); their manager or an admin closes (Closed). Done
+// already counts as finished, so nothing waits on the manager.
+
+test('a manager closes their reportee\'s Done work from To close, and they are told', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  const id = await task('staff', 'manager', dayFromToday(0), 'Press release')
+  await loginAs('staff')
+  const today = page.getByTestId('today-tasks')
+  await today.getByRole('button', { name: 'Mark "Press release" done' }).click()
+  await expect(today).toContainText('all done')
+  // She cannot close her own work.
+  await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Press release/ }).click()
+  await expect(page.getByTestId('close-reopen')).toHaveCount(0)
+
+  const mgr = await asAlso('manager')
+  await expect(mgr.getByRole('button', { name: /^To close/ })).toContainText('1 waiting')
+  await mgr.getByRole('button', { name: /^To close/ }).click()
+  const row = mgr.getByTestId(`to-close-${id}`)
+  await expect(row).toContainText('Sana Staff')
+  await expect(row).toContainText('on time')
+  await row.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(mgr.getByText('All caught up')).toBeVisible()
+
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Notifications/ }).click()
+  await expect(page.getByText('Manoj Manager approved "Press release"')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.goto('/')
+  // Approved (closed): still finished, and no longer hers to untick.
+  await expect(page.getByTestId('today-tasks')).toContainText('Approved by Manoj Manager')
+  await expect(page.getByRole('button', { name: 'Mark "Press release" not done' })).toHaveCount(0)
+})
+
+test('a closer reopens work with a note; the note is required, counted, and reaches the worker', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  const id = await finishedTask('staff', 'manager', dayFromToday(0), 'Instagram carousel', { closedBy: 'manager' })
+  await loginAs('manager')
+  await page.getByRole('button', { name: /^Tasks/ }).first().click()
+  await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
+  await page.getByTestId('task-status').getByRole('button', { name: /^Closed 1/ }).click()
+  await page.getByRole('button', { name: /Instagram carousel/ }).click()
+  const box = page.getByTestId('close-reopen')
+  await box.getByRole('button', { name: 'Reopen', exact: true }).click()
+  const send = box.getByRole('button', { name: 'Reopen to In progress' })
+  await expect(send).toBeDisabled()
+  await box.getByLabel('Why is it going back').fill('The logo is the old one')
+  await send.click()
+  await expect(page.getByTestId('task-closing')).toContainText('Reopened 1 time')
+  await expect(page.getByTestId('task-history')).toContainText('Manoj Manager reopened it: “The logo is the old one”')
+
+  const sana = await asAlso('staff')
+  await sana.getByRole('button', { name: /^Notifications/ }).click()
+  await expect(sana.getByText('Manoj Manager reopened "Instagram carousel": The logo is the old one')).toBeVisible()
+  await sana.goto('/')
+  await expect(sana.getByTestId(`today-${id}`)).toContainText('In progress')
+})
+
+test('Close all shown clears the backlog in one go, and another manager has nothing to close', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  // Done on their own days, so the oldest is the one from three days back.
+  for (const n of [1, 2, 3]) await finishedTask('staff', 'staff', dayFromToday(-n), `Old task ${n}`, { doneDaysLate: 0 })
+  await loginAs('manager')
+  await page.getByRole('button', { name: /^To close/ }).click()
+  await expect(page.getByTestId('to-close')).toContainText('3 done and waiting on you, oldest first')
+  // Oldest first.
+  await expect(page.locator('[data-testid^="to-close-"]').filter({ hasText: 'Old task' }).first()).toContainText('Old task 3')
+  await page.getByRole('button', { name: 'Close all shown (3)' }).click()
+  await page.getByRole('button', { name: 'Close all', exact: true }).click()
+  await expect(page.getByText('All caught up')).toBeVisible()
+
+  const other = await asAlso('managerPlus')
+  await expect(other.getByRole('button', { name: /^To close/ })).toContainText('—')
+})
+
+test('the Closed view goes by closing date, with totals, on time or late, and a source filter', async ({ page, loginAs }) => {
+  await reportsTo('staff', 'manager')
+  await finishedTask('staff', 'manager', dayFromToday(-2), 'Late poster', { closedBy: 'manager', doneDaysLate: 1 })
+  await finishedTask('staff', 'staff', dayFromToday(0), 'Early caption', { closedBy: 'manager', doneDaysLate: -1, reopens: 1 })
+  await finishedTask('staff', 'staff', dayFromToday(0), 'Waiting newsletter')
+  await loginAs('manager')
+  await page.getByRole('button', { name: /^Tasks/ }).first().click()
+  await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
+  await page.getByTestId('task-status').getByRole('button', { name: 'Closed', exact: true }).last().click()
+  const view = page.getByTestId('closed-view')
+  await expect(view.locator('.oc-stats')).toContainText('2Closed')
+  await expect(view.locator('.oc-stats')).toContainText('1On time')
+  await expect(view.locator('.oc-stats')).toContainText('1Late')
+  await expect(view.locator('.oc-stats')).toContainText('1Waiting to close')
+  await expect(view.locator('.oc-stats')).toContainText('1Reopened')
+  const table = page.getByTestId('closed-table')
+  await expect(table.getByRole('row', { name: /Late poster/ })).toContainText('Late')
+  await expect(table.getByRole('row', { name: /Late poster/ })).toContainText('Assigned')
+  await expect(table.getByRole('row', { name: /Early caption/ })).toContainText('Self-made')
+
+  await page.getByTestId('closed-source').getByText('Any source').click()
+  await page.getByTestId('closed-source').getByText('Self-made', { exact: true }).click()
+  await expect(table.getByRole('row', { name: /Late poster/ })).toHaveCount(0)
+  await expect(table.getByRole('row', { name: /Early caption/ })).toBeVisible()
+
+  // Exports are files, from the same rows.
+  const download = page.waitForEvent('download')
+  await view.getByRole('button', { name: 'Excel' }).click()
+  expect((await download).suggestedFilename()).toMatch(/^closed-work-.*\.xlsx$/)
+})
+
+test('Monitor office staff shows closing totals per person', async ({ page, loginAs }) => {
+  await reportsTo('staff', 'manager')
+  await finishedTask('staff', 'staff', dayFromToday(0), 'Closed one', { closedBy: 'manager', reopens: 2 })
+  await finishedTask('staff', 'staff', dayFromToday(0), 'Waiting one')
+  await loginAs('manager')
+  await page.getByRole('button', { name: /^Reports/ }).first().click()
+  await page.getByRole('button', { name: /^Monitor office/ }).click()
+  const row = page.getByTestId('office-row-e2e_staff')
+  await expect(row.getByTestId('office-closed')).toHaveText('1')
+  await expect(row.getByTestId('office-waiting')).toHaveText('1')
+  await expect(row.getByTestId('office-reopened')).toHaveText('1')
+})
+
+test('a manager ticks board columns off, at least one stays, and the choice is remembered', async ({ page, loginAs }) => {
+  await task('manager', 'manager', dayFromToday(0), 'Board card')
+  await loginAs('manager')
+  await openDashboardTasks(page)
+  await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
+  for (const s of ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']) {
+    await expect(page.getByTestId(`task-col-${s}`)).toBeVisible()
+  }
+  const picker = page.getByTestId('board-columns')
+  await picker.getByText(/^To do, In progress/).click()
+  for (const name of ['In review', 'Blocked', 'Done', 'Closed', 'In progress']) {
+    await page.getByRole('checkbox', { name }).click()
+  }
+  // The last one stays on.
+  await page.getByRole('checkbox', { name: /To do/ }).click()
+  await expect(page.getByTestId('task-col-todo')).toBeVisible()
+  await expect(page.getByTestId('task-col-closed')).toHaveCount(0)
+
+  await page.reload()
+  await openDashboardTasks(page)
+  await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
+  await expect(page.getByTestId('task-col-todo')).toBeVisible()
+  await expect(page.getByTestId('task-col-done')).toHaveCount(0)
+})
+
+test('office staff see every column with no chooser, Approved for Closed, and an Overview', async ({ page, loginAs }) => {
+  await reportsTo('staff', 'manager')
+  await finishedTask('staff', 'staff', dayFromToday(0), 'Approved story', { closedBy: 'manager', doneDaysLate: 0 })
+  await loginAs('staff')
+  await openAllTasks(page)
+  await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
+  await expect(page.getByTestId('board-columns')).toHaveCount(0)
+  for (const s of ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']) {
+    await expect(page.getByTestId(`task-col-${s}`)).toBeVisible()
+  }
+  await expect(page.getByTestId('task-col-closed')).toContainText('Approved · 1')
+
+  await page.getByTestId('task-status').getByRole('button', { name: 'Overview', exact: true }).click()
+  const view = page.getByTestId('closed-view')
+  await expect(view).toContainText('By the day it was approved')
+  await expect(view.locator('.oc-stats')).toContainText('1Approved')
+  await expect(page.getByTestId('closed-table').getByRole('row', { name: /Approved story/ })).toContainText('Manoj Manager')
+})
+
+test('a task can have a target date; it shows on the day and overdue counts from it', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  // Started two days ago with a target of yesterday: overdue since yesterday.
+  await task('staff', 'manager', dayFromToday(-2), 'Late brochure', { targetDate: dayFromToday(-1) })
+  // Started two days ago with a target three days out: not overdue yet.
+  await task('staff', 'manager', dayFromToday(-2), 'Long report', { targetDate: dayFromToday(3) })
+  await loginAs('manager')
+  await openDashboardTasks(page)
+  await page.getByRole('button', { name: 'New task' }).click()
+  const form = page.getByTestId('task-form')
+  await form.getByPlaceholder('e.g. Design the Diwali poster').fill('Festival banner')
+  await form.getByLabel('Target date').fill(dayFromToday(4))
+  await page.getByRole('button', { name: 'Add task' }).click()
+  await page.getByRole('button', { name: /Festival banner/ }).click()
+  await expect(page.getByTestId('task-detail')).toContainText(`target ${pickerName(dayFromToday(4))}`)
+
+  const sana = await asAlso('staff')
+  await openAllTasks(sana)
+  await sana.getByTestId('task-period').getByRole('button', { name: 'Custom', exact: true }).click()
+  await sana.getByLabel('From').fill(dayFromToday(-3))
+  await expect(sana.getByRole('button', { name: /Late brochure/ })).toContainText('overdue since')
+  await expect(sana.getByRole('button', { name: /Long report/ })).not.toContainText('overdue')
+  await expect(sana.getByRole('button', { name: /Long report/ })).toContainText('target')
+})
+
+test('an admin picks Mine, My team or Everyone; a manager only Mine or My team', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  await task('staff', 'manager', dayFromToday(0), 'Manoj team work')
+  await loginAs('admin')
+  await openDashboardTasks(page)
+  const scope = page.getByTestId('task-scope')
+  await expect(scope.getByRole('button')).toHaveText(['Mine', 'My team', 'Everyone'])
+  // Sana reports to Manoj, not to Asha: Everyone, not My team.
+  await scope.getByRole('button', { name: 'My team', exact: true }).click()
+  await expect(page.getByText('Manoj team work')).toHaveCount(0)
+  await scope.getByRole('button', { name: 'Everyone', exact: true }).click()
+  await expect(page.getByText('Manoj team work')).toBeVisible()
+
+  const mgr = await asAlso('manager')
+  await mgr.getByRole('button', { name: /^Tasks/ }).first().click()
+  await expect(mgr.getByTestId('task-scope').getByRole('button')).toHaveText(['Mine', 'My team'])
 })

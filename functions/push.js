@@ -155,11 +155,14 @@ function titleFor(alert) {
     case 'task_assigned': return 'New task'
     case 'task_status': return 'Task updated'
     case 'task_comment': return 'New comment'
+    case 'task_closed': return 'Task approved'
+    case 'task_reopened': return 'Task sent back'
     case 'plan_submitted': return 'Plan to approve'
     case 'plan_returned': return 'Plan sent back'
     case 'plan_approved': return 'Plan approved'
     case 'month_submitted': return 'Month to close'
     case 'month_closed': return 'Month closed'
+    case 'day_blocked': return 'Someone is blocked'
     default: return 'Ocealgo'
   }
 }

@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
-import { isAdminRole, isSalesManager } from '../../auth/permissions'
-import { useTeam, canSee } from '../../data/team'
-import { useTasks, STATUS_LABEL, STATUS_ORDER, PRIORITY_LABEL } from '../../data/tasks'
+import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
+import { useTasks, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf } from '../../data/tasks'
+import { isOfficeStaff } from '../../auth/permissions'
+import ScopePicker from '../../components/ScopePicker'
+import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
+import ClosedView from './ClosedView'
 import type { Task, TaskStatus } from '../../types'
 import { PageHeader, EmptyState, GhostButton, ChipGroup, Field } from '../../components/ui'
 import DateInput from '../../components/DateInput'
@@ -14,7 +17,6 @@ import TaskDetail from './TaskDetail'
 import TaskForm from './TaskForm'
 
 type Period = 'day' | 'week' | 'month' | 'custom'
-type Scope = 'mine' | 'team'
 
 const addDays = (s: string, n: number) => {
   const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return localDateStr(d)
@@ -32,7 +34,11 @@ const dayLabel = (s: string, today: string) => {
 /**
  * Office work over any stretch of time: a day, a week or a month you pick
  * (not only the current one), or a custom range. This week by default; today
- * alone is on the work screen. Managers and admins also get their team's.
+ * alone is on the work screen. Managers get Mine and My team (direct
+ * reports); admins also Everyone.
+ *
+ * List and Board go by the day a task is planned for; Closed goes by the day
+ * it was closed. The board shows the columns this person ticked.
  *
  * `focusUid` narrows the team view to one person (opened from My team).
  */
@@ -45,7 +51,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   const { t } = useTheme()
   const team = useTeam()
   const today = localDateStr()
-  const leads = isAdminRole(appUser) || isSalesManager(appUser)
+  const scopes = scopesFor(appUser)
 
   const [period, setPeriod] = useState<Period>('week')
   const [day, setDay] = useState(today)
@@ -53,9 +59,15 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   const [month, setMonth] = useState(localMonthStr())
   const [from, setFrom] = useState(today)
   const [to, setTo] = useState(addDays(today, 6))
-  const [scope, setScope] = useState<Scope>(focusUid ? 'team' : 'mine')
+  const [scope, setScope] = useState<Scope>(focusUid ? (scopes.includes('everyone') ? 'everyone' : 'team') : 'mine')
   const [status, setStatus] = useState<TaskStatus | 'all'>('all')
-  const [view, setView] = useState<'list' | 'board'>('list')
+  const [view, setView] = useState<'list' | 'board' | 'closed'>('list')
+  const board = useBoardColumns(appUser?.uid)
+  // Office staff see every column, and Closed reads Approved; the column
+  // chooser and the closing wording are for the managers who close.
+  const office = isOfficeStaff(appUser)
+  const cols = office ? STATUS_ORDER : board.cols
+  const label = (s: TaskStatus) => statusLabelFor(appUser, s)
   const [openId, setOpenId] = useState<string | undefined>(initialTaskId)
   const [adding, setAdding] = useState(false)
 
@@ -71,14 +83,12 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
 
   const { tasks, loaded } = useTasks(appUser, range.from, range.to)
 
-  const inScope = useMemo(() => tasks.filter(x => {
-    if (!appUser) return false
-    if (scope === 'mine') return x.assigneeUid === appUser.uid
-    // Team: other people's tasks this viewer may see (a manager, only their own team).
-    if (x.assigneeUid === appUser.uid) return false
-    if (focusUid && x.assigneeUid !== focusUid) return false
-    return canSee(appUser, team.byUid.get(x.assigneeUid), x.assigneeUid)
-  }), [tasks, scope, appUser, team, focusUid])
+  /** Whose work is in view: the scope, and one person when opened for them. */
+  const wanted = useMemo(() => {
+    const test = scopeTest(appUser, team, scope)
+    return (uid: string) => (!focusUid || uid === focusUid) && test(uid)
+  }, [appUser, team, scope, focusUid])
+  const inScope = useMemo(() => tasks.filter(x => wanted(x.assigneeUid)), [tasks, wanted])
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: inScope.length }
@@ -92,7 +102,12 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   if (openId) return <TaskDetail id={openId} team={team} onBack={() => setOpenId(undefined)} />
 
   const focusName = focusUid ? team.byUid.get(focusUid)?.name : undefined
-  const overdue = (x: Task) => x.status !== 'done' && x.date < today
+  const overdue = (x: Task) => isOverdue(x, today)
+  const periodLabel = period === 'day' ? dayLabel(day, today)
+    : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
+    : period === 'month' ? new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+    : `${range.from} to ${range.to}`
+  const finished = (counts.done ?? 0) + (counts.closed ?? 0)
 
   const Row = ({ x }: { x: Task }) => (
     <button className="oc-row" data-testid={`task-${x.id}`} onClick={() => setOpenId(x.id)}
@@ -102,19 +117,21 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
         padding: '11px 0', cursor: 'pointer', minHeight: 44,
       }}>
       <span style={{ minWidth: 0 }}>
-        <span style={{ display: 'block', fontSize: 14, color: x.status === 'done' ? t.text3 : t.text,
-          textDecoration: x.status === 'done' ? 'line-through' : 'none' }}>{x.title}</span>
+        <span style={{ display: 'block', fontSize: 14, color: isFinished(x) ? t.text3 : t.text,
+          textDecoration: isFinished(x) ? 'line-through' : 'none' }}>{x.title}</span>
         <span style={{ display: 'block', fontSize: 12, color: overdue(x) ? t.warn : t.text3, marginTop: 2 }}>
           {[
-            scope === 'team' ? x.assigneeName : '',
+            scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
-            overdue(x) ? `overdue since ${dayLabel(x.date, today)}` : '',
+            x.targetDate && !isFinished(x) && !overdue(x) ? `target ${dayLabel(x.targetDate, today)}` : '',
+            overdue(x) ? `overdue since ${dayLabel(dueOf(x), today)}` : '',
             x.commentCount > 0 ? `${x.commentCount} comment${x.commentCount === 1 ? '' : 's'}` : '',
+            x.reopenCount ? `reopened ${x.reopenCount}×` : '',
           ].filter(Boolean).join(' · ') || ' '}
         </span>
       </span>
       <span style={{ fontSize: 13, color: x.status === 'blocked' ? t.warn : t.text2, whiteSpace: 'nowrap' }}>
-        {STATUS_LABEL[x.status]}
+        {label(x.status)}
       </span>
     </button>
   )
@@ -124,11 +141,9 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   return (
     <div data-testid="tasks-tab" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow={focusName ? `Tasks · ${focusName}` : 'Tasks'}
-        title={period === 'day' ? dayLabel(day, today)
-          : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
-          : period === 'month' ? new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-          : 'Tasks'}
-        subtitle={`${counts.all - (counts.done ?? 0)} open · ${counts.done ?? 0} done`}
+        title={period === 'custom' ? 'Tasks' : periodLabel}
+        subtitle={view === 'closed' ? (office ? 'Your finished and approved work' : 'Closed work, by the day it was closed')
+          : `${counts.all - finished} open · ${counts.done ?? 0} done · ${counts.closed ?? 0} ${office ? 'approved' : 'closed'}`}
         onBack={onBack}
         right={<GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
 
@@ -154,32 +169,31 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
           )}
           {period === 'custom' && (
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
-              <Field label="From"><DateInput type="date" value={from} onChange={setFrom} /></Field>
-              <Field label="To"><DateInput type="date" value={to} onChange={setTo} /></Field>
+              <Field label="From"><DateInput type="date" value={from} onChange={setFrom} ariaLabel="From" /></Field>
+              <Field label="To"><DateInput type="date" value={to} onChange={setTo} ariaLabel="To" /></Field>
             </div>
           )}
         </div>
 
-        {leads && !focusUid && (
-          <div data-testid="task-scope">
-            <ChipGroup value={scope} onChange={setScope}
-              options={[{ id: 'mine', label: 'Mine' }, { id: 'team', label: isAdminRole(appUser) ? 'Everyone' : 'My team' }]} />
-          </div>
-        )}
+        {!focusUid && <ScopePicker scopes={scopes} value={scope} onChange={setScope} testId="task-scope" />}
 
         <div data-testid="task-status" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <ChipGroup value={status} onChange={setStatus}
-            options={[{ id: 'all' as const, label: `All ${counts.all}` },
-              ...STATUS_ORDER.map(s => ({ id: s, label: `${STATUS_LABEL[s]} ${counts[s]}` }))]} />
+          {view === 'list' ? (
+            <ChipGroup value={status} onChange={setStatus}
+              options={[{ id: 'all' as const, label: `All ${counts.all}` },
+                ...STATUS_ORDER.map(s => ({ id: s, label: `${label(s)} ${counts[s]}` }))]} />
+          ) : view === 'board' && !office ? <BoardColumnPicker cols={board.cols} toggle={board.toggle} /> : <span />}
           <ChipGroup value={view} onChange={setView}
-            options={[{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }]} />
+            options={[{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }, { id: 'closed', label: office ? 'Overview' : 'Closed' }]} />
         </div>
 
-        {!loaded ? null : shown.length === 0 ? (
+        {view === 'closed' ? (
+          <ClosedView range={range} periodLabel={periodLabel} inScope={wanted} onOpen={setOpenId} approvedWords={office} />
+        ) : !loaded ? null : (view === 'list' ? shown : inScope).length === 0 ? (
           <EmptyState title={period === 'day' ? 'Nothing on this day' : 'No tasks in this range'}
             body={scope === 'mine'
-              ? 'Tasks from your approved monthly plan, and ones you or your manager add, show up here on their day.'
-              : 'Nobody on your team has tasks in this range.'} />
+              ? 'Tasks you or your manager add, and any from an approved monthly plan, show up here on their day.'
+              : scope === 'team' ? 'Nobody who reports to you has tasks in this range.' : 'Nobody has tasks in this range.'} />
         ) : view === 'list' ? (
           <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
             {Object.keys(byDay).sort().map(d => (
@@ -193,10 +207,10 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
           </div>
         ) : (
           <div className="oc-scroll-x" data-testid="task-board"
-            style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(200px, 1fr))', gap: 12 }}>
-            {STATUS_ORDER.map(s => (
-              <div key={s} style={{ background: t.tint, borderRadius: 6, padding: '10px 12px', minHeight: 120 }}>
-                <div style={{ fontSize: 12, color: t.text3, marginBottom: 4 }}>{STATUS_LABEL[s]} · {counts[s]}</div>
+            style={{ display: 'grid', gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))`, gap: 12 }}>
+            {cols.map(s => (
+              <div key={s} data-testid={`task-col-${s}`} style={{ background: t.tint, borderRadius: 6, padding: '10px 12px', minHeight: 120 }}>
+                <div style={{ fontSize: 12, color: t.text3, marginBottom: 4 }}>{label(s)} · {counts[s]}</div>
                 {inScope.filter(x => x.status === s).sort((a, b) => a.date.localeCompare(b.date)).map(x => <Row key={x.id} x={x} />)}
               </div>
             ))}

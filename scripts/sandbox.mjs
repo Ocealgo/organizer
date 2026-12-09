@@ -958,14 +958,198 @@ async function autoClosedDay() {
   })
 }
 
+/**
+ * A week in the office for Sana (staff), so Monitor office staff has days to
+ * read: start and end times, the note written at the end of each day, a
+ * blocker, a day she never ended (closed at 23:59 with no note), tasks ticked
+ * and work logged as she went. Today is left alone for you to start and end.
+ */
+async function officeWeek() {
+  const db = getFirestore()
+  const S = USERS.staff, M = USERS.manager
+  await db.doc(`users/${S.uid}`).update({ managerId: M.uid, managerName: M.name })
+  const viewerUids = [S.uid, M.uid]
+  // Oldest first.
+  const DAYS = [
+    { note: 'Planned next week\'s stories and booked the photographer.',
+      tasks: ['Plan next week\'s stories'], logs: [['Photographer booking call', 30]] },
+    { note: 'Pouch artwork done once the proofs came. Catalogue sheet caught up.',
+      tasks: ['Pouch artwork', 'Catalogue sheet catch-up'], logs: [['Meeting with the packaging vendor', 60]] },
+    { autoClosed: true, tasks: ['Update the product catalogue sheet'], logs: [] },
+    { note: 'Brochure research most of the day; collected competitor price lists from three stores.',
+      blockers: 'Waiting on label proofs from the printer — cannot finish the pouch artwork without them.',
+      tasks: ['Brochure outline'], logs: [['Visited three stores for competitor prices', 120], ['Team stand-up', 15]] },
+    { note: 'Wrote captions for the Onam posts and sent them for approval. Two calls with the label printer about the new pouch.',
+      tasks: ['Onam post captions', 'Reply to distributor emails'], logs: [['Call with the label printer', 45]] },
+  ]
+  // The last working days before today, matched to DAYS oldest to newest.
+  const dates = []
+  for (let back = 1; dates.length < DAYS.length; back++) {
+    if (!isDayOff(dayBack(back))) dates.unshift(dayBack(back))
+  }
+  for (const [i, d] of DAYS.entries()) {
+    const date = dates[i]
+    const startAt = at(date, 9, 20 + i * 3)
+    await db.doc(`duty_sessions/office_${S.uid}_${date}`).set({
+      uid: S.uid, name: S.name, date, kind: 'office', startAt, status: 'closed', createdAt: startAt,
+      odometerStatus: 'no_vehicle', odometerIssueNote: 'Office day',
+      ...(d.autoClosed
+        ? { endAt: at(date, 23, 59), autoClosed: true, autoClosedAt: at(date, 23, 59) }
+        : { endAt: at(date, 18, 10 + i * 4), endNote: d.note, blockers: d.blockers ?? '' }),
+    })
+    if (d.blockers) {
+      await db.collection('alerts').add({
+        type: 'day_blocked', message: `${S.name} is blocked: ${d.blockers.slice(0, 200)}`,
+        relatedId: `office_${S.uid}_${date}`, aboutUid: S.uid, toUid: M.uid,
+        url: '/?go=office', read: false, createdAt: at(date, 18, 15),
+      })
+    }
+    const base = { date, priority: 'medium', assigneeUid: S.uid, assigneeName: S.name,
+      reporterUid: S.uid, reporterName: S.name, viewerUids, commentCount: 0 }
+    for (const [j, title] of d.tasks.entries()) {
+      // The day she never ended also left its task open: it reads as overdue.
+      const done = !d.autoClosed
+      // Closing: Manoj has closed the first two days' work (one piece of it
+      // after sending it back once, one finished a day late); the last two
+      // days' work is Done and waiting in his To close list.
+      const closedDay = i <= 1
+      const late = i === 1 && j === 1
+      const completedAt = late ? at(dates[i + 1] ?? date, 11, 0) : at(date, 16, j)
+      await db.collection('tasks').add({ ...base, title,
+        status: !done ? 'todo' : closedDay ? 'closed' : 'done',
+        createdAt: at(date, 9, 30 + j),
+        ...(done ? { completedAt } : {}),
+        ...(done && closedDay ? { closedAt: at(dates[i + 1] ?? date, 10, j), closedByUid: M.uid, closedByName: M.name } : {}),
+        ...(done && closedDay && i === 0 ? { reopenCount: 1, lastReopenNote: 'Add the story dates to the plan before closing' } : {}),
+      })
+    }
+    for (const [j, [title, minutes]] of d.logs.entries()) {
+      await db.collection('tasks').add({ ...base, title, status: 'done', logged: true, minutes,
+        createdAt: at(date, 12 + j, 0), completedAt: at(date, 12 + j, 0) })
+    }
+  }
+}
+
+/**
+ * Divya (an office worker the sign-in screen has always listed, created here)
+ * and four weeks of office work for her and Sana, so the Office work report
+ * has a month to draw: days in with notes, tasks finished on time and late,
+ * some still overdue, most closed by Manoj and the last few days waiting on
+ * him, a few sent back, work logged as they went, and the odd blocker.
+ *
+ * Counted, not rolled: the same month comes back on every reseed. Sana's
+ * hand-written last week (officeWeek) is left as it is; her history starts
+ * before it.
+ */
+const DIVYA = {
+  uid: 'sandbox_office1', email: 'office1@ocealgo.test', phone: '9800000011',
+  name: 'Divya Office', role: 'staff', designation: 'Graphic Designer',
+}
+
+async function officeHistory() {
+  const db = getFirestore()
+  const M = USERS.manager
+  await getAuth().createUser({
+    uid: DIVYA.uid, email: DIVYA.email, password: PASSWORD, displayName: DIVYA.name,
+    phoneNumber: `+91${DIVYA.phone}`,
+  })
+  await db.doc(`users/${DIVYA.uid}`).set({
+    email: DIVYA.email, name: DIVYA.name, phone: `+91${DIVYA.phone}`, role: DIVYA.role,
+    designation: DIVYA.designation, managerId: M.uid, managerName: M.name,
+    status: 'approved', createdAt: Date.now(),
+  })
+
+  const WORK = {
+    [USERS.staff.uid]: ['Instagram story', 'Reply to distributor emails', 'Blog draft', 'Competitor price check',
+      'Newsletter section', 'Caption set for the week', 'Influencer shortlist'],
+    [DIVYA.uid]: ['Pouch label artwork', 'Story template', 'Carousel design', 'Banner resize',
+      'Brochure layout', 'Product photo retouch', 'Festival poster'],
+  }
+  const LOGS = [['Call with the printer', 30], ['Team stand-up', 15], ['Supplier visit', 90], ['Helped Ravi with a shop display', 45]]
+  const BLOCKERS = ['Waiting on product photos from the warehouse', 'Printer has not sent the proofs', 'Need approval on the new colours']
+
+  // Working days back from today, newest first.
+  const workdays = []
+  for (let back = 1; workdays.length < 30; back++) if (!isDayOff(dayBack(back))) workdays.push(dayBack(back))
+
+  const people = [
+    { u: USERS.staff, days: workdays.slice(5, 20), every: 3 },   // before her hand-made week
+    { u: DIVYA, days: workdays.slice(0, 20), every: 4 },
+  ]
+  let n = 0
+  for (const { u, days, every } of people) {
+    const viewerUids = [u.uid, M.uid]
+    const titles = WORK[u.uid]
+    for (const [k, date] of days.entries()) {
+      n++
+      const blocked = n % 7 === 0
+      const missedEnd = n % 11 === 0
+      const startAt = at(date, 9, 10 + (n % 30))
+      await db.doc(`duty_sessions/office_${u.uid}_${date}`).set({
+        uid: u.uid, name: u.name, date, kind: 'office', startAt, status: 'closed', createdAt: startAt,
+        odometerStatus: 'no_vehicle', odometerIssueNote: 'Office day',
+        ...(missedEnd
+          ? { endAt: at(date, 23, 59), autoClosed: true, autoClosedAt: at(date, 23, 59) }
+          : { endAt: at(date, 17, 50 + (n % 9)), endNote: `${titles[n % titles.length]} and the usual follow-ups.`,
+              blockers: blocked ? BLOCKERS[n % BLOCKERS.length] : '' }),
+      })
+
+      // Two or three tasks a day. The newest three days are Done and waiting
+      // on Manoj; older work is closed. One in five is late, a few are still
+      // open (overdue), and one in nine came back once before it was closed.
+      const count = 2 + (n % 2)
+      for (let j = 0; j < count; j++) {
+        const m = n * 3 + j
+        const open = k > 2 && m % 13 === 0
+        const late = !open && m % 5 === 0
+        const waiting = k <= 2
+        const reopened = !open && !waiting && m % 9 === 0
+        const doneDate = late ? (days[k - 1] ?? date) : date
+        const completedAt = at(doneDate, 16, j * 10)
+        const assigned = m % every === 0
+        await db.collection('tasks').add({
+          title: titles[m % titles.length], date, priority: m % 6 === 0 ? 'high' : 'medium',
+          assigneeUid: u.uid, assigneeName: u.name,
+          reporterUid: assigned ? M.uid : u.uid, reporterName: assigned ? M.name : u.name,
+          viewerUids, commentCount: 0, createdAt: at(date, 9, 30 + j),
+          status: open ? 'in_progress' : waiting ? 'done' : 'closed',
+          ...(open ? {} : { completedAt }),
+          ...(!open && !waiting ? {
+            closedAt: completedAt + (1 + (m % 3)) * 86400000 / 2,
+            closedByUid: M.uid, closedByName: M.name,
+          } : {}),
+          ...(reopened ? { reopenCount: 1, lastReopenNote: 'Needs one more pass before it goes out' } : {}),
+        })
+      }
+      if (n % 2 === 0) {
+        const [title, minutes] = LOGS[n % LOGS.length]
+        await db.collection('tasks').add({
+          title, date, priority: 'medium', status: 'done', logged: true, minutes,
+          assigneeUid: u.uid, assigneeName: u.name, reporterUid: u.uid, reporterName: u.name,
+          viewerUids, commentCount: 0, createdAt: at(date, 13, 0), completedAt: at(date, 13, 0),
+        })
+      }
+    }
+  }
+}
+
 async function main() {
   console.log(`\n  Rebuilding the ${PROJECT_ID} world…`)
-  await resetWorld()
-  await seedWorld()
-  await sandboxExtras()
-  await recentMonth()
-  await autoClosedDay()
-  await managerWeek()
+  // A line per step, so a slow or stuck emulator shows where it stopped.
+  const t0 = Date.now()
+  const step = async (name, fn) => {
+    process.stdout.write(`    ${name}…`)
+    await fn()
+    console.log(` ${((Date.now() - t0) / 1000).toFixed(0)}s`)
+  }
+  await step('clearing', resetWorld)
+  await step('accounts and parties', seedWorld)
+  await step('stock, products, beats, targets', sandboxExtras)
+  await step('four months of field work', recentMonth)
+  await step('a day closed by the system', autoClosedDay)
+  await step('a week of manager activity', managerWeek)
+  await step('a week in the office', officeWeek)
+  await step('four weeks of office work', officeHistory)
   await closeAdmin()
 
   console.log('\n  Signed-out and ready. Every account uses the same password.\n')
@@ -974,6 +1158,7 @@ async function main() {
   }
   console.log(`    ${'rep3'.padEnd(PAD)}  ${ARJUN.email.padEnd(24)} ${ARJUN.phone}  ${ARJUN.role}  (sandbox only)`)
   console.log(`    ${'super'.padEnd(PAD)}  ${SUPER.email.padEnd(24)} ${SUPER.phone}  ${SUPER.role}  (sandbox only)`)
+  console.log(`    ${'office1'.padEnd(PAD)}  ${DIVYA.email.padEnd(24)} ${DIVYA.phone}  ${DIVYA.role}  (sandbox only)`)
   console.log(`\n    password  ${PASSWORD}`)
   console.log('\n  Either the email or the mobile number signs them in.')
   console.log('\n  App: http://127.0.0.1:5174')
@@ -982,6 +1167,13 @@ async function main() {
   console.log('  worked: visits in different areas, orders in both products, targets for')
   console.log('  this month and last, expenses on most days. Reports, then Monitor reps:')
   console.log('  End of day, or Report for the graph.')
+  console.log('\n  Office staff: staff (Sana) reports to manager and has a week of office days —')
+  console.log('  end-of-day notes, a blocker, a day never ended, and work logged as she went.')
+  console.log('  As manager: Reports → Monitor office staff (pick Week). As staff: start the')
+  console.log('  day, "Log what I did", then End day with a note.')
+  console.log('  Closing: as manager, the To close tile has her Done work; Tasks → My team')
+  console.log('  → Closed shows what was closed this week, with Excel and PDF.')
+  console.log('  Reports → Office work report: a month of charts for Sana and Divya.')
   console.log('\n  Multi-product orders: a third product, Hand & Facial Wipes, is in stock.')
   console.log('  Sign in as rep, start the day, Log a visit → Anand Stores → Book an order,')
   console.log('  and tick Baby Wet Wipes 72s and Hand & Facial Wipes together. The last 45')
