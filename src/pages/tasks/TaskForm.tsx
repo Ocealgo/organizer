@@ -5,7 +5,7 @@ import { isAdminRole, isFieldStaff, ROLE_LABELS_PLAIN } from '../../auth/permiss
 import { canSee, type Team } from '../../data/team'
 import { createTask, PRIORITY_LABEL } from '../../data/tasks'
 import type { AppUser, TaskPriority } from '../../types'
-import { Field, GhostButton, PrimaryButton, Note, ChipGroup, inputStyle } from '../../components/ui'
+import { Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
 import { localDateStr } from '../../utils/date'
@@ -62,16 +62,18 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   }
 
   return (
+    <FormBox title="New task"
+      sub={people.length > 1 ? 'For you or someone on your team. It shows up on the day you pick.' : 'It shows up on the day you pick.'}>
     <div data-testid="task-form" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <Field label="Task">
         <input value={title} onChange={e => setTitle(e.target.value)} autoFocus
           placeholder="e.g. Design the Diwali poster" style={inputStyle(t)} />
       </Field>
-      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', alignItems: 'start' }}>
         <Field label="Day">
           <DateInput type="date" value={date} onChange={setDate} />
         </Field>
-        <Field label="Target date" hint="Optional. When it has to be finished by.">
+        <Field label="Target date (optional)" note="When it has to be finished by.">
           <DateInput type="date" value={targetDate} onChange={setTargetDate} min={date} ariaLabel="Target date" />
         </Field>
         {people.length > 1 && (
@@ -89,7 +91,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         <ChipGroup value={priority} onChange={setPriority}
           options={(['low', 'medium', 'high', 'urgent'] as TaskPriority[]).map(p => ({ id: p, label: PRIORITY_LABEL[p] }))} />
       </Field>
-      <Field label="Notes" hint="Optional.">
+      <Field label="Notes (optional)">
         <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3}
           style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit' }} />
       </Field>
@@ -99,5 +101,6 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         <GhostButton onClick={onCancel}>Cancel</GhostButton>
       </div>
     </div>
+    </FormBox>
   )
 }

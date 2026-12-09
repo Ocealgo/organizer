@@ -12,7 +12,7 @@ import {
   closeTask, reopenTask,
 } from '../../data/tasks'
 import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
-import { PageHeader, Field, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
+import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
 import { assignableFor } from './TaskForm'
@@ -176,10 +176,11 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
         )}
 
         {editing && (
+          <FormBox title="Edit task" sub="Only you can change these, as the one who set it." testId="task-edit">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <Field label="Task"><input value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} style={inputStyle(t)} /></Field>
             <Field label="Day"><DateInput type="date" value={draft.date} onChange={v => setDraft({ ...draft, date: v })} /></Field>
-            <Field label="Target date" hint="Optional. When it has to be finished by.">
+            <Field label="Target date (optional)" note="When it has to be finished by.">
               <DateInput type="date" value={draft.targetDate} min={draft.date} ariaLabel="Target date"
                 onChange={v => setDraft({ ...draft, targetDate: v })} />
             </Field>
@@ -216,6 +217,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
               <GhostButton onClick={() => setEditing(false)}>Cancel</GhostButton>
             </div>
           </div>
+          </FormBox>
         )}
 
         {error && <Note tone="warn">{error}</Note>}
