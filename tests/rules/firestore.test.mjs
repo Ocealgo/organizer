@@ -2198,10 +2198,11 @@ describe('office day', () => {
       { endAt: 2, status: 'closed', endNote: 'Calls with two printers', blockers: '' }))
   })
 
-  it('an office day CANNOT be ended without a note; a field day still CAN', async () => {
+  it('an office day CAN be ended with an empty note, but not with no note field at all; a field day still CAN', async () => {
     await seed((db) => setDoc(doc(db, 'duty_sessions', 'd1'), day(O)))
     await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed' }))
-    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed', endNote: '' }))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed', endNote: 'x'.repeat(2001) }))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed', endNote: '' }))
     await seed((db) => setDoc(doc(db, 'duty_sessions', 'f1'), {
       uid: U.rep, name: U.rep, date: '2026-12-07', startAt: 1, status: 'active', createdAt: 1,
       odometerStatus: 'no_vehicle', odometerIssueNote: 'Bus',
@@ -2215,7 +2216,8 @@ describe('office day', () => {
     await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'),
       { endNote: 'Second go', blockers: 'Waiting on label proofs', noteEditedAt: Date.now() }))
     await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: 'Same', endAt: endAt + 3600_000 }))
-    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: '' }))
+    // The note is optional, so clearing it on correction is allowed.
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: '' }))
     await assertFails(updateDoc(doc(asUser(U.mgr), 'duty_sessions', 'd1'), { endNote: 'Manager wrote this' }))
   })
 

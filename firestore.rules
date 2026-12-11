@@ -600,8 +600,12 @@ service cloud.firestore {
 
     // ── DUTY SESSIONS ───────────────────────────────────────────────────────
     function dayNoteOk(d) {
-      return d.get('endNote', '') is string
-        && d.get('endNote', '').size() > 0 && d.get('endNote', '').size() <= 2000
+      // The note is optional since the day's task actions are listed beside
+      // it, but the field is always written when a person ends the day (empty
+      // if they had nothing to add): a day closed by the nightly sweep has
+      // none, which is what still shows it was never ended.
+      return 'endNote' in d && d.endNote is string
+        && d.endNote.size() <= 2000
         && d.get('blockers', '') is string && d.get('blockers', '').size() <= 1000;
     }
 
@@ -640,7 +644,7 @@ service cloud.firestore {
         && isUnchanged('startOdometerKm')
         && isUnchanged('startOdometerPhoto')
         && isUnchanged('startOdometerPhotoFailed')
-        // An office day is ended with a note of what got done besides tasks.
+        // An office day is ended with a note field (the text is optional).
         // The nightly sweep closes forgotten days through the Admin SDK and
         // so writes none — which is what shows the day was never ended.
         && (resource.data.get('kind', 'field') != 'office'

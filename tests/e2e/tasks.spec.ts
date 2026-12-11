@@ -639,7 +639,7 @@ test('time put in can be logged against each task when ending the day', async ({
   await expect(sheet).toContainText('Brochure layout')
   await expect(sheet).toContainText('est 1h')
   await sheet.getByRole('button', { name: '2h', exact: true }).click()
-  await page.getByLabel('What did you get done today').fill('Layouts')
+  await page.getByLabel('Additional note on the day').fill('Layouts')
   await page.getByTestId('end-day-sheet').getByRole('button', { name: 'End day' }).click()
   await page.goto(`/?go=tasks&task=${id}`)
   await expect(page.getByTestId('task-time')).toContainText('Estimated 1h · 2h spent · 1h over')

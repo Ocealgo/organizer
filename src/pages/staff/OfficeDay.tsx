@@ -34,9 +34,10 @@ const span = (ms: number) => {
  * The box says so before it happens. On a half day, Start day waits for the
  * afternoon, exactly as the field punch-in does.
  *
- * Ending the day asks what they got done besides their tasks (required) and
- * whether anything is in their way (optional). Ticked tasks say only part of
- * what a day in the office was; this is the rest of it, in their words. A
+ * Ending the day shows what they did on their tasks, filled in from the
+ * tasks themselves, then takes an additional note (optional) and whether
+ * anything is in their way (optional). The list is the day; the note is
+ * anything it does not show, in their words. A
  * blocker is sent to their manager (or, with no manager, the admins). The
  * note can be corrected for the rest of that day.
  *
@@ -177,7 +178,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
   }
 
   const submit = async () => {
-    if (!session || !note.trim()) return
+    if (!session) return
     setBusy(true)
     try {
       // A line typed but not added is still meant: add it.
@@ -299,11 +300,11 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
             <DayActions date={session.date} compact />
           </div>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, color: t.text2 }}>What did you get done today, besides your tasks?</span>
+            <span style={{ fontSize: 13, color: t.text2 }}>Additional note on the day (optional)</span>
             <textarea rows={3} value={note} maxLength={NOTE_MAX} onChange={e => setNote(e.target.value)}
-              aria-label="What did you get done today"
-              placeholder="Calls, meetings, things people asked for… — required"
-              style={{ ...inputStyle(t, { missing: !note.trim() }), resize: 'vertical', lineHeight: 1.5 }} />
+              aria-label="Additional note on the day"
+              placeholder="Anything the list above does not show — calls, meetings, things people asked for…"
+              style={{ ...inputStyle(t), resize: 'vertical', lineHeight: 1.5 }} />
           </label>
           {workedOn.length > 0 && (
             <div data-testid="end-day-task-time" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -352,7 +353,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
               style={{ ...inputStyle(t), resize: 'vertical', lineHeight: 1.5 }} />
           </label>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <PrimaryButton disabled={busy || !note.trim()} onClick={submit}>
+            <PrimaryButton disabled={busy} onClick={submit}>
               {busy ? 'Saving' : sheet === 'end' ? 'End day' : 'Save note'}
             </PrimaryButton>
             <GhostButton disabled={busy} onClick={() => setSheet(null)}>Cancel</GhostButton>

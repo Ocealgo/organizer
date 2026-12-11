@@ -15,6 +15,7 @@ import { batteryPercent } from '../../device/battery'
 import { lastDutyDay } from '../../hooks/useDutySession'
 import { scheduleEndOfDayReminder, cancelEndOfDayReminder } from '../../device/notify'
 import { localDateStr, isSunday } from '../../utils/date'
+import DayActions, { DayNoteBox } from '../../components/DayActions'
 
 interface Props {
   appUser: AppUser
@@ -686,6 +687,17 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
                 Actually, I can read it
               </button>
             )}
+          </div>
+        )}
+
+        {/* A manager closing the day sees what their tasks show they did, and
+            may add a note — the same list and note as What I did. */}
+        {!isIn && meterless && (
+          <div data-testid="duty-day-summary" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <Eyebrow>From your tasks · today</Eyebrow>
+            <DayActions date={localDateStr()} compact />
+            <Eyebrow>Additional note on the day (optional)</Eyebrow>
+            <DayNoteBox date={localDateStr()} />
           </div>
         )}
 

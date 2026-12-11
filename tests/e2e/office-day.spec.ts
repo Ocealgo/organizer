@@ -19,16 +19,16 @@ test('an office worker starts the day, and ends it with a note of what they got 
   await card.getByRole('button', { name: 'End day' }).click()
   const sheet = page.getByTestId('end-day-sheet')
   const end = sheet.getByRole('button', { name: 'End day' })
-  // The note is what ends the day: without it the button stays off.
-  await expect(end).toBeDisabled()
-  await sheet.getByLabel('What did you get done today').fill('Called two label printers for quotes')
+  // The note is optional: the button is on before anything is typed.
+  await expect(end).toBeEnabled()
+  await sheet.getByLabel('Additional note on the day').fill('Called two label printers for quotes')
   await end.click()
   await expect(card).toContainText('Day done')
   await expect(page.getByTestId('office-day-note')).toContainText('Called two label printers for quotes')
 
   // Corrected the same day.
   await card.getByRole('button', { name: 'Edit note' }).click()
-  await sheet.getByLabel('What did you get done today').fill('Called two label printers; Ravi chose one')
+  await sheet.getByLabel('Additional note on the day').fill('Called two label printers; Ravi chose one')
   await sheet.getByRole('button', { name: 'Save note' }).click()
   await expect(page.getByTestId('office-day-note')).toContainText('Ravi chose one')
 })
@@ -42,7 +42,7 @@ test('a blocker reaches their manager, and the note and logged work show in Moni
   await card.getByRole('button', { name: 'Start day' }).click()
   await card.getByRole('button', { name: 'End day' }).click()
   const sheet = page.getByTestId('end-day-sheet')
-  await sheet.getByLabel('What did you get done today').fill('Vendor meeting, then brochure research')
+  await sheet.getByLabel('Additional note on the day').fill('Vendor meeting, then brochure research')
   // Something done that was never a task, logged with the day.
   const logs = sheet.getByTestId('end-day-logs')
   await logs.getByLabel("Work that wasn't a task").fill('Meeting with the packaging vendor')
