@@ -85,10 +85,14 @@ service firebase.storage {
 
     match /tasks/{taskId}/{fileId}/{name} {
       allow read: if seesTask(taskId);
-      allow create: if seesTask(taskId)
+      // `resource == null`: only where nothing is yet. Storage judges an upload
+      // over an existing file as a create, not an update, so without this
+      // anyone on the task could replace somebody else's file under its name.
+      allow create: if resource == null
+        && seesTask(taskId)
         && validTaskFile()
         && request.resource.metadata.byUid == request.auth.uid;
-      // Replaced by removing and adding again, never overwritten in place.
+      // Metadata changes. Replaced by removing and adding again, never in place.
       allow update: if false;
       allow delete: if approved()
         && (resource.metadata.byUid == request.auth.uid
