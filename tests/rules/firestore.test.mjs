@@ -2182,4 +2182,43 @@ describe('task ownership and links', () => {
     await assertFails(deleteDoc(doc(asUser(U.mgr), 'tasks', 't1', 'links', 'l1')))
     await assertSucceeds(deleteDoc(doc(asUser(O1), 'tasks', 't1', 'links', 'l1')))
   })
+
+  // The record of a file; the bytes are guarded by storage.rules, covered in
+  // tests/e2e/task-files.spec.ts against the Storage emulator.
+  const fileRec = (by, id, over = {}) => ({
+    name: 'brief.pdf', path: `tasks/t1/${id}/brief.pdf`, size: 2048, contentType: 'application/pdf',
+    byUid: by, byName: by, at: 2, ...over,
+  })
+  const putFile = (by, id, over) => setDoc(doc(asUser(by), 'tasks', 't1', 'files', id), fileRec(by, id, over))
+
+  it('anyone on the task CAN record a file; an outsider CANNOT read or add one', async () => {
+    await seedTask(task(O1))
+    await assertSucceeds(putFile(O1, 'f1'))
+    await assertSucceeds(putFile(U.mgr, 'f2'))
+    await assertFails(putFile(U.mgrPlus, 'f3'))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'tasks', 't1', 'files', 'f1')))
+    await assertFails(getDoc(doc(asUser(U.mgrPlus), 'tasks', 't1', 'files', 'f1')))
+  })
+
+  it('a file record CANNOT point anywhere but its own place, be over 15 MB, carry extra fields, or be edited', async () => {
+    await seedTask(task(O1))
+    await assertFails(putFile(O1, 'f1', { path: 'tasks/t2/f1/brief.pdf' }))
+    await assertFails(putFile(O1, 'f1', { path: 'field/own_office_1/x.jpg' }))
+    await assertFails(putFile(O1, 'f1', { path: 'tasks/t1/other/brief.pdf' }))
+    await assertFails(putFile(O1, 'f1', { size: 15 * 1024 * 1024 + 1 }))
+    await assertFails(putFile(O1, 'f1', { url: 'https://x.test' }))
+    await assertFails(setDoc(doc(asUser(O1), 'tasks', 't1', 'files', 'f1'), { ...fileRec(U.mgr, 'f1') }))
+    await assertSucceeds(putFile(O1, 'f1'))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1', 'files', 'f1'), { name: 'renamed.pdf' }))
+  })
+
+  it('a file CAN be removed by whoever added it, the task owner or an admin, by nobody else', async () => {
+    await seedTask(task(U.admin2, { viewerUids: [O1, U.admin2, U.mgr] }))
+    const seedFile = (id) => seed((db) => setDoc(doc(db, 'tasks', 't1', 'files', id), fileRec(O1, id)))
+    await seedFile('f1'); await seedFile('f2'); await seedFile('f3')
+    await assertFails(deleteDoc(doc(asUser(U.mgr), 'tasks', 't1', 'files', 'f1')))
+    await assertSucceeds(deleteDoc(doc(asUser(O1), 'tasks', 't1', 'files', 'f1')))
+    await assertSucceeds(deleteDoc(doc(asUser(U.admin2), 'tasks', 't1', 'files', 'f2')))
+    await assertSucceeds(deleteDoc(doc(asUser(U.admin), 'tasks', 't1', 'files', 'f3')))
+  })
 })

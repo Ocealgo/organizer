@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { isAdminRole, isFieldStaff, ROLE_LABELS_PLAIN } from '../../auth/permissions'
 import { canSee, type Team } from '../../data/team'
-import { createTask, PRIORITY_LABEL } from '../../data/tasks'
+import { createTask, attachFiles, checkFiles, sizeLabel, FILE_ACCEPT, MAX_FILES, PRIORITY_LABEL } from '../../data/tasks'
 import type { AppUser, TaskPriority } from '../../types'
 import { Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
@@ -40,9 +40,21 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   const [priority, setPriority] = useState<TaskPriority>('medium')
   const [notes, setNotes] = useState('')
   const [assignee, setAssignee] = useState(defaultAssignee || appUser?.uid || '')
+  const [files, setFiles] = useState<File[]>([])
+  const [fileProblems, setFileProblems] = useState<string[]>([])
+  const fileInput = useRef<HTMLInputElement>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  /** Saved, but a file did not make it: the task stands, so it is not saved again. */
+  const [savedWithGaps, setSavedWithGaps] = useState<string | null>(null)
   if (!appUser) return null
+
+  const pickFiles = (list: FileList | null) => {
+    if (!list?.length) return
+    const { ok, problems } = checkFiles(Array.from(list), MAX_FILES - files.length)
+    setFiles(f => [...f, ...ok]); setFileProblems(problems)
+    if (fileInput.current) fileInput.current.value = ''
+  }
 
   const people = [appUser, ...assignableFor(appUser, team)]
   const save = async () => {
@@ -53,7 +65,17 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
     if (targetDate && targetDate < date) return setError('The target date cannot be before the day it starts.')
     setSaving(true)
     try {
-      onDone(await createTask(appUser, who, { title, date, priority, notes, targetDate: targetDate || undefined }))
+      const id = await createTask(appUser, who, { title, date, priority, notes, targetDate: targetDate || undefined, files: files.length })
+      if (files.length) {
+        // The task exists first: storage.rules checks a file against its task.
+        const { failed } = await attachFiles(appUser,
+          { id, title: title.trim(), assigneeUid: who.uid, reporterUid: appUser.uid }, files, { notify: false })
+        if (failed.length) {
+          setSavedWithGaps(`The task is saved, but ${failed.join(', ')} did not upload. Open the task and attach ${failed.length === 1 ? 'it' : 'them'} again.`)
+          return
+        }
+      }
+      onDone(id)
     } catch (e: any) {
       setError(e?.code === 'permission-denied'
         ? 'That task was refused. You can only give tasks to yourself and to your own team.'
@@ -95,11 +117,41 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3}
           style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit' }} />
       </Field>
+      <Field label="Files (optional)" note="Pictures, PDF, Excel, Word, PowerPoint. Up to 15 MB each.">
+        <div data-testid="task-form-files" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {files.map((f, i) => (
+            <div key={i + f.name} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, color: t.text }}>
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+              <span style={{ color: t.text3, fontSize: 12 }}>{sizeLabel(f.size)}</span>
+              <GhostButton ariaLabel={`Remove ${f.name}`} disabled={saving}
+                onClick={() => setFiles(list => list.filter((_, j) => j !== i))}>✕</GhostButton>
+            </div>
+          ))}
+          <input ref={fileInput} type="file" multiple accept={FILE_ACCEPT} aria-label="Attach files"
+            data-testid="task-form-file-input" style={{ display: 'none' }}
+            onChange={e => pickFiles(e.target.files)} />
+          <div>
+            <GhostButton disabled={saving || files.length >= MAX_FILES} onClick={() => fileInput.current?.click()}>
+              {files.length ? 'Attach more' : 'Attach files'}
+            </GhostButton>
+          </div>
+          {fileProblems.length > 0 && <Note tone="warn">{fileProblems.join(' · ')}</Note>}
+        </div>
+      </Field>
       {error && <Note tone="warn">{error}</Note>}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <PrimaryButton onClick={save} disabled={saving}>{saving ? 'Saving' : 'Add task'}</PrimaryButton>
-        <GhostButton onClick={onCancel}>Cancel</GhostButton>
-      </div>
+      {savedWithGaps ? (
+        <>
+          <Note tone="warn">{savedWithGaps}</Note>
+          <div><PrimaryButton onClick={() => onDone('')}>Done</PrimaryButton></div>
+        </>
+      ) : (
+        <div style={{ display: 'flex', gap: 8 }}>
+          <PrimaryButton onClick={save} disabled={saving}>
+            {saving ? (files.length ? 'Saving and uploading' : 'Saving') : 'Add task'}
+          </PrimaryButton>
+          <GhostButton onClick={onCancel}>Cancel</GhostButton>
+        </div>
+      )}
     </div>
     </FormBox>
   )

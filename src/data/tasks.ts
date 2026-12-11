@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField } from 'firebase/firestore'
-import { db } from '../firebase'
+import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'firebase/storage'
+import { db, storage } from '../firebase'
 import { onSnapshot } from './live'
 import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
-import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory } from '../types'
+import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile } from '../types'
 import { localDateStr } from '../utils/date'
 
 /**
@@ -97,6 +98,8 @@ function alertTo(batch: ReturnType<typeof writeBatch>, toUid: string, type: stri
 
 export async function createTask(by: AppUser, assignee: AppUser, f: {
   title: string; date: string; priority: TaskPriority; notes?: string; targetDate?: string
+  /** How many files are about to be attached, so the alert can say so. */
+  files?: number
 }): Promise<string> {
   const ref = doc(collection(db, 'tasks'))
   const now = Date.now()
@@ -113,7 +116,8 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   batch.set(ref, task)
   historyLine(batch, ref.id, { action: 'created', to: assignee.name, by: by.uid, byName: by.name, at: now })
   if (assignee.uid !== by.uid) {
-    alertTo(batch, assignee.uid, 'task_assigned', `${by.name} gave you a task for ${f.date}: ${task.title}`, ref.id)
+    const withFiles = f.files ? ` · ${f.files} file${f.files === 1 ? '' : 's'}` : ''
+    alertTo(batch, assignee.uid, 'task_assigned', `${by.name} gave you a task for ${f.date}: ${task.title}${withFiles}`, ref.id)
   }
   await batch.commit()
   return ref.id
@@ -395,4 +399,142 @@ export async function removeLink(by: AppUser, t: Task, link: { id?: string; url:
   batch.delete(doc(db, 'tasks', t.id!, 'links', link.id!))
   historyLine(batch, t.id!, { action: 'unlinked', to: link.label || hostOf(link.url), by: by.uid, byName: by.name, at: Date.now() })
   await batch.commit()
+}
+
+// ── Files ────────────────────────────────────────────────────────────────────
+/**
+ * Reference files on a task: a brief, a picture of what is wanted, a sheet of
+ * figures. Who may see them is exactly who may see the task — storage.rules
+ * reads the task's viewerUids — so a file is never wider than its task.
+ *
+ * Each file goes to Storage first and is recorded after, so a failed upload
+ * leaves nothing on the task that points at nothing. The type is decided from
+ * the extension, not from what the browser says: Windows calls a CSV an Excel
+ * file and phones often send a HEIC photo with no type at all.
+ */
+export const MAX_FILE_BYTES = 15 * 1024 * 1024
+export const MAX_FILES = 10
+
+const FILE_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  heic: 'image/heic', heif: 'image/heif',
+  pdf: 'application/pdf',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  csv: 'text/csv',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+}
+/** For `<input accept>`. Kept in step with storage.rules by being the same list. */
+export const FILE_ACCEPT = Object.keys(FILE_TYPES).map(e => '.' + e).join(',')
+
+const extOf = (name: string) => (name.split('.').pop() || '').toLowerCase()
+export const fileTypeOf = (name: string): string | null => FILE_TYPES[extOf(name)] ?? null
+export const isImageFile = (f: Pick<TaskFile, 'contentType'>) => f.contentType.startsWith('image/')
+
+export function sizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+/**
+ * Sort picked files into those that can go and why the rest cannot. `room` is
+ * how many more the task can take.
+ */
+export function checkFiles(files: File[], room: number): { ok: File[]; problems: string[] } {
+  const ok: File[] = []
+  const problems: string[] = []
+  for (const file of files) {
+    if (!fileTypeOf(file.name)) problems.push(`${file.name}: not a picture, PDF, Excel, Word, PowerPoint or text file`)
+    else if (file.size > MAX_FILE_BYTES) problems.push(`${file.name}: ${sizeLabel(file.size)}, the limit is 15 MB`)
+    else if (file.size === 0) problems.push(`${file.name}: the file is empty`)
+    else if (ok.length >= room) problems.push(`${file.name}: a task takes ${MAX_FILES} files at most`)
+    else ok.push(file)
+  }
+  return { ok, problems }
+}
+
+/** A name Storage and every OS will accept, keeping the extension. */
+function safeName(name: string): string {
+  const clean = name.replace(/[^\w.\- ()]+/g, '_').replace(/^\.+/, '')
+  return clean.length > 120 ? clean.slice(clean.length - 120) : clean || 'file'
+}
+
+/**
+ * Upload files to a task and record them. Returns what failed, by name, so the
+ * screen can say so; what worked is recorded even when something else did not.
+ * `notify` is off when the files come with a new task, whose own alert already
+ * says how many there are.
+ */
+export async function attachFiles(
+  by: AppUser,
+  t: Pick<Task, 'id' | 'title' | 'assigneeUid' | 'reporterUid'>,
+  files: File[],
+  opts: { notify: boolean } = { notify: true },
+): Promise<{ attached: number; failed: string[] }> {
+  const done: { ref: ReturnType<typeof doc>; data: Omit<TaskFile, 'id'> }[] = []
+  const failed: string[] = []
+  for (const file of files) {
+    const contentType = fileTypeOf(file.name)
+    if (!contentType) { failed.push(file.name); continue }
+    const ref = doc(collection(db, 'tasks', t.id!, 'files'))
+    const path = `tasks/${t.id}/${ref.id}/${safeName(file.name)}`
+    try {
+      await uploadBytes(storageRef(storage, path), file, { contentType, customMetadata: { byUid: by.uid } })
+      done.push({ ref, data: {
+        name: file.name.slice(0, 200), path, size: file.size, contentType,
+        byUid: by.uid, byName: by.name, at: Date.now(),
+      } })
+    } catch (e) {
+      console.error('[tasks] upload failed', file.name, e)
+      failed.push(file.name)
+    }
+  }
+  if (done.length) {
+    const batch = writeBatch(db)
+    for (const d of done) {
+      batch.set(d.ref, d.data)
+      historyLine(batch, t.id!, { action: 'attached', to: d.data.name, by: by.uid, byName: by.name, at: d.data.at })
+    }
+    if (opts.notify) {
+      const what = done.length === 1 ? done[0].data.name : `${done.length} files`
+      for (const uid of new Set([t.assigneeUid, t.reporterUid])) {
+        if (uid !== by.uid) alertTo(batch, uid, 'task_comment', `${by.name} attached ${what} to "${t.title}"`, t.id!)
+      }
+    }
+    await batch.commit()
+  }
+  return { attached: done.length, failed }
+}
+
+/** Remove a file: the bytes, then the record. Already gone from Storage is fine. */
+export async function removeFile(by: AppUser, t: Task, f: TaskFile) {
+  try {
+    await deleteObject(storageRef(storage, f.path))
+  } catch (e: any) {
+    if (e?.code !== 'storage/object-not-found') throw e
+  }
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'tasks', t.id!, 'files', f.id!))
+  historyLine(batch, t.id!, { action: 'detached', to: f.name, by: by.uid, byName: by.name, at: Date.now() })
+  await batch.commit()
+}
+
+/** A task's files, oldest first, each with a URL to open it once one is to hand. */
+export function useTaskFiles(taskId: string) {
+  const [files, setFiles] = useState<(TaskFile & { url?: string })[]>([])
+  useEffect(() => onSnapshot(collection(db, 'tasks', taskId, 'files'), snap => {
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskFile)).sort((a, b) => a.at - b.at)
+    setFiles(prev => list.map(f => ({ ...f, url: prev.find(p => p.id === f.id)?.url })))
+    // URLs carry a token and are fetched, not stored. Opened from a plain link
+    // rather than window.open after an await, which phones block as a popup.
+    list.forEach(f => getDownloadURL(storageRef(storage, f.path))
+      .then(url => setFiles(cur => cur.map(c => c.id === f.id ? { ...c, url } : c)))
+      .catch(() => { /* gone, or not ours to read: the row stays without a link */ }))
+  }), [taskId])
+  return files
 }

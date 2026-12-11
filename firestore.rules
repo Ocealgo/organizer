@@ -1114,6 +1114,30 @@ service cloud.firestore {
           || get(/databases/$(database)/documents/tasks/$(id)).data.reporterUid == request.auth.uid;
       }
 
+      // Files: a brief, a reference picture, a sheet. The bytes are in Storage
+      // (storage.rules, tasks/{id}/{f}/{name}), which checks the same viewers;
+      // this is the record, and it must point at the place its own id names.
+      // Added, removed and permitted like links.
+      match /files/{f} {
+        allow read: if seesTask(get(/databases/$(database)/documents/tasks/$(id)));
+        allow create: if request.resource.data.byUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['name', 'path', 'size', 'contentType', 'byUid', 'byName', 'at'])
+          && request.resource.data.path is string
+          && request.resource.data.path.matches('tasks/' + id + '/' + f + '/[^/]{1,200}')
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 200
+          && request.resource.data.size is int
+          && request.resource.data.size > 0
+          && request.resource.data.size <= 15 * 1024 * 1024
+          && request.resource.data.contentType is string
+          && seesTask(getAfter(/databases/$(database)/documents/tasks/$(id)));
+        allow update: if false;
+        allow delete: if resource.data.byUid == request.auth.uid
+          || isAdmin()
+          || get(/databases/$(database)/documents/tasks/$(id)).data.reporterUid == request.auth.uid;
+      }
+
       // Append-only, like manager_activity_audit: nobody rewrites what happened.
       match /history/{h} {
         allow read: if seesTask(get(/databases/$(database)/documents/tasks/$(id)));

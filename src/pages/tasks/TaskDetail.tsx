@@ -16,6 +16,7 @@ import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
 import { assignableFor } from './TaskForm'
+import TaskFiles from './TaskFiles'
 import { localDateStr } from '../../utils/date'
 
 const when = (at: number) => new Date(at).toLocaleString('en-IN',
@@ -60,7 +61,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
 
   // Mirrors firestore.rules. The person it is for moves it (To do … Done);
   // whoever set it edits it; their manager or an admin closes and reopens it.
-  // Closed is read-only apart from comments, links and reopening.
+  // Closed is read-only apart from comments, links, files and reopening.
   const isOwner = task.reporterUid === appUser.uid
   const closed = task.status === 'closed'
   const canEdit = isOwner && !closed
@@ -85,6 +86,8 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
       case 'commented': return 'commented'
       case 'linked': return `added a link: ${h.to}`
       case 'unlinked': return `removed a link: ${h.to}`
+      case 'attached': return `attached ${h.to}`
+      case 'detached': return `removed the file ${h.to}`
       case 'closed': return approved ? 'approved it' : 'closed it'
       case 'reopened': return `reopened it: “${h.to}”`
     }
@@ -221,6 +224,8 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
         )}
 
         {error && <Note tone="warn">{error}</Note>}
+
+        <TaskFiles task={task} />
 
         <div data-testid="task-links">
           <div style={{ marginBottom: 10 }}><Eyebrow>Links · {links.length}</Eyebrow></div>
