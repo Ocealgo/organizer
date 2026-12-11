@@ -2442,3 +2442,35 @@ describe('meetings and days out with a rep, as tasks', () => {
     await assertFails(put(O1, 'f3', follow({ assigneeUid: O1, reporterUid: O1, viewerUids: [O1, U.mgr] })))
   })
 })
+
+describe('deleting a task', () => {
+  const O1 = 'office_d1' // reports to manager_1
+  const t = (over = {}) => ({
+    title: 'Poster', date: '2026-12-07', status: 'todo', priority: 'medium',
+    assigneeUid: O1, assigneeName: O1, reporterUid: U.mgr, reporterName: U.mgr,
+    viewerUids: [O1, U.mgr], commentCount: 0, createdAt: 1, ...over,
+  })
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'users', O1), {
+      email: 'od1@ocealgo.test', name: O1, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr, managerName: U.mgr,
+    })
+    await setDoc(doc(db, 'tasks', 'open'), t())
+    await setDoc(doc(db, 'tasks', 'done'), t({ status: 'done', completedAt: 2 }))
+    await setDoc(doc(db, 'tasks', 'closed'), t({ status: 'closed', completedAt: 2, closedAt: 3, closedByUid: U.mgr, closedByName: U.mgr }))
+  }))
+
+  it('whoever set it CAN delete it, open or done', async () => {
+    await assertSucceeds(deleteDoc(doc(asUser(U.mgr), 'tasks', 'open')))
+    await assertSucceeds(deleteDoc(doc(asUser(U.mgr), 'tasks', 'done')))
+  })
+
+  it('whoever set it CANNOT delete it once closed; an admin CAN', async () => {
+    await assertFails(deleteDoc(doc(asUser(U.mgr), 'tasks', 'closed')))
+    await assertSucceeds(deleteDoc(doc(asUser(U.admin), 'tasks', 'closed')))
+  })
+
+  it('the person it is for CANNOT delete it, nor can another manager', async () => {
+    await assertFails(deleteDoc(doc(asUser(O1), 'tasks', 'open')))
+    await assertFails(deleteDoc(doc(asUser(U.mgrPlus), 'tasks', 'open')))
+  })
+})

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField } from 'firebase/firestore'
+import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField, deleteDoc } from 'firebase/firestore'
 import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../firebase'
 import { onSnapshot } from './live'
@@ -817,4 +817,31 @@ export function useMeetingTasks(enabled: boolean, from: string, to: string) {
     s => setTasks(s.docs.map(d => ({ id: d.id, ...d.data() } as Task))), () => setTasks([]))
   }, [enabled, from, to])
   return tasks
+}
+
+/** Whether this person may delete the task: whoever set it, until it is closed; an admin, always. */
+export const mayDelete = (viewer: AppUser, t: Pick<Task, 'reporterUid' | 'status'>) =>
+  isAdminRole(viewer) || (t.reporterUid === viewer.uid && t.status !== 'closed')
+
+/**
+ * Delete a task for good. Its files go first, from Storage and from the list,
+ * while the task still exists for the rules to check against; then the task.
+ * Comments, links and history stay behind unread — every read of them goes
+ * through the task. The person it was for is told, unless that is you.
+ */
+export async function deleteTask(by: AppUser, t: Task) {
+  const files = await getDocs(collection(db, 'tasks', t.id!, 'files'))
+  for (const f of files.docs) {
+    await deleteObject(storageRef(storage, String(f.data().path))).catch(() => {})
+    await deleteDoc(f.ref).catch(() => {})
+  }
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'tasks', t.id!))
+  if (t.assigneeUid !== by.uid) {
+    batch.set(doc(collection(db, 'alerts')), {
+      type: 'task_deleted', message: `${by.name} deleted the task “${t.title}”`, relatedId: t.id,
+      toUid: t.assigneeUid, url: '/?go=tasks', read: false, createdAt: Date.now(),
+    })
+  }
+  await batch.commit()
 }

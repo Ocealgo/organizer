@@ -576,7 +576,7 @@ export interface Alert {
     | 'duty_auto_closed' | 'party_pin_moved' | 'duty_not_started'
     | 'expense_unfiled' | 'expense_verified'
     | 'team_changed'
-    | 'task_assigned' | 'task_status' | 'task_comment' | 'task_mention' | 'task_due'
+    | 'task_assigned' | 'task_status' | 'task_comment' | 'task_mention' | 'task_due' | 'task_deleted'
     | 'plan_submitted' | 'plan_returned' | 'plan_approved' | 'month_submitted' | 'month_closed'
   message: string; relatedId: string; read: boolean; createdAt: number
   /** Where tapping it lands, e.g. `/?go=expenses`. Relative paths only. */

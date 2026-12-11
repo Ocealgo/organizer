@@ -745,3 +745,28 @@ test('a follow-up from a meeting goes to an office worker, who never sees the me
   await expect(staff.getByText('Send Kochi the price list').first()).toBeVisible()
   await expect(staff.getByText('Kochi distributor review')).toHaveCount(0)
 })
+
+test('whoever set a task deletes it after confirming, and the person it was for is told', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  await task('staff', 'manager', dayFromToday(0), 'Throwaway brief')
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await page.getByRole('button', { name: /Team|Everyone/ }).first().click().catch(() => {})
+  await page.locator('[data-testid^="card-"]').filter({ hasText: 'Throwaway brief' }).click()
+
+  // Cancel keeps it.
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByText('Delete this task?')).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByTestId('task-detail')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await page.getByRole('button', { name: 'Delete task' }).click()
+  await expect(page.getByTestId('tasks-tab')).toBeVisible()
+  await expect(page.getByText('Throwaway brief')).toHaveCount(0)
+
+  const staff = await asAlso('staff')
+  await staff.getByText(/Notifications/).first().click()
+  await expect(staff.getByText(/deleted the task “Throwaway brief”/)).toBeVisible()
+})

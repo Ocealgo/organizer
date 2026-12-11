@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { collectionGroup, getDoc, query, where, doc, setDoc, type DocumentReference } from 'firebase/firestore'
+import { collection, collectionGroup, getDoc, query, where, doc, setDoc, type DocumentReference } from 'firebase/firestore'
+import { localDateStr } from '../utils/date'
 import { db } from '../firebase'
 import { onSnapshot } from './live'
 import type { AppUser, TaskStatus, TaskKind } from '../types'
@@ -27,6 +28,8 @@ export interface DayAction {
   /** A meeting or a day out with a rep, rather than an ordinary task. */
   taskKind?: TaskKind
   action: string
+  /** The local day it happened on, YYYY-MM-DD. */
+  date: string
   from?: string
   to?: string
   note?: string
@@ -42,6 +45,11 @@ const monthName = (m: string) =>
   new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long' })
 
 export function useDayActions(uid: string | undefined, date: string) {
+  return useActionsBetween(uid, date, date)
+}
+
+/** Every action by `uid` from the start of `from` to the end of `to`, each with its day. */
+export function useActionsBetween(uid: string | undefined, from: string, to: string) {
   const [actions, setActions] = useState<DayAction[]>([])
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -51,7 +59,8 @@ export function useDayActions(uid: string | undefined, date: string) {
   useEffect(() => {
     if (!uid) return
     setLoaded(false); setError(null)
-    const { start, end } = dayBounds(date)
+    const start = dayBounds(from).start
+    const end = dayBounds(to).end
     const q = query(collectionGroup(db, 'history'),
       where('by', '==', uid), where('at', '>=', start), where('at', '<=', end))
     let alive = true
@@ -79,7 +88,7 @@ export function useDayActions(uid: string | undefined, date: string) {
           forName: kind === 'task' ? data?.assigneeName : data?.name,
           forUid: kind === 'task' ? data?.assigneeUid : data?.uid,
           ...(kind === 'task' && data?.kind ? { taskKind: data.kind as TaskKind } : {}),
-          action: h.action, from: h.from, to: h.to, note: h.note, at: h.at,
+          action: h.action, date: localDateStr(new Date(h.at)), from: h.from, to: h.to, note: h.note, at: h.at,
         } as DayAction
       }))
       if (!alive) return
@@ -87,7 +96,7 @@ export function useDayActions(uid: string | undefined, date: string) {
       setLoaded(true)
     }, e => { if (alive) { setError(e.message); setLoaded(true) } })
     return () => { alive = false; unsub() }
-  }, [uid, date])
+  }, [uid, from, to])
 
   return { actions, loaded, error }
 }
@@ -169,3 +178,19 @@ export const saveDayNote = (me: AppUser, date: string, note: string) =>
   setDoc(doc(db, 'day_notes', `${me.uid}_${date}`), {
     uid: me.uid, name: me.name, date, note: note.trim().slice(0, DAY_NOTE_MAX), updatedAt: Date.now(),
   })
+
+/**
+ * Someone's day notes between two dates, by day. Their own only (the rules
+ * let a person read the notes with their uid). Index: (uid, date).
+ */
+export function useDayNotesBetween(uid: string | undefined, from: string, to: string) {
+  const [notes, setNotes] = useState<Map<string, string>>(new Map())
+  useEffect(() => {
+    if (!uid) return
+    return onSnapshot(query(collection(db, 'day_notes'), where('uid', '==', uid),
+      where('date', '>=', from), where('date', '<=', to)),
+    s => setNotes(new Map(s.docs.map(d => [String(d.data().date), String(d.data().note ?? '')] as [string, string])
+      .filter(([, n]) => n.trim()))), () => setNotes(new Map()))
+  }, [uid, from, to])
+  return notes
+}

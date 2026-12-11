@@ -10,7 +10,7 @@ import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
-  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel } from '../../data/tasks'
+  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
@@ -57,7 +57,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
   const [draft, setDraft] = useState({ title: '', date: '', targetDate: '', priority: 'medium' as TaskPriority, notes: '', estimate: '' })
   const [step, setStep] = useState('')
   const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
-  const { modal, showConfirm } = useConfirm()
+  const { modal, showConfirm, showDanger } = useConfirm()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reopening, setReopening] = useState(false)
@@ -358,13 +358,24 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
           </div>
         )}
 
-        {canEdit && !editing && (
+        {(canEdit || mayDelete(appUser, task)) && !editing && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <GhostButton onClick={() => {
-              setDraft({ title: task.title, date: task.date, targetDate: task.targetDate ?? '', priority: task.priority, notes: task.notes ?? '',
-                estimate: task.estimateMins ? String(task.estimateMins) : '' })
-              setEditing(true)
-            }}>Edit</GhostButton>
+            {canEdit && (
+              <GhostButton onClick={() => {
+                setDraft({ title: task.title, date: task.date, targetDate: task.targetDate ?? '', priority: task.priority, notes: task.notes ?? '',
+                  estimate: task.estimateMins ? String(task.estimateMins) : '' })
+                setEditing(true)
+              }}>Edit</GhostButton>
+            )}
+            {mayDelete(appUser, task) && (
+              <GhostButton disabled={busy} onClick={async () => {
+                const others = task.assigneeUid !== appUser.uid ? ` ${task.assigneeName.split(' ')[0]} is told it was deleted.` : ''
+                if (!await showDanger('Delete this task?',
+                  `“${task.title}” goes for good, with its comments, links and files. This cannot be undone.${others}`,
+                  'Delete task')) return
+                await run(async () => { await deleteTask(appUser, task); onBack() })
+              }}>Delete</GhostButton>
+            )}
           </div>
         )}
 

@@ -96,6 +96,7 @@ twice. Any new reader of `alerts` must honour it too.
 | `task_reopened` | *Manoj reopened "Diwali poster": the gold is too dark* | the person it is for | their manager or an admin sends Done or Closed work back to In progress, with a note — `reopenTask` |
 | `task_comment` | *Manoj on "Diwali poster": use the gold palette* | the assignee and whoever set it, except the writer | a comment is posted |
 | `task_mention` | *Sana mentioned you on "Diwali poster": can you check this @Manoj Manager* | each person on the task named with @, except the writer (they get this instead of `task_comment`) | a comment names them — `addComment` |
+| `task_deleted` | *Manoj Manager deleted the task "Diwali poster"* | the person it was for, unless they deleted it | whoever set it (until closed) or an admin deletes it — `deleteTask` |
 | `task_due` | *"Diwali poster" is due tomorrow* | the person it is for | 09:00 IST, an unfinished task whose target date is tomorrow; once per task and day — `remindDueTomorrow` (functions/taskJobs.js) |
 
 Task alerts carry `url: "/?go=tasks&task=<id>"`; the work screen and the dashboard open that task.

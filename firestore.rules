@@ -1167,7 +1167,10 @@ service cloud.firestore {
       allow update: if seesTask(resource)
         && onlyChanged(['commentCount', 'updatedAt']);
 
-      allow delete: if isAdmin();
+      // Whoever set it may delete it until it is closed (closed work is on the
+      // record); an admin, any time.
+      allow delete: if isAdmin()
+        || (approved() && resource.data.reporterUid == request.auth.uid && resource.data.status != 'closed');
 
       match /comments/{c} {
         allow read: if seesTask(get(/databases/$(database)/documents/tasks/$(id)));
