@@ -152,7 +152,10 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
           task.seriesId ? 'repeats' : '',
         ].filter(Boolean).join(' · ')}
         onBack={onBack} />
-      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 720 }}>
+      {/* The task's own area: everything about it sits in one bordered box,
+          the same shape as its card on the board. */}
+      <div data-testid="task-area" style={{ margin: '24px 20px', padding: '22px 20px', maxWidth: 720,
+        border: `1px solid ${t.border2}`, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 28 }}>
         {task.notes && !editing && <div style={{ fontSize: 14, color: t.text2, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{task.notes}</div>}
 
         {(task.completedAt || closed || task.reopenCount) ? (
