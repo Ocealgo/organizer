@@ -40,7 +40,7 @@ export default function TaskFiles({ task }: { task: Task }) {
     setBusy(true)
     try {
       const { failed } = await attachFiles(appUser, task, ok)
-      if (failed.length) setProblems(p => [...p, ...failed.map(n => `${n}: did not upload. Try again.`)])
+      if (failed.length) setProblems(p => [...p, ...failed.map(n => `${n} did not upload. Try again.`)])
     } catch {
       setProblems(p => [...p, 'Could not save the files. Try again.'])
     } finally { setBusy(false) }

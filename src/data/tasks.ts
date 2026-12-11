@@ -707,6 +707,16 @@ function safeName(name: string): string {
  * `notify` is off when the files come with a new task, whose own alert already
  * says how many there are.
  */
+/** Why an upload failed, in words a person can act on, with the code for whoever looks into it. */
+function uploadProblem(e: unknown): string {
+  const code = String((e as { code?: string })?.code ?? '')
+  if (code === 'storage/unauthorized') return 'not allowed — the task may have changed hands, or the files list is full'
+  if (code === 'storage/canceled') return 'cancelled'
+  if (code === 'storage/retry-limit-exceeded' || !navigator.onLine) return 'the connection dropped'
+  if (code === 'storage/quota-exceeded') return 'storage is full'
+  return code ? `storage said ${code.replace('storage/', '')}` : 'unknown error'
+}
+
 export async function attachFiles(
   by: AppUser,
   t: Pick<Task, 'id' | 'title' | 'assigneeUid' | 'reporterUid'>,
@@ -728,7 +738,7 @@ export async function attachFiles(
       } })
     } catch (e) {
       console.error('[tasks] upload failed', file.name, e)
-      failed.push(file.name)
+      failed.push(`${file.name} (${uploadProblem(e)})`)
     }
   }
   if (done.length) {
