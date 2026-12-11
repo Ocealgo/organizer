@@ -18,6 +18,7 @@ import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
 import { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
+import { useTaskGate, TASK_GATE_TEXT } from '../../data/taskGate'
 import TaskFiles from './TaskFiles'
 import { localDateStr } from '../../utils/date'
 
@@ -26,6 +27,7 @@ const when = (at: number) => new Date(at).toLocaleString('en-IN',
 
 export default function TaskDetail({ id, team, onBack }: { id: string; team: Team; onBack: () => void }) {
   const { appUser } = useAuth()
+  const { locked } = useTaskGate(appUser)
   const { t } = useTheme()
   const [task, setTask] = useState<Task | null>(null)
   const [missing, setMissing] = useState(false)
@@ -155,6 +157,11 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
           the same shape as its card on the board. */}
       <div data-testid="task-area" style={{ margin: '24px 20px', padding: '22px 20px', maxWidth: 720,
         border: `1px solid ${t.border2}`, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 28 }}>
+        {locked && <Note tone="warn"><span data-testid="task-gate">{TASK_GATE_TEXT}</span></Note>}
+        {/* Before the day is started every control in here is off at once;
+            files and links still open, being plain links. */}
+        <fieldset disabled={locked} style={{ border: 'none', padding: 0, margin: 0, minWidth: 0,
+          display: 'flex', flexDirection: 'column', gap: 28 }}>
         {task.notes && !editing && <div style={{ fontSize: 14, color: t.text2, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{task.notes}</div>}
 
         {(task.completedAt || closed || task.reopenCount) ? (
@@ -424,6 +431,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
             </div>
           ))}
         </div>
+        </fieldset>
       </div>
     </div>
   )

@@ -112,6 +112,9 @@
          while held, so it is plain what is being picked up. */
       .oc-card { transition: border-color .12s ease, box-shadow .12s ease; }
       .oc-card:hover, .oc-card:focus-within { border-color: var(--oc-text3) !important; }
+      /* A locked area (a task before the day is started) looks locked, not just inert. */
+      fieldset:disabled button, fieldset:disabled input, fieldset:disabled textarea,
+      fieldset:disabled [role="checkbox"] { opacity: .45 !important; cursor: not-allowed !important; }
 
       .oc-modules { display: grid; grid-template-columns: 1fr 1fr; }
       .oc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }

@@ -1285,8 +1285,11 @@ service cloud.firestore {
         || request.auth.uid in resource.data.withUids;
 
       // Only ever about yourself, and only a manager has this kind of day.
+      // A desk day ('office') is no longer logged: tasks, which need the day
+      // started, and the day note cover it. Old ones stay readable and editable.
       allow create: if isSalesManager()
-        && request.resource.data.uid == request.auth.uid;
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.kind in ['meeting', 'joint_field'];
 
       // Their own entries, theirs to correct. A same-day-only rule was the
       // first instinct, but expressing "today" here means timestamp arithmetic
@@ -1294,7 +1297,9 @@ service cloud.firestore {
       // on a log whose value is that it exists at all, not that it cannot be
       // revised. `updatedAt` records that it changed, and an admin sees it.
       allow update, delete: if isAdmin()
-        || (isSalesManager() && resource.data.uid == request.auth.uid);
+        || (isSalesManager() && resource.data.uid == request.auth.uid
+          && (request.method == 'delete' || request.resource.data.kind != 'office'
+              || resource.data.kind == 'office'));
     }
 
     // Every add, edit and delete on the log above, written in the same batch.

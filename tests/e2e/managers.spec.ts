@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { test, expect } from './fixtures/app'
-import { managerActivity, openDay, todayLocal } from './fixtures/seed'
+import { managerActivity, openDay, todayLocal, task, dayFromToday } from './fixtures/seed'
 import { testDate } from './fixtures/clock'
 
 /**
@@ -96,14 +96,16 @@ test('the When filter narrows the entries to the window picked', async ({ page, 
  * Every manager shows for every working day, not only the days they logged —
  * the silent day is the one an admin needs to see.
  */
-test('a manager who started the day and logged nothing says so', async ({ page, loginAs }) => {
+test('a manager who started the day and logged nothing is not flagged; their task work shows under the line', async ({ page, loginAs }) => {
   await openDay('manager', todayLocal())
 
   await loginAs('admin')
   await openManagers(page)
 
-  await expect(managerDay(page, 'Manoj Manager', 'nothing logged')).toBeVisible()
-  await expect(managerDay(page, 'Manoj Manager', /out since/)).toBeVisible()
+  const day = managerDay(page, 'Manoj Manager', /out since/)
+  await expect(day).toBeVisible()
+  await expect(managerDay(page, 'Manoj Manager', 'nothing logged')).toHaveCount(0)
+  await expect(day.getByTestId('manager-day-tasks')).toContainText('Nothing done on tasks this day.')
 })
 
 test('a manager who did not start a past working day shows as absent', async ({ page, loginAs }) => {
@@ -117,4 +119,33 @@ test('a manager who did not start a past working day shows as absent', async ({ 
   await page.getByLabel('Day').fill(ymd(d))
 
   await expect(managerDay(page, 'Manoj Manager', 'Absent — did not start the day')).toBeVisible()
+})
+
+test('a manager cannot work on tasks before starting the day, and can as soon as it is started', async ({ page, loginAs }) => {
+  await task('manager', 'manager', dayFromToday(0), 'Call the distributor')
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+
+  // Seen, but locked.
+  await expect(page.getByTestId('task-gate')).toContainText('Start your day first')
+  await expect(page.getByRole('button', { name: 'New task' })).toBeDisabled()
+  await page.locator('[data-testid^="card-"]').filter({ hasText: 'Call the distributor' }).click()
+  await expect(page.getByTestId('task-detail').getByTestId('task-gate')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'In progress' })).toBeDisabled()
+
+  // The day started (from anywhere): the same page opens up.
+  await openDay('manager', todayLocal())
+  await expect(page.getByTestId('task-gate')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'In progress' })).toBeEnabled()
+})
+
+test('Log something offers a meeting or a day out with a rep, and no desk day', async ({ page, loginAs }) => {
+  await openDay('manager', todayLocal())
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^What I did/ }).click()
+  await expect(page.getByRole('button', { name: 'Meeting', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Out with a rep', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Office day', exact: true })).toHaveCount(0)
 })

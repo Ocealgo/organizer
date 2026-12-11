@@ -984,13 +984,13 @@ export default function SalesView({ name }: Props) {
               disabled={isOnFullLeave || dutyLoading || !isOnDuty}
               onClick={() => setScreen('contact')}
             />
-            {/* A manager's own day. Not gated on a duty session: a meeting or a
-                desk day is exactly what happens when nobody punched in, and
-                that is the case this exists to record. A rep never sees it. */}
+            {/* A manager's own day: meetings and days out with a rep, the
+                day's task work and a note. Not gated on a duty session, so a
+                day that got away can still be logged. A rep never sees it. */}
             {appUser?.role === 'sales_manager' && (
               <ListRow
                 title="What I did"
-                desc="Meetings, days out with a rep, desk days — today, or a recent day you missed"
+                desc="Meetings and days out with a rep — today, or a recent day you missed"
                 onClick={() => setScreen('managerLog')}
               />
             )}

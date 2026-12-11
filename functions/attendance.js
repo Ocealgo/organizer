@@ -161,8 +161,8 @@ async function outstanding(db, date, cfg) {
    * only remedy was unticking them in Settings, which switches the check off
    * for them entirely.
    *
-   * A logged meeting, joint day or desk day is that manager saying what they
-   * were doing, which is the same thing a punch-in says. It counts.
+   * A logged meeting or joint day (or an old desk day) is that manager saying
+   * what they were doing, which is the same thing a punch-in says. It counts.
    */
   const started = new Set([
     ...sessions.docs.map(d => d.data().uid),
@@ -203,6 +203,23 @@ async function outstanding(db, date, cfg) {
     .filter(u => cfg.roles.includes(u.role))
     .filter(u => !cfg.exemptUids.includes(u.uid))
     .filter(u => !cleared.has(u.uid))
+
+  /**
+   * A manager's task work that day counts too. The app only lets a manager
+   * work on tasks after pressing Start the day, so this should never be the
+   * only sign — it is a backstop for a day whose punch-in went astray. Asked
+   * only for managers not already counted, one small query each.
+   */
+  const from = new Date(date + 'T00:00:00+05:30').getTime()
+  const to = from + 86400000
+  await Promise.all(reps
+    .filter(u => u.role === 'sales_manager' && !started.has(u.uid))
+    .map(async u => {
+      const h = await db.collectionGroup('history')
+        .where('by', '==', u.uid).where('at', '>=', from).where('at', '<', to)
+        .limit(5).get()
+      if (h.docs.some(d => d.ref.parent.parent?.parent.id === 'tasks' && !d.data().auto)) started.add(u.uid)
+    }))
 
   return { reps, started, leaveByUid }
 }

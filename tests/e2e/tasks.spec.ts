@@ -1,6 +1,12 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo, task, dayFromToday, finishedTask, setRole } from './fixtures/seed'
+import { reportsTo, task, dayFromToday, finishedTask, setRole, openDay, todayLocal } from './fixtures/seed'
 import { testNow } from './fixtures/clock'
+
+/** A manager works on tasks only once the day is started; here it always is. */
+test.beforeEach(async () => {
+  await openDay('manager', todayLocal())
+  await openDay('managerPlus', todayLocal())
+})
 
 /**
  * Tasks: Office work, by the day it shows up on. Office staff, managers and

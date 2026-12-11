@@ -2341,3 +2341,27 @@ describe('task ownership and links', () => {
     await assertSucceeds(deleteDoc(doc(asUser(U.admin), 'tasks', 't1', 'files', 'f3')))
   })
 })
+
+describe('manager log: no new desk days', () => {
+  const entry = (kind, over = {}) => ({
+    uid: U.mgr, name: 'Manoj', date: '2026-12-07', kind, title: 'x', withUids: [], createdAt: 1, ...over,
+  })
+
+  it('a manager CAN log a meeting or a day out with a rep, and CANNOT log a desk day', async () => {
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a1'), entry('meeting')))
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a2'), entry('joint_field', { withUids: [U.rep] })))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a3'), entry('office')))
+  })
+
+  it('an old desk day CAN still be edited and deleted, but a meeting CANNOT be turned into one', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'manager_activities', 'old'), entry('office'))
+      await setDoc(doc(db, 'manager_activities', 'm1'), entry('meeting'))
+    })
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'manager_activities', 'old'), { title: 'Depot', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'manager_activities', 'm1'), { kind: 'office' }))
+    await assertSucceeds(deleteDoc(doc(asUser(U.mgr), 'manager_activities', 'old')))
+    // An admin is not held to it.
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'manager_activities', 'm1'), { kind: 'office' }))
+  })
+})

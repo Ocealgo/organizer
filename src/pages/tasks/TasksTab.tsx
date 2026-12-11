@@ -1,3 +1,4 @@
+import { useTaskGate, TASK_GATE_TEXT } from '../../data/taskGate'
 import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
@@ -13,7 +14,7 @@ import ScopePicker from '../../components/ScopePicker'
 import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
 import ClosedView from './ClosedView'
 import type { Task, TaskStatus } from '../../types'
-import { PageHeader, EmptyState, GhostButton, ChipGroup, Field, inputStyle } from '../../components/ui'
+import { PageHeader, EmptyState, GhostButton, ChipGroup, Field, Note, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import DayPicker from '../../components/DayPicker'
 import WeekPicker from '../../components/WeekPicker'
@@ -57,6 +58,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   focusUid?: string
 }) {
   const { appUser } = useAuth()
+  const { locked } = useTaskGate(appUser)
   const { t } = useTheme()
   const team = useTeam()
   const today = localDateStr()
@@ -227,6 +229,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
    */
   const whyNot = (x: Task, s: TaskStatus): string | null => {
     if (s === x.status) return null
+    if (locked) return 'start your day first'
     if (x.status === 'closed') return 'reopen it from the task, with a note'
     const closer = mayClose(appUser, team.byUid.get(x.assigneeUid), x.assigneeUid)
     if (s === 'closed') {
@@ -280,10 +283,11 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
           : status === 'overdue' && view === 'list' ? 'Unfinished and past its due day, from any date'
           : `${inScope.filter(x => !isFinished(x)).length} open, whatever day it was planned for · ${counts.done ?? 0} done and ${counts.closed ?? 0} closed in the last ${RECENT_DAYS} days`}
         onBack={onBack}
-        right={<GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
+        right={<GhostButton disabled={locked} onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
 
       <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {adding && (
+        {locked && <Note tone="warn"><span data-testid="task-gate">{TASK_GATE_TEXT}</span></Note>}
+        {adding && !locked && (
           <TaskForm team={team} defaultDate={today}
             defaultAssignee={who !== 'all' ? who : undefined}
             onCancel={() => setAdding(false)}
@@ -412,7 +416,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
                   </span>
                 </span>
                 {(x.reporterUid === appUser.uid || mayClose(appUser, team.byUid.get(x.assigneeUid), x.assigneeUid)) && (
-                  <GhostButton onClick={async () => {
+                  <GhostButton disabled={locked} onClick={async () => {
                     if (await showConfirm('Stop repeating?', `No more “${x.title}” tasks are made. The ones already made stay.`, 'Stop repeating')) {
                       await stopSeries(appUser, x)
                     }

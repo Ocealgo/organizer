@@ -10,26 +10,30 @@ import { GhostButton, inputStyle } from './ui'
  * Long lines fold after three items; tapping a task opens it when the screen
  * can (`onOpenTask`).
  */
-export default function DayActions({ date, onOpenTask, compact }: {
+export default function DayActions({ date, onOpenTask, compact, uid }: {
   date: string
+  /** Someone else's day, for an admin reading it; the signed-in person's otherwise. */
+  uid?: string
   onOpenTask?: (taskId: string) => void
   /** Smaller type, for inside the end-of-day sheet. */
   compact?: boolean
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
-  const { actions, loaded, error } = useDayActions(appUser?.uid, date)
+  const who = uid ?? appUser?.uid
+  const { actions, loaded, error } = useDayActions(who, date)
   const [open, setOpen] = useState<Set<string>>(new Set())
   if (!appUser || !loaded) return null
 
-  const lines = summarise(actions, appUser)
+  const lines = summarise(actions, { uid: who! })
   const size = compact ? 13 : 14
 
   if (error) return <div style={{ fontSize: 13, color: t.text3 }}>Could not read the day's tasks.</div>
   if (!lines.length) {
     return (
       <div data-testid="day-actions" style={{ fontSize: 13, color: t.text3, lineHeight: 1.6 }}>
-        Nothing done on tasks this day yet. Whatever you create, move, finish, close or comment on shows here by itself.
+        {uid ? 'Nothing done on tasks this day.'
+          : 'Nothing done on tasks this day yet. Whatever you create, move, finish, close or comment on shows here by itself.'}
       </div>
     )
   }
@@ -107,6 +111,18 @@ export function DayNoteBox({ date }: { date: string }) {
         <GhostButton disabled={busy || !changed} onClick={save}>{busy ? 'Saving' : 'Save note'}</GhostButton>
         {msg && <span style={{ fontSize: 13, color: msg === 'Saved' ? t.text3 : t.warn }}>{msg}</span>}
       </div>
+    </div>
+  )
+}
+
+/** Someone's note on a day, read only, for an admin; nothing when there is none. */
+export function DayNoteView({ uid, date }: { uid: string; date: string }) {
+  const { t } = useTheme()
+  const note = useDayNote(uid, date)
+  if (!note) return null
+  return (
+    <div data-testid="day-note-view" style={{ fontSize: 13, color: t.text2, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+      <span style={{ color: t.text3 }}>Note · </span>{note}
     </div>
   )
 }

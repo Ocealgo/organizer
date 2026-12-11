@@ -1,8 +1,14 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo, task, dayFromToday, PASSWORD, USERS } from './fixtures/seed'
+import { reportsTo, task, dayFromToday, PASSWORD, USERS, openDay, todayLocal } from './fixtures/seed'
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app'
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth'
 import { getStorage, connectStorageEmulator, ref, getBytes, uploadBytes } from 'firebase/storage'
+
+/** A manager works on tasks only once the day is started; here it always is. */
+test.beforeEach(async () => {
+  await openDay('manager', todayLocal())
+  await openDay('managerPlus', todayLocal())
+})
 
 /**
  * Files on a task: attached when it is created or later, opened by the people
