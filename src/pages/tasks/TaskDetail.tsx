@@ -10,8 +10,7 @@ import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
-  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX,
-} from '../../data/tasks'
+  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
@@ -142,7 +141,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
 
   return (
     <div data-testid="task-detail" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
-      <PageHeader eyebrow={`Task · ${label(task.status)}`} title={task.title}
+      <PageHeader eyebrow={`Task #${taskCode(task.id)} · ${label(task.status)}`} title={task.title}
         subtitle={[
           task.date + (task.targetDate ? ` · target ${short(task.targetDate)}` : '') + (overdue ? ' · overdue' : ''),
           PRIORITY_LABEL[task.priority],

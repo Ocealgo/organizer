@@ -489,6 +489,24 @@ export function useTasksWithStatus(viewer: AppUser | null | undefined, status: T
 }
 
 /** How far back the board and list reach for finished work. */
+/**
+ * A short code that tells two tasks apart when their names are the same:
+ * six characters hashed (FNV-1a) from the whole document id, so it never
+ * changes and needs no counter. Hashed rather than cut from the id because
+ * a repeating task's ids all begin with the same series id.
+ */
+export function taskCode(id = ''): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
+  return h.toString(36).toUpperCase().padStart(6, '0').slice(-6)
+}
+
+/** Whether a task matches what was typed in the search box: its name or its code. */
+export function matchesSearch(x: { id?: string; title: string }, q: string): boolean {
+  const s = q.trim().toLowerCase().replace(/^#/, '')
+  return !s || x.title.toLowerCase().includes(s) || taskCode(x.id).toLowerCase().startsWith(s)
+}
+
 export const RECENT_DAYS = 14
 
 /**

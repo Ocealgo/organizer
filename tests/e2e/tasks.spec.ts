@@ -685,3 +685,31 @@ test('office staff see the day\'s task actions when ending the day', async ({ pa
   await expect(page.getByTestId('end-day-actions').getByTestId('day-line-status_done')).toContainText('Brochure layout')
   expect(id).toBeTruthy()
 })
+
+test('two tasks with the same name are told apart by their code, and either can be found by it', async ({ page, loginAs }) => {
+  await task('manager', 'manager', dayFromToday(0), 'Call the distributor')
+  await task('manager', 'manager', dayFromToday(1), 'Call the distributor')
+  await task('manager', 'manager', dayFromToday(1), 'Print the price list')
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+
+  const cards = page.locator('[data-testid^="card-"]')
+  await expect(cards).toHaveCount(3)
+  const same = cards.filter({ hasText: 'Call the distributor' })
+  const codes = await same.evaluateAll(els => els.map(e => e.textContent?.match(/#([0-9A-Z]{6})/)?.[1]))
+  expect(codes[0]).toBeTruthy()
+  expect(codes[0]).not.toBe(codes[1])
+
+  // By name: both; by code: just the one.
+  const search = page.getByTestId('task-search')
+  await search.fill('distributor')
+  await expect(cards).toHaveCount(2)
+  await search.fill(`#${codes[1]}`)
+  await expect(cards).toHaveCount(1)
+  await expect(cards.first()).toContainText(`#${codes[1]}`)
+
+  // The task page carries the same code.
+  await cards.first().click()
+  await expect(page.getByText(`Task #${codes[1]}`, { exact: false })).toBeVisible()
+})

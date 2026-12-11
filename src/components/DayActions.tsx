@@ -88,19 +88,23 @@ export function DayNoteBox({ date }: { date: string }) {
   if (!appUser || saved === null) return null
   const text = draft ?? saved
   const changed = text.trim() !== saved.trim()
+  const save = async () => {
+    setBusy(true); setMsg('')
+    try { await saveDayNote(appUser, date, text); setDraft(null); setMsg('Saved') }
+    catch { setMsg('Could not save it. Try again.') }
+    finally { setBusy(false) }
+  }
   return (
     <div data-testid="day-note" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <textarea rows={3} value={text} maxLength={DAY_NOTE_MAX} aria-label="A note on the day"
         onChange={e => { setDraft(e.target.value); setMsg('') }}
+        // Saved on leaving the box too, so a note typed just before ending
+        // the day is not lost to a missed Save tap.
+        onBlur={() => { if (changed && !busy) void save() }}
         placeholder="Anything the list above does not show — e.g. most of the afternoon went on the distributor dispute"
         style={{ ...inputStyle(t), resize: 'vertical', lineHeight: 1.5, fontFamily: 'inherit' }} />
       <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-        <GhostButton disabled={busy || !changed} onClick={async () => {
-          setBusy(true); setMsg('')
-          try { await saveDayNote(appUser, date, text); setDraft(null); setMsg('Saved') }
-          catch { setMsg('Could not save it. Try again.') }
-          finally { setBusy(false) }
-        }}>{busy ? 'Saving' : 'Save note'}</GhostButton>
+        <GhostButton disabled={busy || !changed} onClick={save}>{busy ? 'Saving' : 'Save note'}</GhostButton>
         {msg && <span style={{ fontSize: 13, color: msg === 'Saved' ? t.text3 : t.warn }}>{msg}</span>}
       </div>
     </div>

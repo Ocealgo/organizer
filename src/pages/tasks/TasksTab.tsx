@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasks, useOpenTasks, useRecentlyFinished, RECENT_DAYS, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask, checklistProgress, timeLabel, overEstimate } from '../../data/tasks'
+import { useTasks, useOpenTasks, useRecentlyFinished, RECENT_DAYS, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask, checklistProgress, timeLabel, overEstimate, taskCode, matchesSearch } from '../../data/tasks'
 import { useActiveSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import TaskBoard from './TaskBoard'
@@ -13,7 +13,7 @@ import ScopePicker from '../../components/ScopePicker'
 import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
 import ClosedView from './ClosedView'
 import type { Task, TaskStatus } from '../../types'
-import { PageHeader, EmptyState, GhostButton, ChipGroup, Field } from '../../components/ui'
+import { PageHeader, EmptyState, GhostButton, ChipGroup, Field, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import DayPicker from '../../components/DayPicker'
 import WeekPicker from '../../components/WeekPicker'
@@ -81,6 +81,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   const [view, setView] = useState<'list' | 'board' | 'calendar' | 'closed'>('board')
   const [person, setPerson] = useState<string>(focusUid ?? 'all')
   const [calMonth, setCalMonth] = useState(localMonthStr())
+  const [search, setSearch] = useState('')
   /**
    * Closed work is finished and signed off: it stays out of List, Board and
    * Calendar until asked for, so what is left to do is what you see. The
@@ -119,11 +120,14 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   // The calendar reads tasks by day; Board and List read what is open, plus
   // what was finished lately.
   const { tasks: calDayTasks } = useTasks(appUser, calRange.from, calRange.to)
-  const { tasks: openTasks, loaded: openLoaded } = useOpenTasks(appUser)
+  const { tasks: openAll, loaded: openLoaded } = useOpenTasks(appUser)
+  // The search box narrows every view by name or code; the Person filter's
+  // counts still read everything open.
+  const openTasks = useMemo(() => openAll.filter(x => matchesSearch(x, search)), [openAll, search])
   const { tasks: recent, loaded: recentLoaded } = useRecentlyFinished(appUser, addDays(today, -RECENT_DAYS))
   const loaded = openLoaded && recentLoaded
-  const tasks = useMemo(() => [...new Map([...openTasks, ...recent].map(x => [x.id, x] as const)).values()],
-    [openTasks, recent])
+  const tasks = useMemo(() => [...new Map([...openTasks, ...recent.filter(x => matchesSearch(x, search))]
+    .map(x => [x.id, x] as const)).values()], [openTasks, recent, search])
   const series = useActiveSeries(appUser)
   const [showSeries, setShowSeries] = useState(false)
   const { modal, showConfirm } = useConfirm()
@@ -145,13 +149,13 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   /** Open and overdue per person, for the Person filter's labels. */
   const perPerson = useMemo(() => {
     const m = new Map<string, { open: number; late: number }>()
-    for (const x of openTasks) {
+    for (const x of openAll) {
       const c = m.get(x.assigneeUid) ?? { open: 0, late: 0 }
       c.open++; if (isOverdue(x, today)) c.late++
       m.set(x.assigneeUid, c)
     }
     return m
-  }, [openTasks, today])
+  }, [openAll, today])
   const inScopeAll = useMemo(() => tasks.filter(x => wanted(x.assigneeUid)), [tasks, wanted])
   const inScope = useMemo(() => showClosed ? inScopeAll : inScopeAll.filter(x => x.status !== 'closed'),
     [inScopeAll, showClosed])
@@ -174,7 +178,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   const calMonthStart = `${calMonth}-01`
   /** The calendar's tasks: the month's, plus anything open from before it, once each. */
   const calTasks = view !== 'calendar' ? [] : [...new Map(
-    [...calDayTasks, ...openTasks].filter(x => wanted(x.assigneeUid) && (showClosed || x.status !== 'closed')).map(x => [x.id, x] as const)).values()]
+    [...calDayTasks, ...openTasks].filter(x => wanted(x.assigneeUid) && matchesSearch(x, search) && (showClosed || x.status !== 'closed')).map(x => [x.id, x] as const)).values()]
   const overdue = (x: Task) => isOverdue(x, today)
   const periodLabel = period === 'day' ? dayLabel(day, today)
     : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
@@ -194,6 +198,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
           textDecoration: isFinished(x) ? 'line-through' : 'none' }}>{x.title}</span>
         <span style={{ display: 'block', fontSize: 12, color: overdue(x) || (!isFinished(x) && overEstimate(x)) ? t.warn : t.text3, marginTop: 2 }}>
           {[
+            `#${taskCode(x.id)}`,
             scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
             x.targetDate && !isFinished(x) && !overdue(x) ? `target ${dayLabel(x.targetDate, today)}` : '',
@@ -324,6 +329,12 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
             </div>
           )}
         </div>
+
+        {view !== 'closed' && (
+          <input data-testid="task-search" type="search" value={search} onChange={e => setSearch(e.target.value)}
+            aria-label="Search tasks" placeholder="Search by name or #code"
+            style={{ ...inputStyle(t), maxWidth: 360 }} />
+        )}
 
         <div data-testid="task-status" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           {view === 'list' ? (
