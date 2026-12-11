@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasks, useOpenTasks, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel } from '../../data/tasks'
+import { useTasks, useOpenTasks, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask } from '../../data/tasks'
+import TaskBoard from './TaskBoard'
 import { isOfficeStaff, isFieldStaff, isAdminRole } from '../../auth/permissions'
 import CustomSelect from '../../components/CustomSelect'
 import TaskCalendar from './TaskCalendar'
@@ -79,7 +80,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   const [to, setTo] = useState(addDays(today, 6))
   const [scope, setScope] = useState<Scope>(focusUid ? (scopes.includes('everyone') ? 'everyone' : 'team') : 'mine')
   const [status, setStatus] = useState<TaskStatus | 'all' | 'overdue'>('all')
-  const [view, setView] = useState<'list' | 'board' | 'calendar' | 'closed'>('list')
+  const [view, setView] = useState<'list' | 'board' | 'calendar' | 'closed'>('board')
   const [person, setPerson] = useState<string>(focusUid ?? 'all')
   const [calMonth, setCalMonth] = useState(localMonthStr())
   /**
@@ -88,6 +89,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
    * Closed view (Overview) is about closed work and ignores this.
    */
   const [showClosed, setShowClosed] = useState(false)
+  const [moveError, setMoveError] = useState('')
   const board = useBoardColumns(appUser?.uid)
   // Office staff see every column; the column chooser is for the managers
   // who close.
@@ -199,6 +201,27 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
       </span>
     </button>
   )
+
+  /**
+   * Why a card may not be dropped on a column, or null if it may. Mirrors the
+   * rules: the person a task is for moves it between the working columns;
+   * only their manager (or an admin) closes Done work; and reopening needs a
+   * note, so it is done from the task itself.
+   */
+  const whyNot = (x: Task, s: TaskStatus): string | null => {
+    if (s === x.status) return null
+    if (x.status === 'closed') return 'reopen it from the task, with a note'
+    const closer = mayClose(appUser, team.byUid.get(x.assigneeUid), x.assigneeUid)
+    if (s === 'closed') {
+      if (!closer) return x.assigneeUid === appUser.uid ? 'your manager closes your work' : 'only their manager closes it'
+      return x.status === 'done' ? null : 'only Done work can be closed'
+    }
+    if (x.assigneeUid !== appUser.uid) {
+      return closer && x.status === 'done' ? 'reopen it from the task, with a note'
+        : `only ${x.assigneeName.split(' ')[0]} moves their own work`
+    }
+    return null
+  }
 
   const byDay = shown.reduce<Record<string, Task[]>>((m, x) => { (m[x.date] ||= []).push(x); return m }, {})
 
@@ -315,15 +338,16 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
             ))}
           </div>
         ) : (
-          <div className="oc-scroll-x" data-testid="task-board"
-            style={{ display: 'grid', gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))`, gap: 12 }}>
-            {cols.map(s => (
-              <div key={s} data-testid={`task-col-${s}`} style={{ background: t.tint, borderRadius: 6, padding: '10px 12px', minHeight: 120 }}>
-                <div style={{ fontSize: 12, color: t.text3, marginBottom: 4 }}>{label(s)} · {counts[s]}</div>
-                {inScope.filter(x => x.status === s).sort((a, b) => a.date.localeCompare(b.date)).map(x => <Row key={x.id} x={x} />)}
-              </div>
-            ))}
-          </div>
+          <>
+            <TaskBoard cols={cols} tasks={inScope} label={label} count={s => counts[s] ?? 0}
+              card={x => <Row x={x} />} whyNot={whyNot}
+              onDrop={(x, s) => {
+                setMoveError('')
+                const done = s === 'closed' ? closeTask(appUser, x) : moveTask(appUser, x, s)
+                done.catch(e => setMoveError(e?.message || 'Could not move it. Try again.'))
+              }} />
+            {moveError && <div role="alert" style={{ fontSize: 13, color: t.warn }}>{moveError}</div>}
+          </>
         )}
       </div>
     </div>

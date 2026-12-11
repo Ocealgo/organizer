@@ -537,8 +537,7 @@ export default function SalesView({ name }: Props) {
   if (screen === 'allocations') return <AllocationManager onBack={() => { const ret = allocReturnScreen; setHighlightAllocationId(undefined); setAllocSalesRepOnly(false); setAllocReturnScreen('home'); setScreen(ret) }} parties={parties} canDispatch={false} canMarkPaid={false} highlightId={highlightAllocationId} salesRepOnly={allocSalesRepOnly} />
   if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
   if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} onBack={() => setScreen('home')} />
-  // Opens on their own tasks with the form already out, the task for them.
-  if (screen === 'tasks' && holdsTasks) return <TasksTab startAdding onBack={() => setScreen('home')} />
+  if (screen === 'tasks' && holdsTasks) return <TasksTab onBack={() => setScreen('home')} />
   // A sales manager working a field day logs their meetings and desk time on
   // the same screen they punch in on. A rep never reaches it — the row that
   // leads here is theirs only.
@@ -991,6 +990,18 @@ export default function SalesView({ name }: Props) {
                 onClick={() => setScreen('managerLog')}
               />
             )}
+            {/* A manager's own tasks: they hold work of their own, team or no
+                team. Opens on the board of their own work, New task at the top. */}
+            {holdsTasks && (() => {
+              const mine = openTasks.filter(x => x.assigneeUid === appUser!.uid)
+              const late = mine.filter(x => isOverdue(x, todayStr())).length
+              return (
+                <ListRow title="My tasks" desc="Your own work — add one, or move it along the board"
+                  value={mine.length ? `${mine.length} open${late ? ` · ${late} overdue` : ''}` : undefined}
+                  warn={late > 0}
+                  onClick={() => setScreen('tasks')} />
+              )
+            })()}
             <ListRow
               title="Add an expense"
               desc="Log travel, food and daily allowance"
@@ -1031,16 +1042,6 @@ export default function SalesView({ name }: Props) {
               value={weeksToSubmit > 0 ? `${weeksToSubmit} week${weeksToSubmit > 1 ? 's' : ''} to submit` : undefined}
               warn={weeksToSubmit > 0}
               onClick={() => { setExpenseDefaultToDay(false); setScreen('expenses') }} />
-            {holdsTasks && (() => {
-              const mine = openTasks.filter(x => x.assigneeUid === appUser!.uid)
-              const late = mine.filter(x => isOverdue(x, todayStr())).length
-              return (
-                <ListRow title="Add my task" desc="Something for yourself — it lands on your own task list"
-                  value={mine.length ? `${mine.length} open${late ? ` · ${late} overdue` : ''}` : undefined}
-                  warn={late > 0}
-                  onClick={() => setScreen('tasks')} />
-              )
-            })()}
           </RowGroup>
         </div>
 

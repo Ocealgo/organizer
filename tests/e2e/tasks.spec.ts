@@ -207,6 +207,7 @@ test('a closer reopens work with a note; the note is required, counted, and reac
   await loginAs('manager')
   await page.getByRole('button', { name: /^Tasks/ }).first().click()
   await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
+  await page.getByTestId('task-status').getByRole('button', { name: 'List', exact: true }).click()
   // Closed work is out of the list until asked for.
   await expect(page.getByTestId('task-status').getByRole('button', { name: /^Closed 1/ })).toHaveCount(0)
   await page.getByTestId('show-closed').getByRole('checkbox').check()
@@ -417,7 +418,8 @@ test('a manager picks one person, and Overdue finds their work from last month',
   await expect(page.getByText('Priya newsletter')).toBeVisible()
   await expect(page.getByText('Sana old poster')).toHaveCount(0)
 
-  // Overdue ignores the range.
+  // Overdue ignores the range. It is a List filter; the board is the default.
+  await page.getByTestId('task-status').getByRole('button', { name: 'List', exact: true }).click()
   await page.getByTestId('task-status').getByRole('button', { name: /^Overdue 1/ }).click()
   const overdue = page.getByTestId('task-overdue')
   await expect(overdue).toContainText('Sana old poster')
@@ -470,25 +472,26 @@ test('a manager on a field day adds a task for themselves from Your day', async 
   await loginAs('manager')
   await page.getByRole('button', { name: 'Your day' }).click()
 
-  // Their own count, overdue included, sits on the row under Yours.
-  const row = page.getByRole('button', { name: /^Add my task/ })
+  // Their own count, overdue included, sits on the My tasks row under Today.
+  const row = page.getByRole('button', { name: /^My tasks/ })
   await expect(row).toContainText('1 open · 1 overdue')
   await row.click()
 
-  // Straight to the form, the task theirs.
-  await expect(page.getByTestId('tasks-tab')).toBeVisible()
+  // Their own board, New task at the top.
+  await expect(page.getByTestId('task-board')).toBeVisible()
+  await page.getByRole('button', { name: 'New task' }).click()
   await page.getByTestId('task-form').getByPlaceholder('e.g. Design the Diwali poster').fill('Call the distributor')
   await page.getByRole('button', { name: 'Add task' }).click()
   await expect(page.getByTestId('tasks-tab')).toContainText('Call the distributor')
 
   await page.getByRole('button', { name: /Back/ }).first().click()
-  await expect(page.getByRole('button', { name: /^Add my task/ })).toContainText('2 open · 1 overdue')
+  await expect(page.getByRole('button', { name: /^My tasks/ })).toContainText('2 open · 1 overdue')
 })
 
-test('a rep has no Add my task row', async ({ page, loginAs }) => {
+test('a rep has no My tasks row', async ({ page, loginAs }) => {
   await loginAs('rep')
   await expect(page.getByTestId('field-greeting')).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Add my task/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^My tasks/ })).toHaveCount(0)
 })
 
 test('List hides closed work until Show closed is ticked', async ({ page, loginAs }) => {
@@ -496,6 +499,7 @@ test('List hides closed work until Show closed is ticked', async ({ page, loginA
   await task('staff', 'staff', dayFromToday(0), 'Still to write')
   await loginAs('staff')
   await openAllTasks(page)
+  await page.getByTestId('task-status').getByRole('button', { name: 'List', exact: true }).click()
   const box = page.getByTestId('show-closed').getByRole('checkbox')
   await expect(box).not.toBeChecked()
   await expect(page.getByTestId('tasks-tab')).toContainText('Still to write')
@@ -503,4 +507,36 @@ test('List hides closed work until Show closed is ticked', async ({ page, loginA
   await box.check()
   await expect(page.getByRole('button', { name: /Signed-off brief/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Signed-off brief/ })).toContainText('Closed')
+})
+
+test('the board is the default; a card drags to a column it may go to, and a forbidden column says why', async ({ page, loginAs }) => {
+  await reportsTo('staff', 'manager')
+  const id = await task('staff', 'staff', dayFromToday(0), 'Drag me along')
+  const doneId = await finishedTask('staff', 'staff', dayFromToday(0), 'Finished piece')
+  await loginAs('staff')
+  await openAllTasks(page)
+  await expect(page.getByTestId('task-board')).toBeVisible()
+
+  const drag = async (cardId: string, col: string) => {
+    const from = (await page.getByTestId(`card-${cardId}`).boundingBox())!
+    await page.mouse.move(from.x + 20, from.y + 15)
+    await page.mouse.down()
+    await page.mouse.move(from.x + 40, from.y + 30, { steps: 4 })
+    await page.getByTestId(`task-col-${col}`).scrollIntoViewIfNeeded()
+    const to = (await page.getByTestId(`task-col-${col}`).boundingBox())!
+    await page.mouse.move(to.x + 60, to.y + 60, { steps: 6 })
+  }
+
+  await drag(id, 'in_progress')
+  await page.mouse.up()
+  await expect(page.getByTestId('task-col-in_progress').getByTestId(`card-${id}`)).toBeVisible()
+  await expect(page.getByTestId('task-detail')).toHaveCount(0)
+
+  // Closing is her manager's: the column is marked while she holds the card.
+  await page.getByTestId('show-closed').getByRole('checkbox').check()
+  await drag(doneId, 'closed')
+  await expect(page.getByTestId('task-col-closed')).toHaveAttribute('data-blocked', 'true')
+  await expect(page.getByTestId('drop-refused')).toContainText('your manager closes your work')
+  await page.mouse.up()
+  await expect(page.getByTestId('task-col-done').getByTestId(`card-${doneId}`)).toBeVisible()
 })
