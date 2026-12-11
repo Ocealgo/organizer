@@ -100,7 +100,7 @@ export function DayNoteBox({ date }: { date: string }) {
   }
   return (
     <div data-testid="day-note" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <textarea rows={3} value={text} maxLength={DAY_NOTE_MAX} aria-label="A note on the day"
+      <textarea rows={3} value={text} maxLength={DAY_NOTE_MAX} aria-label="Additional note on the day"
         onChange={e => { setDraft(e.target.value); setMsg('') }}
         // Saved on leaving the box too, so a note typed just before ending
         // the day is not lost to a missed Save tap.

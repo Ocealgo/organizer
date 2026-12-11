@@ -990,7 +990,7 @@ export default function SalesView({ name }: Props) {
             {appUser?.role === 'sales_manager' && (
               <ListRow
                 title="What I did"
-                desc="Meetings and days out with a rep — today, or a recent day you missed"
+                desc="Your day from your tasks, a note on it, and any meetings or days out with a rep"
                 onClick={() => setScreen('managerLog')}
               />
             )}

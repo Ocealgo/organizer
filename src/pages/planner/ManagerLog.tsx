@@ -485,7 +485,7 @@ export default function ManagerLog({ onBack, onOpenTask }: Props) {
         title={isAdmin ? 'Monitor managers' : 'What I did'}
         subtitle={isAdmin
           ? 'Meetings and days out with a rep — and every change made to them.'
-          : 'Only the parts the app cannot see for itself.'}
+          : 'What your tasks show you did, a note on the day, and any meetings or days out with a rep.'}
         onBack={onBack}
       />
 
@@ -505,7 +505,7 @@ export default function ManagerLog({ onBack, onOpenTask }: Props) {
               <DayActions date={logDate} onOpenTask={onOpenTask} />
             </Section>
 
-            <Section label="A note on the day">
+            <Section label="Additional note on the day (optional)">
               <DayNoteBox date={logDate} />
             </Section>
 

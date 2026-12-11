@@ -673,13 +673,13 @@ test('What I did fills in from the manager\'s own task actions that day, with a 
   await expect(day.getByTestId('day-line-status_in_progress')).toContainText('Call the distributor')
   await expect(day).not.toContainText('Old follow-up')
 
-  await page.getByLabel('A note on the day').fill('Afternoon went on the stock dispute.')
+  await page.getByLabel('Additional note on the day').fill('Afternoon went on the stock dispute.')
   await page.getByTestId('day-note').getByRole('button', { name: 'Save note' }).click()
   await expect(page.getByTestId('day-note')).toContainText('Saved')
   await page.reload()
   await page.getByRole('button', { name: 'Your day' }).click()
   await page.getByRole('button', { name: /^What I did/ }).click()
-  await expect(page.getByLabel('A note on the day')).toHaveValue('Afternoon went on the stock dispute.')
+  await expect(page.getByLabel('Additional note on the day')).toHaveValue('Afternoon went on the stock dispute.')
 })
 
 test('office staff see the day\'s task actions when ending the day', async ({ page, loginAs }) => {
