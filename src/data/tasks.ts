@@ -43,12 +43,12 @@ export function mayClose(viewer: AppUser | null | undefined, assignee: { uid: st
 }
 
 /**
- * The words for a status, for whoever is reading. Office staff see Closed as
- * Approved — it is their manager accepting the work — while managers, who do
- * the closing, see Closed. The stored value is `closed` for both.
+ * The words for a status, for whoever is reading. Everyone reads Closed now:
+ * office staff used to see it as Approved, which read like a second, separate
+ * step from the one their manager takes.
  */
-export function statusLabelFor(viewer: { role: AppUser['role'] } | null | undefined, s: TaskStatus): string {
-  return s === 'closed' && isOfficeStaff(viewer) ? 'Approved' : STATUS_LABEL[s]
+export function statusLabelFor(_viewer: { role: AppUser['role'] } | null | undefined, s: TaskStatus): string {
+  return STATUS_LABEL[s]
 }
 
 /** The day it must be finished by: its target date when it has one, else its day. */
@@ -189,8 +189,8 @@ function closeInto(batch: ReturnType<typeof writeBatch>, by: AppUser, t: Task, n
   })
   historyLine(batch, t.id!, { action: 'closed', from: 'done', to: 'closed', by: by.uid, byName: by.name, at: now })
   if (t.assigneeUid !== by.uid) {
-    // Told to the person who did it, in their words: their manager approved it.
-    alertTo(batch, t.assigneeUid, 'task_closed', `${by.name} approved "${t.title}"`, t.id!)
+    // Told to the person who did it: their manager closed it.
+    alertTo(batch, t.assigneeUid, 'task_closed', `${by.name} closed "${t.title}"`, t.id!)
   }
 }
 

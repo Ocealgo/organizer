@@ -193,11 +193,11 @@ test('a manager closes their reportee\'s Done work from To close, and they are t
 
   await page.goto('/')
   await page.getByRole('button', { name: /^Notifications/ }).click()
-  await expect(page.getByText('Manoj Manager approved "Press release"')).toBeVisible()
+  await expect(page.getByText('Manoj Manager closed "Press release"')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.goto('/')
-  // Approved (closed): still finished, and no longer hers to untick.
-  await expect(page.getByTestId('today-tasks')).toContainText('Approved by Manoj Manager')
+  // Closed: still finished, and no longer hers to untick.
+  await expect(page.getByTestId('today-tasks')).toContainText('Closed by Manoj Manager')
   await expect(page.getByRole('button', { name: 'Mark "Press release" not done' })).toHaveCount(0)
 })
 
@@ -207,6 +207,9 @@ test('a closer reopens work with a note; the note is required, counted, and reac
   await loginAs('manager')
   await page.getByRole('button', { name: /^Tasks/ }).first().click()
   await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
+  // Closed work is out of the list until asked for.
+  await expect(page.getByTestId('task-status').getByRole('button', { name: /^Closed 1/ })).toHaveCount(0)
+  await page.getByTestId('show-closed').getByRole('checkbox').check()
   await page.getByTestId('task-status').getByRole('button', { name: /^Closed 1/ }).click()
   await page.getByRole('button', { name: /Instagram carousel/ }).click()
   const box = page.getByTestId('close-reopen')
@@ -293,6 +296,7 @@ test('a manager ticks board columns off, at least one stays, and the choice is r
   await loginAs('manager')
   await openDashboardTasks(page)
   await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
+  await page.getByTestId('show-closed').getByRole('checkbox').check()
   for (const s of ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']) {
     await expect(page.getByTestId(`task-col-${s}`)).toBeVisible()
   }
@@ -313,23 +317,26 @@ test('a manager ticks board columns off, at least one stays, and the choice is r
   await expect(page.getByTestId('task-col-done')).toHaveCount(0)
 })
 
-test('office staff see every column with no chooser, Approved for Closed, and an Overview', async ({ page, loginAs }) => {
+test('office staff see every column with no chooser, Closed by that name, and an Overview', async ({ page, loginAs }) => {
   await reportsTo('staff', 'manager')
-  await finishedTask('staff', 'staff', dayFromToday(0), 'Approved story', { closedBy: 'manager', doneDaysLate: 0 })
+  await finishedTask('staff', 'staff', dayFromToday(0), 'Closed story', { closedBy: 'manager', doneDaysLate: 0 })
   await loginAs('staff')
   await openAllTasks(page)
   await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
   await expect(page.getByTestId('board-columns')).toHaveCount(0)
+  // Closed stays off the board until the box is ticked.
+  await expect(page.getByTestId('task-col-closed')).toHaveCount(0)
+  await page.getByTestId('show-closed').getByRole('checkbox').check()
   for (const s of ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'closed']) {
     await expect(page.getByTestId(`task-col-${s}`)).toBeVisible()
   }
-  await expect(page.getByTestId('task-col-closed')).toContainText('Approved · 1')
+  await expect(page.getByTestId('task-col-closed')).toContainText('Closed · 1')
 
   await page.getByTestId('task-status').getByRole('button', { name: 'Overview', exact: true }).click()
   const view = page.getByTestId('closed-view')
-  await expect(view).toContainText('By the day it was approved')
-  await expect(view.locator('.oc-stats')).toContainText('1Approved')
-  await expect(page.getByTestId('closed-table').getByRole('row', { name: /Approved story/ })).toContainText('Manoj Manager')
+  await expect(view).toContainText('By the day it was closed')
+  await expect(view.locator('.oc-stats')).toContainText('1Closed')
+  await expect(page.getByTestId('closed-table').getByRole('row', { name: /Closed story/ })).toContainText('Manoj Manager')
 })
 
 test('a task can have a target date; it shows on the day and overdue counts from it', async ({ page, loginAs, asAlso }) => {
@@ -482,4 +489,18 @@ test('a rep has no Add my task row', async ({ page, loginAs }) => {
   await loginAs('rep')
   await expect(page.getByTestId('field-greeting')).toBeVisible()
   await expect(page.getByRole('button', { name: /^Add my task/ })).toHaveCount(0)
+})
+
+test('List hides closed work until Show closed is ticked', async ({ page, loginAs }) => {
+  await finishedTask('staff', 'staff', dayFromToday(0), 'Signed-off brief', { closedBy: 'manager' })
+  await task('staff', 'staff', dayFromToday(0), 'Still to write')
+  await loginAs('staff')
+  await openAllTasks(page)
+  const box = page.getByTestId('show-closed').getByRole('checkbox')
+  await expect(box).not.toBeChecked()
+  await expect(page.getByTestId('tasks-tab')).toContainText('Still to write')
+  await expect(page.getByRole('button', { name: /Signed-off brief/ })).toHaveCount(0)
+  await box.check()
+  await expect(page.getByRole('button', { name: /Signed-off brief/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Signed-off brief/ })).toContainText('Closed')
 })

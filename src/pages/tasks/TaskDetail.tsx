@@ -88,15 +88,13 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
       case 'unlinked': return `removed a link: ${h.to}`
       case 'attached': return `attached ${h.to}`
       case 'detached': return `removed the file ${h.to}`
-      case 'closed': return approved ? 'approved it' : 'closed it'
+      case 'closed': return 'closed it'
       case 'reopened': return `reopened it: “${h.to}”`
     }
   }
 
   const reassignTo = assignableFor(appUser, team)
   const overdue = isOverdue(task, localDateStr())
-  /** Office staff read Closed as Approved: their manager accepting the work. */
-  const approved = statusLabelFor(appUser, 'closed') === 'Approved'
   const label = (s: Task['status']) => statusLabelFor(appUser, s)
   const short = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
   const stamp = (at?: number | null) => at ? when(at) : ''
@@ -118,7 +116,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
         {(task.completedAt || closed || task.reopenCount) ? (
           <div data-testid="task-closing" style={{ fontSize: 13, color: t.text2, lineHeight: 1.6 }}>
             {task.completedAt ? <div>Done {stamp(task.completedAt)}</div> : null}
-            {closed && <div>{approved ? 'Approved' : 'Closed'} by {task.closedByName} · {stamp(task.closedAt)}</div>}
+            {closed && <div>Closed by {task.closedByName} · {stamp(task.closedAt)}</div>}
             {task.reopenCount ? (
               <div style={{ color: t.warn }}>
                 Reopened {task.reopenCount} time{task.reopenCount === 1 ? '' : 's'}

@@ -162,7 +162,7 @@ function titleFor(alert) {
     case 'task_assigned': return 'New task'
     case 'task_status': return 'Task updated'
     case 'task_comment': return 'New comment'
-    case 'task_closed': return 'Task approved'
+    case 'task_closed': return 'Task closed'
     case 'task_reopened': return 'Task sent back'
     case 'plan_submitted': return 'Plan to approve'
     case 'plan_returned': return 'Plan sent back'

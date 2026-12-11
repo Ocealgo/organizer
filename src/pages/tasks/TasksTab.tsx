@@ -82,11 +82,17 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   const [view, setView] = useState<'list' | 'board' | 'calendar' | 'closed'>('list')
   const [person, setPerson] = useState<string>(focusUid ?? 'all')
   const [calMonth, setCalMonth] = useState(localMonthStr())
+  /**
+   * Closed work is finished and signed off: it stays out of List, Board and
+   * Calendar until asked for, so what is left to do is what you see. The
+   * Closed view (Overview) is about closed work and ignores this.
+   */
+  const [showClosed, setShowClosed] = useState(false)
   const board = useBoardColumns(appUser?.uid)
-  // Office staff see every column, and Closed reads Approved; the column
-  // chooser and the closing wording are for the managers who close.
+  // Office staff see every column; the column chooser is for the managers
+  // who close.
   const office = isOfficeStaff(appUser)
-  const cols = office ? STATUS_ORDER : board.cols
+  const cols = (office ? STATUS_ORDER : board.cols).filter(s => showClosed || s !== 'closed')
   const label = (s: TaskStatus) => statusLabelFor(appUser, s)
   const [openId, setOpenId] = useState<string | undefined>(initialTaskId)
   const [adding, setAdding] = useState(!!startAdding)
@@ -138,15 +144,19 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
     }
     return m
   }, [openTasks, today])
-  const inScope = useMemo(() => tasks.filter(x => wanted(x.assigneeUid)), [tasks, wanted])
+  const inScopeAll = useMemo(() => tasks.filter(x => wanted(x.assigneeUid)), [tasks, wanted])
+  const inScope = useMemo(() => showClosed ? inScopeAll : inScopeAll.filter(x => x.status !== 'closed'),
+    [inScopeAll, showClosed])
+  // A Closed chip picked, then the box unticked: back to All.
+  const statusShown = status === 'closed' && !showClosed ? 'all' : status
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: inScope.length }
-    STATUS_ORDER.forEach(s => { c[s] = inScope.filter(x => x.status === s).length })
+    STATUS_ORDER.forEach(s => { c[s] = inScopeAll.filter(x => x.status === s).length })
     return c
-  }, [inScope])
-  const shown = status === 'overdue' ? overdueList
-    : (status === 'all' ? inScope : inScope.filter(x => x.status === status))
+  }, [inScope, inScopeAll])
+  const shown = statusShown === 'overdue' ? overdueList
+    : (statusShown === 'all' ? inScope : inScope.filter(x => x.status === statusShown))
       .slice().sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
 
   if (!appUser) return null
@@ -156,13 +166,12 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   const calMonthStart = `${calMonth}-01`
   /** The calendar's tasks: the month's, plus anything open from before it, once each. */
   const calTasks = view !== 'calendar' ? [] : [...new Map(
-    [...tasks, ...openTasks].filter(x => wanted(x.assigneeUid)).map(x => [x.id, x] as const)).values()]
+    [...tasks, ...openTasks].filter(x => wanted(x.assigneeUid) && (showClosed || x.status !== 'closed')).map(x => [x.id, x] as const)).values()]
   const overdue = (x: Task) => isOverdue(x, today)
   const periodLabel = period === 'day' ? dayLabel(day, today)
     : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
     : period === 'month' ? new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
     : `${range.from} to ${range.to}`
-  const finished = (counts.done ?? 0) + (counts.closed ?? 0)
 
   const Row = ({ x }: { x: Task }) => (
     <button className="oc-row" data-testid={`task-${x.id}`} onClick={() => setOpenId(x.id)}
@@ -199,10 +208,10 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
         title={view === 'calendar'
           ? new Date(calMonthStart + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
           : status === 'overdue' && view === 'list' ? 'Overdue' : period === 'custom' ? 'Tasks' : periodLabel}
-        subtitle={view === 'closed' ? (office ? 'Your finished and approved work' : 'Closed work, by the day it was closed')
+        subtitle={view === 'closed' ? (office ? 'Your finished and closed work' : 'Closed work, by the day it was closed')
           : view === 'calendar' ? 'Each task on the day it is due'
           : status === 'overdue' && view === 'list' ? 'Unfinished and past its due day, from any date'
-          : `${counts.all - finished} open · ${counts.done ?? 0} done · ${counts.closed ?? 0} ${office ? 'approved' : 'closed'}`}
+          : `${inScope.filter(x => !isFinished(x)).length} open · ${counts.done ?? 0} done · ${counts.closed ?? 0} closed`}
         onBack={onBack}
         right={<GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
 
@@ -255,14 +264,25 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
 
         <div data-testid="task-status" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           {view === 'list' ? (
-            <ChipGroup value={status} onChange={setStatus}
+            <ChipGroup value={statusShown} onChange={setStatus}
               options={[{ id: 'all' as const, label: `All ${counts.all}` },
                 { id: 'overdue' as const, label: `Overdue ${overdueList.length}` },
-                ...STATUS_ORDER.map(s => ({ id: s, label: `${label(s)} ${counts[s]}` }))]} />
+                ...STATUS_ORDER.filter(s => showClosed || s !== 'closed')
+                  .map(s => ({ id: s, label: `${label(s)} ${counts[s]}` }))]} />
           ) : view === 'board' && !office ? <BoardColumnPicker cols={board.cols} toggle={board.toggle} /> : <span />}
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          {view !== 'closed' && (
+            <label data-testid="show-closed" style={{ display: 'inline-flex', alignItems: 'center', gap: 8,
+              fontSize: 13, color: t.text2, cursor: 'pointer', minHeight: 44 }}>
+              <input type="checkbox" checked={showClosed} onChange={e => setShowClosed(e.target.checked)}
+                style={{ width: 16, height: 16, accentColor: t.text2, cursor: 'pointer' }} />
+              Show closed{counts.closed ? ` · ${counts.closed}` : ''}
+            </label>
+          )}
           <ChipGroup value={view} onChange={setView}
             options={[{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }, { id: 'calendar', label: 'Calendar' },
               { id: 'closed', label: office ? 'Overview' : 'Closed' }]} />
+          </div>
         </div>
 
         {view === 'closed' ? (

@@ -141,7 +141,7 @@ export default function WorkView({ primary }: {
             {isDone ? '✓' : ''}
           </button>
         ) : (
-          <span aria-label={`"${x.title}" is approved`} title={`Approved by ${x.closedByName ?? 'your manager'}`}
+          <span aria-label={`"${x.title}" is closed`} title={`Closed by ${x.closedByName ?? 'your manager'}`}
             style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: 'inline-flex', alignItems: 'center',
               justifyContent: 'center', border: `0.5px dashed ${t.border2}`, color: t.text3, fontSize: 13,
               background: isDone ? t.tint : 'transparent' }}>
@@ -155,7 +155,7 @@ export default function WorkView({ primary }: {
           <span style={{ display: 'block', fontSize: 12, color: carried && isOverdue(x, today) ? t.warn : t.text3, marginTop: 2 }}>
             {[carried ? (isOverdue(x, today) ? overdueLabel(x, today) : `planned ${shortDay(x.date)}`) : '',
               x.logged ? `Logged${x.minutes ? ` · ${minutesLabel(x.minutes)}` : ''}` : '',
-              isClosed ? `Approved by ${x.closedByName ?? 'your manager'}` : '',
+              isClosed ? `Closed by ${x.closedByName ?? 'your manager'}` : '',
               x.targetDate && !isDone && !(carried && isOverdue(x, today)) ? `${isOverdue(x, today) ? 'overdue · ' : ''}target ${shortDay(x.targetDate)}` : '',
               x.reopenCount && !isDone ? `Reopened: ${x.lastReopenNote ?? ''}` : '',
               x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
