@@ -653,7 +653,7 @@ test('time put in can be logged against each task when ending the day', async ({
 
 // ── The day, filled in from tasks ───────────────────────────────────────────
 
-test('What I did fills in from the manager\'s own task actions that day, with a note of their own', async ({ page, loginAs }) => {
+test('My activity fills in from the manager\'s own task actions that day, with a note of their own; What I did is only meetings and days out', async ({ page, loginAs }) => {
   // Yesterday's work is not today's.
   await task('manager', 'manager', dayFromToday(-1), 'Old follow-up')
   await loginAs('manager')
@@ -667,7 +667,13 @@ test('What I did fills in from the manager\'s own task actions that day, with a 
   await page.getByRole('button', { name: /Back/ }).first().click()
   await page.getByRole('button', { name: /Back/ }).first().click()
 
+  // What I did is only the log; the day's task work is in My activity.
   await page.getByRole('button', { name: /^What I did/ }).click()
+  await expect(page.getByTestId('day-actions')).toHaveCount(0)
+  await page.getByRole('button', { name: /Back/ }).first().click()
+
+  await page.getByRole('button', { name: /^My activity/ }).click()
+  await page.getByRole('button', { name: 'A day', exact: true }).click()
   const day = page.getByTestId('day-actions')
   await expect(day.getByTestId('day-line-created')).toContainText('Call the distributor')
   await expect(day.getByTestId('day-line-status_in_progress')).toContainText('Call the distributor')
@@ -678,7 +684,8 @@ test('What I did fills in from the manager\'s own task actions that day, with a 
   await expect(page.getByTestId('day-note')).toContainText('Saved')
   await page.reload()
   await page.getByRole('button', { name: 'Your day' }).click()
-  await page.getByRole('button', { name: /^What I did/ }).click()
+  await page.getByRole('button', { name: /^My activity/ }).click()
+  await page.getByRole('button', { name: 'A day', exact: true }).click()
   await expect(page.getByLabel('Additional note on the day')).toHaveValue('Afternoon went on the stock dispute.')
 })
 

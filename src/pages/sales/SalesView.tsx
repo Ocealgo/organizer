@@ -537,15 +537,14 @@ export default function SalesView({ name }: Props) {
   if (screen === 'expenses')    return <ExpenseLogger onBack={() => setScreen('home')} onLogVisit={date => { setVisitInitialDate(date); setScreen('visits') }} defaultToDay={expenseDefaultToDay} />
   if (screen === 'credits')     return <CreditBook onBack={() => { const ret = creditReturnScreen; setDeepLinkPaymentPartyId(undefined); setDeepLinkPaymentId(undefined); setCreditReturnScreen('home'); setScreen(ret) }} initialPartyId={deepLinkPaymentPartyId} focusPaymentId={deepLinkPaymentId} salesRepOnly={!!deepLinkPaymentId} />
   if (screen === 'allocations') return <AllocationManager onBack={() => { const ret = allocReturnScreen; setHighlightAllocationId(undefined); setAllocSalesRepOnly(false); setAllocReturnScreen('home'); setScreen(ret) }} parties={parties} canDispatch={false} canMarkPaid={false} highlightId={highlightAllocationId} salesRepOnly={allocSalesRepOnly} />
-  if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
+  if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onOpenTask={appUser?.role === 'sales_manager' ? id => { setTaskToOpen(id); setScreen('tasks') } : undefined} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
   if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} onBack={() => setScreen('home')} />
-  if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen}
-    onBack={() => { setScreen(taskToOpen ? 'managerLog' : 'home'); setTaskToOpen(undefined) }} />
+  if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen} backToCaller
+    onBack={() => { setScreen(taskToOpen ? 'history' : 'home'); setTaskToOpen(undefined) }} />
   // A sales manager working a field day logs their meetings and desk time on
   // the same screen they punch in on. A rep never reaches it — the row that
   // leads here is theirs only.
-  if (screen === 'managerLog') return <ManagerLog onBack={() => setScreen('home')}
-    onOpenTask={holdsTasks ? id => { setTaskToOpen(id); setScreen('tasks') } : undefined} />
+  if (screen === 'managerLog') return <ManagerLog onBack={() => setScreen('home')} />
 
   // Online Sales — not built yet
   if (isOnline) return (
@@ -984,13 +983,13 @@ export default function SalesView({ name }: Props) {
               disabled={isOnFullLeave || dutyLoading || !isOnDuty}
               onClick={() => setScreen('contact')}
             />
-            {/* A manager's own day: meetings and days out with a rep, the
-                day's task work and a note. Not gated on a duty session, so a
+            {/* A manager's meetings and days out with a rep (their task work
+                and day note are in My activity). Not gated on a duty session, so a
                 day that got away can still be logged. A rep never sees it. */}
             {appUser?.role === 'sales_manager' && (
               <ListRow
                 title="What I did"
-                desc="Your day from your tasks, a note on it, and any meetings or days out with a rep"
+                desc="Meetings and days out with a rep — today, or a recent day you missed"
                 onClick={() => setScreen('managerLog')}
               />
             )}

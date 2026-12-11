@@ -50,10 +50,12 @@ const dayLabel = (s: string, today: string) => {
  *
  * `focusUid` opens it on one person (from My team).
  */
-export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding }: {
+export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding, backToCaller }: {
   onBack: () => void
   /** Open with the new-task form already out (Your day → Add my task). */
   startAdding?: boolean
+  /** Back from the task given in initialTaskId leaves Tasks altogether. */
+  backToCaller?: boolean
   initialTaskId?: string
   focusUid?: string
 }) {
@@ -174,7 +176,10 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
       .slice().sort((a, b) => dueOf(a).localeCompare(dueOf(b)) || a.createdAt - b.createdAt)
 
   if (!appUser) return null
-  if (openId) return <TaskDetail id={openId} team={team} onBack={() => setOpenId(undefined)} />
+  // A task opened from a list elsewhere (My activity) goes back there, not to
+  // a board the person never saw.
+  if (openId) return <TaskDetail id={openId} team={team}
+    onBack={() => { if (backToCaller && openId === initialTaskId) onBack(); else setOpenId(undefined) }} />
 
   const focusName = who !== 'all' ? team.byUid.get(who)?.name : undefined
   const calMonthStart = `${calMonth}-01`

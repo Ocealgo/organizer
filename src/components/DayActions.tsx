@@ -116,10 +116,10 @@ export function DayNoteBox({ date }: { date: string }) {
 }
 
 /** Someone's note on a day, read only, for an admin; nothing when there is none. */
-export function DayNoteView({ uid, date }: { uid: string; date: string }) {
+export function DayNoteView({ uid, date, empty }: { uid: string; date: string; empty?: string }) {
   const { t } = useTheme()
   const note = useDayNote(uid, date)
-  if (!note) return null
+  if (!note) return empty && note === '' ? <div style={{ fontSize: 13, color: t.text3 }}>{empty}</div> : null
   return (
     <div data-testid="day-note-view" style={{ fontSize: 13, color: t.text2, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
       <span style={{ color: t.text3 }}>Note · </span>{note}

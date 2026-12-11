@@ -25,7 +25,7 @@ import {
   ChipGroup, GhostButton, PrimaryButton, inputStyle,
 } from '../../components/ui'
 import { localDateStr } from '../../utils/date'
-import DayActions, { DayNoteBox, DayNoteView } from '../../components/DayActions'
+import DayActions, { DayNoteView } from '../../components/DayActions'
 
 interface Props {
   onBack: () => void
@@ -485,7 +485,7 @@ export default function ManagerLog({ onBack, onOpenTask }: Props) {
         title={isAdmin ? 'Monitor managers' : 'What I did'}
         subtitle={isAdmin
           ? 'Meetings and days out with a rep — and every change made to them.'
-          : 'What your tasks show you did, a note on the day, and any meetings or days out with a rep.'}
+          : 'Meetings and days out with a rep — today, or a recent day you missed.'}
         onBack={onBack}
       />
 
@@ -497,17 +497,10 @@ export default function ManagerLog({ onBack, onOpenTask }: Props) {
           <>
             <Note>
               Approvals, dispatches, the week you assigned and the money you confirmed are
-              already recorded against your name — no need to write those here. Your work on
-              tasks fills in below by itself. This is for what nothing else sees.
+              already recorded against your name, and your work on tasks with your note on the
+              day is in My activity — no need to write those here. This is for meetings and
+              days out with a rep, which nothing else sees.
             </Note>
-
-            <Section label={`From your tasks · ${logDate === today ? 'today' : longDay(logDate)}`}>
-              <DayActions date={logDate} onOpenTask={onOpenTask} />
-            </Section>
-
-            <Section label="Additional note on the day (optional)">
-              <DayNoteBox date={logDate} />
-            </Section>
 
             <Section label={editingId ? 'Edit this entry' : 'Log something'}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
