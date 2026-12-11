@@ -307,6 +307,48 @@ export function useTasks(viewer: AppUser | null | undefined, from: string, to: s
  * Every task with one status, whatever its day: Done ones for the To close
  * list. Admins read them all; anyone else, the ones they are on.
  */
+/** Not finished yet: what can be late, and what carries forward to the next day. */
+export const OPEN_STATUSES: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'blocked']
+
+/**
+ * Every unfinished task the viewer can see, whatever day it is on.
+ *
+ * The period screens ask for tasks by their day, so work left over from an
+ * earlier week fell out of every view the moment the week changed: an
+ * overdue task was only ever red inside the range somebody happened to pick.
+ * This is the query that does not depend on a range: the work screen's
+ * "Still open from earlier", the Overdue filter and the calendar read it.
+ * Uses the same (viewerUids, status) index as useTasksWithStatus.
+ */
+export function useOpenTasks(viewer: AppUser | null | undefined) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const admin = isAdminRole(viewer)
+  useEffect(() => {
+    if (!viewer) return
+    setLoaded(false)
+    const base = collection(db, 'tasks')
+    const q = admin
+      ? query(base, where('status', 'in', OPEN_STATUSES))
+      : query(base, where('viewerUids', 'array-contains', viewer.uid), where('status', 'in', OPEN_STATUSES))
+    return onSnapshot(q, snap => {
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)))
+      setLoaded(true)
+    })
+  }, [viewer?.uid, admin])
+  return { tasks, loaded }
+}
+
+/** Whole days from one YYYY-MM-DD to another (positive when `to` is later). */
+export const daysBetween = (from: string, to: string) =>
+  Math.round((new Date(to + 'T00:00:00').getTime() - new Date(from + 'T00:00:00').getTime()) / 86400000)
+
+/** "overdue 3 days", "overdue 1 day". */
+export const overdueLabel = (t: Task, today: string) => {
+  const n = daysBetween(dueOf(t), today)
+  return `overdue ${n} day${n === 1 ? '' : 's'}`
+}
+
 export function useTasksWithStatus(viewer: AppUser | null | undefined, status: TaskStatus) {
   const [tasks, setTasks] = useState<Task[]>([])
   const [loaded, setLoaded] = useState(false)

@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo, task, dayFromToday, finishedTask } from './fixtures/seed'
+import { reportsTo, task, dayFromToday, finishedTask, setRole } from './fixtures/seed'
 
 /**
  * Tasks: Office work, by the day it shows up on. Office staff, managers and
@@ -373,4 +373,87 @@ test('an admin picks Mine, My team or Everyone; a manager only Mine or My team',
   const mgr = await asAlso('manager')
   await mgr.getByRole('button', { name: /^Tasks/ }).first().click()
   await expect(mgr.getByTestId('task-scope').getByRole('button')).toHaveText(['Mine', 'My team'])
+})
+
+// ── Unfinished work stays in view ───────────────────────────────────────────
+
+test('unfinished work from earlier days stays on the work screen until it is done', async ({ page, loginAs }) => {
+  const old = await task('staff', 'staff', dayFromToday(-3), 'Old brochure')
+  await task('staff', 'staff', dayFromToday(-2), 'Long report', { targetDate: dayFromToday(3) })
+  await task('staff', 'staff', dayFromToday(-4), 'Finished flyer', { status: 'done', completedAt: Date.now() })
+  await loginAs('staff')
+
+  const earlier = page.getByTestId('earlier-tasks')
+  await expect(earlier).toContainText('Still open from earlier · 2')
+  await expect(earlier).toContainText('1 overdue')
+  await expect(earlier.getByTestId(`earlier-${old}`)).toContainText('overdue 3 days')
+  // Not late yet: its target is later this week.
+  await expect(earlier).toContainText(/Long report.*planned/)
+  await expect(earlier).not.toContainText('Finished flyer')
+
+  await earlier.getByRole('button', { name: 'Mark "Old brochure" done' }).click()
+  await expect(earlier).toContainText('Still open from earlier · 1')
+  await expect(earlier).not.toContainText('Old brochure')
+})
+
+test('a manager picks one person, and Overdue finds their work from last month', async ({ page, loginAs }) => {
+  await setRole('rep2', 'staff')
+  await reportsTo('staff', 'manager')
+  await reportsTo('rep2', 'manager')
+  await task('staff', 'manager', dayFromToday(-40), 'Sana old poster')
+  await task('rep2', 'manager', dayFromToday(0), 'Priya newsletter')
+  await loginAs('manager')
+  await openDashboardTasks(page)
+  await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
+
+  // This week: Priya's task; Sana's is weeks old and not in the range.
+  await expect(page.getByText('Priya newsletter')).toBeVisible()
+  await expect(page.getByText('Sana old poster')).toHaveCount(0)
+
+  // Overdue ignores the range.
+  await page.getByTestId('task-status').getByRole('button', { name: /^Overdue 1/ }).click()
+  const overdue = page.getByTestId('task-overdue')
+  await expect(overdue).toContainText('Sana old poster')
+  await expect(overdue).toContainText('overdue 40 days')
+
+  // One person: the dropdown says how they stand.
+  const pick = page.getByTestId('task-person')
+  await pick.getByText('Everyone on my team').click()
+  await expect(pick.getByText('1 open · 1 overdue')).toBeVisible()
+  await pick.getByText('Priya Rep', { exact: true }).click()
+  await expect(page.getByTestId('tasks-tab')).toContainText('Nothing overdue')
+  await page.getByTestId('task-status').getByRole('button', { name: /^All/ }).click()
+  await expect(page.getByText('Priya newsletter')).toBeVisible()
+})
+
+test('the calendar puts work on its due day and marks what is overdue', async ({ page, loginAs }) => {
+  const lateDay = dayFromToday(-2)
+  await task('staff', 'staff', lateDay, 'Late flyer')
+  await task('staff', 'staff', dayFromToday(0), 'Done slide', { status: 'done', completedAt: Date.now() })
+  // Planned for today, due in two days: it sits on its due day.
+  const dueDay = dayFromToday(2)
+  await task('staff', 'staff', dayFromToday(0), 'Due later', { targetDate: dueDay })
+  await loginAs('staff')
+  await openAllTasks(page)
+  await page.getByRole('button', { name: 'Calendar', exact: true }).click()
+  const cal = page.getByTestId('task-calendar')
+  await expect(cal).toBeVisible()
+
+  const goTo = async (iso: string) => {
+    const want = new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+    for (let i = 0; i < 2 && (await cal.getByTestId('cal-month').textContent()) !== want; i++) {
+      await cal.getByRole('button', { name: iso < dayFromToday(0) ? 'Previous month' : 'Next month' }).click()
+    }
+    await expect(cal.getByTestId('cal-month')).toHaveText(want)
+  }
+
+  await goTo(lateDay)
+  await cal.getByTestId(`cal-${lateDay}`).click()
+  await expect(cal.getByTestId('cal-day')).toContainText('Late flyer')
+  await expect(cal.getByTestId('cal-day')).toContainText('overdue 2 days')
+  await expect(cal.getByTestId(`cal-${lateDay}`).locator('[data-overdue]')).toHaveCount(1)
+
+  await goTo(dueDay)
+  await expect(cal.getByTestId(`cal-${dueDay}`)).toContainText('Due later')
+  await expect(cal.getByTestId(`cal-${dayFromToday(0)}`)).not.toContainText('Due later')
 })

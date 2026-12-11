@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasks, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf } from '../../data/tasks'
-import { isOfficeStaff } from '../../auth/permissions'
+import { useTasks, useOpenTasks, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel } from '../../data/tasks'
+import { isOfficeStaff, isFieldStaff } from '../../auth/permissions'
+import CustomSelect from '../../components/CustomSelect'
+import TaskCalendar from './TaskCalendar'
 import ScopePicker from '../../components/ScopePicker'
 import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
 import ClosedView from './ClosedView'
@@ -38,9 +40,15 @@ const dayLabel = (s: string, today: string) => {
  * reports); admins also Everyone.
  *
  * List and Board go by the day a task is planned for; Closed goes by the day
- * it was closed. The board shows the columns this person ticked.
+ * it was closed; Calendar puts each task on the day it is due. The board
+ * shows the columns this person ticked.
  *
- * `focusUid` narrows the team view to one person (opened from My team).
+ * Person narrows any of them to one member of the team in view. Overdue is
+ * the one filter that ignores the period: unfinished work past its due day,
+ * however long ago, because a range only ever showed what fell inside it and
+ * old overdue work dropped out of every view.
+ *
+ * `focusUid` opens it on one person (from My team).
  */
 export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   onBack: () => void
@@ -60,8 +68,10 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   const [from, setFrom] = useState(today)
   const [to, setTo] = useState(addDays(today, 6))
   const [scope, setScope] = useState<Scope>(focusUid ? (scopes.includes('everyone') ? 'everyone' : 'team') : 'mine')
-  const [status, setStatus] = useState<TaskStatus | 'all'>('all')
-  const [view, setView] = useState<'list' | 'board' | 'closed'>('list')
+  const [status, setStatus] = useState<TaskStatus | 'all' | 'overdue'>('all')
+  const [view, setView] = useState<'list' | 'board' | 'calendar' | 'closed'>('list')
+  const [person, setPerson] = useState<string>(focusUid ?? 'all')
+  const [calMonth, setCalMonth] = useState(localMonthStr())
   const board = useBoardColumns(appUser?.uid)
   // Office staff see every column, and Closed reads Approved; the column
   // chooser and the closing wording are for the managers who close.
@@ -81,13 +91,43 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
     return from <= to ? { from, to } : { from: to, to: from }
   }, [period, day, week, month, from, to])
 
-  const { tasks, loaded } = useTasks(appUser, range.from, range.to)
+  /**
+   * The calendar shows a month by due day, and a task can be due after its own
+   * day; a month's worth either side catches all but the longest stretches.
+   * Anything still open is covered whatever its day, by the open-task query.
+   */
+  const calRange = useMemo(() => {
+    const [y, m] = calMonth.split('-').map(Number)
+    return { from: localDateStr(new Date(y, m - 1, 1 - 31)), to: localDateStr(new Date(y, m, 0)) }
+  }, [calMonth])
+  const queryRange = view === 'calendar' ? calRange : range
+  const { tasks, loaded } = useTasks(appUser, queryRange.from, queryRange.to)
+  const { tasks: openTasks } = useOpenTasks(appUser)
 
-  /** Whose work is in view: the scope, and one person when opened for them. */
-  const wanted = useMemo(() => {
-    const test = scopeTest(appUser, team, scope)
-    return (uid: string) => (!focusUid || uid === focusUid) && test(uid)
-  }, [appUser, team, scope, focusUid])
+  /** The people the scope covers who can have tasks, for the Person filter. */
+  const scopeOk = useMemo(() => scopeTest(appUser, team, scope), [appUser, team, scope])
+  const people = useMemo(() => team.approved
+    .filter(u => scopeOk(u.uid) && !isFieldStaff(u))
+    .sort((a, b) => a.name.localeCompare(b.name)), [team, scopeOk])
+  // A person picked under one scope who is not in the next falls back to All.
+  const who = person !== 'all' && people.some(u => u.uid === person) ? person : 'all'
+
+  /** Whose work is in view: the scope, and the one person picked, if any. */
+  const wanted = useMemo(() =>
+    (uid: string) => scopeOk(uid) && (who === 'all' || uid === who), [scopeOk, who])
+  const overdueList = useMemo(() => openTasks
+    .filter(x => wanted(x.assigneeUid) && isOverdue(x, today))
+    .sort((a, b) => dueOf(a).localeCompare(dueOf(b)) || a.createdAt - b.createdAt), [openTasks, wanted, today])
+  /** Open and overdue per person, for the Person filter's labels. */
+  const perPerson = useMemo(() => {
+    const m = new Map<string, { open: number; late: number }>()
+    for (const x of openTasks) {
+      const c = m.get(x.assigneeUid) ?? { open: 0, late: 0 }
+      c.open++; if (isOverdue(x, today)) c.late++
+      m.set(x.assigneeUid, c)
+    }
+    return m
+  }, [openTasks, today])
   const inScope = useMemo(() => tasks.filter(x => wanted(x.assigneeUid)), [tasks, wanted])
 
   const counts = useMemo(() => {
@@ -95,13 +135,18 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
     STATUS_ORDER.forEach(s => { c[s] = inScope.filter(x => x.status === s).length })
     return c
   }, [inScope])
-  const shown = (status === 'all' ? inScope : inScope.filter(x => x.status === status))
-    .slice().sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
+  const shown = status === 'overdue' ? overdueList
+    : (status === 'all' ? inScope : inScope.filter(x => x.status === status))
+      .slice().sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
 
   if (!appUser) return null
   if (openId) return <TaskDetail id={openId} team={team} onBack={() => setOpenId(undefined)} />
 
-  const focusName = focusUid ? team.byUid.get(focusUid)?.name : undefined
+  const focusName = who !== 'all' ? team.byUid.get(who)?.name : undefined
+  const calMonthStart = `${calMonth}-01`
+  /** The calendar's tasks: the month's, plus anything open from before it, once each. */
+  const calTasks = view !== 'calendar' ? [] : [...new Map(
+    [...tasks, ...openTasks].filter(x => wanted(x.assigneeUid)).map(x => [x.id, x] as const)).values()]
   const overdue = (x: Task) => isOverdue(x, today)
   const periodLabel = period === 'day' ? dayLabel(day, today)
     : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
@@ -124,7 +169,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
             scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
             x.targetDate && !isFinished(x) && !overdue(x) ? `target ${dayLabel(x.targetDate, today)}` : '',
-            overdue(x) ? `overdue since ${dayLabel(dueOf(x), today)}` : '',
+            overdue(x) ? `${overdueLabel(x, today)}, due ${dayLabel(dueOf(x), today)}` : '',
             x.commentCount > 0 ? `${x.commentCount} comment${x.commentCount === 1 ? '' : 's'}` : '',
             x.reopenCount ? `reopened ${x.reopenCount}×` : '',
           ].filter(Boolean).join(' · ') || ' '}
@@ -141,8 +186,12 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   return (
     <div data-testid="tasks-tab" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow={focusName ? `Tasks · ${focusName}` : 'Tasks'}
-        title={period === 'custom' ? 'Tasks' : periodLabel}
+        title={view === 'calendar'
+          ? new Date(calMonthStart + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+          : status === 'overdue' && view === 'list' ? 'Overdue' : period === 'custom' ? 'Tasks' : periodLabel}
         subtitle={view === 'closed' ? (office ? 'Your finished and approved work' : 'Closed work, by the day it was closed')
+          : view === 'calendar' ? 'Each task on the day it is due'
+          : status === 'overdue' && view === 'list' ? 'Unfinished and past its due day, from any date'
           : `${counts.all - finished} open · ${counts.done ?? 0} done · ${counts.closed ?? 0} ${office ? 'approved' : 'closed'}`}
         onBack={onBack}
         right={<GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
@@ -150,11 +199,12 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
       <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {adding && (
           <TaskForm team={team} defaultDate={period === 'day' ? day : range.from <= today && today <= range.to ? today : range.from}
-            defaultAssignee={focusUid}
+            defaultAssignee={who !== 'all' ? who : undefined}
             onCancel={() => setAdding(false)}
             onDone={() => setAdding(false)} />
         )}
 
+        {view !== 'calendar' && !(view === 'list' && status === 'overdue') && (
         <div data-testid="task-period" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <ChipGroup value={period} onChange={setPeriod}
             options={[{ id: 'day', label: 'Day' }, { id: 'week', label: 'Week' }, { id: 'month', label: 'Month' }, { id: 'custom', label: 'Custom' }]} />
@@ -174,22 +224,51 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
             </div>
           )}
         </div>
+        )}
 
-        {!focusUid && <ScopePicker scopes={scopes} value={scope} onChange={setScope} testId="task-scope" />}
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <ScopePicker scopes={scopes} value={scope} onChange={setScope} testId="task-scope" />
+          {scope !== 'mine' && people.length > 0 && (
+            <div data-testid="task-person" style={{ minWidth: 220, flex: '0 1 300px' }}>
+              <CustomSelect value={who} onChange={setPerson}
+                options={[{ value: 'all', label: scope === 'team' ? 'Everyone on my team' : 'Everyone' },
+                  ...people.map(u => {
+                    const c = perPerson.get(u.uid)
+                    return {
+                      value: u.uid, label: u.name,
+                      sub: c ? `${c.open} open${c.late ? ` · ${c.late} overdue` : ''}` : 'nothing open',
+                    }
+                  })]} />
+            </div>
+          )}
+        </div>
 
         <div data-testid="task-status" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           {view === 'list' ? (
             <ChipGroup value={status} onChange={setStatus}
               options={[{ id: 'all' as const, label: `All ${counts.all}` },
+                { id: 'overdue' as const, label: `Overdue ${overdueList.length}` },
                 ...STATUS_ORDER.map(s => ({ id: s, label: `${label(s)} ${counts[s]}` }))]} />
           ) : view === 'board' && !office ? <BoardColumnPicker cols={board.cols} toggle={board.toggle} /> : <span />}
           <ChipGroup value={view} onChange={setView}
-            options={[{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }, { id: 'closed', label: office ? 'Overview' : 'Closed' }]} />
+            options={[{ id: 'list', label: 'List' }, { id: 'board', label: 'Board' }, { id: 'calendar', label: 'Calendar' },
+              { id: 'closed', label: office ? 'Overview' : 'Closed' }]} />
         </div>
 
         {view === 'closed' ? (
           <ClosedView range={range} periodLabel={periodLabel} inScope={wanted} onOpen={setOpenId} approvedWords={office} />
-        ) : !loaded ? null : (view === 'list' ? shown : inScope).length === 0 ? (
+        ) : view === 'calendar' ? (
+          <TaskCalendar tasks={calTasks} month={calMonth} onMonth={setCalMonth} today={today} onOpen={setOpenId}
+            showNames={scope !== 'mine' && who === 'all'}
+            earlierOverdue={overdueList.filter(x => dueOf(x) < calMonthStart).length}
+            onShowOverdue={() => { setView('list'); setStatus('overdue') }} />
+        ) : !loaded ? null : view === 'list' && status === 'overdue' && shown.length === 0 ? (
+          <EmptyState title="Nothing overdue" body={who !== 'all' ? `${focusName ?? 'They'} has nothing past its due day.` : 'Every unfinished task is still within its time.'} />
+        ) : view === 'list' && status === 'overdue' ? (
+          <div data-testid="task-overdue" style={{ borderBottom: `0.5px solid ${t.border}` }}>
+            {shown.map(x => <Row key={x.id} x={x} />)}
+          </div>
+        ) : (view === 'list' ? shown : inScope).length === 0 ? (
           <EmptyState title={period === 'day' ? 'Nothing on this day' : 'No tasks in this range'}
             body={scope === 'mine'
               ? 'Tasks you or your manager add, and any from an approved monthly plan, show up here on their day.'
