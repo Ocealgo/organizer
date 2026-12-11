@@ -752,7 +752,7 @@ test('whoever set a task deletes it after confirming, and the person it was for 
   await loginAs('manager')
   await page.getByRole('button', { name: 'Your day' }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
-  await page.getByRole('button', { name: /Team|Everyone/ }).first().click().catch(() => {})
+  await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await page.locator('[data-testid^="card-"]').filter({ hasText: 'Throwaway brief' }).click()
 
   // Cancel keeps it.
