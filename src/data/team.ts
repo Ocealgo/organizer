@@ -46,11 +46,14 @@ type Owner = { managerId?: string; role?: AppUser['role'] } | null | undefined
  * Who hears about something a person has asked to be signed off: their own
  * manager plus the admins. A sales manager reports to the admins, so only
  * they hear. Somebody with no manager yet: management, as before.
+ *
+ * The admins' copy skips the manager (`exceptUid`), who has their own: a
+ * manager who is also an admin would otherwise hear it twice.
  */
-export function signOffAudience(owner: Owner): Pick<Alert, 'toUid' | 'toRole'>[] {
+export function signOffAudience(owner: Owner): Pick<Alert, 'toUid' | 'toRole' | 'exceptUid'>[] {
   if (owner?.role === 'sales_manager') return [{ toRole: 'admins' }]
   return owner?.managerId
-    ? [{ toUid: owner.managerId }, { toRole: 'admins' }]
+    ? [{ toUid: owner.managerId }, { toRole: 'admins', exceptUid: owner.managerId }]
     : [{ toRole: 'admin_group' }]
 }
 

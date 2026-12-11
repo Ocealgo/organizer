@@ -50,21 +50,39 @@ export default function WorkView({ primary }: {
 
   // Same deep links the push notifications carry, e.g. /?go=leaves.
   useEffect(() => {
-    const go = new URLSearchParams(window.location.search).get('go')
-    if (go === 'leaves') setScreen('leave')
-    if (go === 'plan') setScreen('plan')
-    // go=today (the end-of-day reminder) is the home screen itself.
-    if (go === 'tasks') {
-      setTaskId(new URLSearchParams(window.location.search).get('task') || undefined)
-      setScreen('tasks')
+    const open = (p: URLSearchParams) => {
+      const go = p.get('go')
+      if (go === 'leaves') setScreen('leave')
+      if (go === 'plan') setScreen('plan')
+      // go=today (the end-of-day reminder) is the home screen itself.
+      if (go === 'today') setScreen('home')
+      if (go === 'tasks') {
+        setTaskId(p.get('task') || undefined)
+        setScreen('tasks')
+      }
     }
+    open(new URLSearchParams(window.location.search))
+
+    // A notification tapped while the app is already open: the service worker
+    // focuses this window and posts the link (sw.ts), since the URL does not
+    // change. Without this the tap left the worker on whatever screen was up.
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type !== 'NAVIGATE' || typeof e.data.url !== 'string') return
+      try {
+        open(new URL(e.data.url, window.location.origin).searchParams)
+      } catch { /* a malformed link is not worth breaking the screen over */ }
+    }
+    navigator.serviceWorker?.addEventListener('message', onMessage)
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage)
   }, [])
 
   if (!appUser) return null
 
   if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} onBack={() => setScreen('home')} />
   if (screen === 'plan') return <MyPlan onBack={() => setScreen('home')} onOpenTasks={() => setScreen('tasks')} />
-  if (screen === 'tasks') return <TasksTab initialTaskId={taskId} onBack={() => { setTaskId(undefined); setScreen('home') }} />
+  // Keyed by the task: a second tapped notification, with the board already
+  // open, must open its own task, and initialTaskId is only read on mount.
+  if (screen === 'tasks') return <TasksTab key={taskId ?? 'board'} initialTaskId={taskId} onBack={() => { setTaskId(undefined); setScreen('home') }} />
   if (screen === 'primary' && primary) {
     return (
       <div>

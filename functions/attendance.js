@@ -222,7 +222,36 @@ async function warn(db, date, stage, deadline, cfg) {
   let onLeave = 0
   for (const rep of reps) {
     if (started.has(rep.uid)) { already++; continue }
-    if (leaveByUid.has(rep.uid)) { onLeave++; continue }
+    const leave = leaveByUid.get(rep.uid)
+    if (leave) {
+      /**
+       * The one kind of leave that is still about to change: this sweep's own
+       * half day, untouched, which the full-day stage will turn into a whole
+       * day. Skipping it here meant the only people who could still lose an
+       * afternoon were the only people not warned about it. Leave somebody
+       * asked for, or one under appeal, is not ours to warn about.
+       */
+      const upgradable = stage === 'full' && leave.autoMarked === true
+        && leave.leaveType === 'half_day' && leave.status === 'active'
+        && cfg.halfDayResumeAt < cfg.fullDayAt
+      if (!upgradable) { onLeave++; continue }
+      await db.collection('alerts').add({
+        type: 'duty_not_started',
+        message:
+          `Your morning is recorded as a half day. Start your day by ${deadline} `
+          + `(you can from ${cfg.halfDayResumeAt}) or the whole day is recorded as leave. `
+          + (isOffice(rep)
+            ? 'Open the app and tap Start day.'
+            : 'Open the app and punch in.'),
+        relatedId: rep.uid,
+        toUid: rep.uid,
+        url: isOffice(rep) ? '/?go=today' : '/?go=duty',
+        read: false,
+        createdAt: Date.now(),
+      })
+      sent++
+      continue
+    }
     await db.collection('alerts').add({
       type: 'duty_not_started',
       message:
@@ -300,7 +329,7 @@ async function mark(db, date, stage, deadline, cfg) {
           action: 'admin_marked', by: 'system', byName: 'Automatic', at: Date.now(),
         }],
       })
-      await tell(db, rep, date, 'full_day', deadline)
+      await tell(db, rep, date, 'full_day', deadline, cfg)
       written++
       continue
     }
@@ -319,7 +348,7 @@ async function mark(db, date, stage, deadline, cfg) {
       autoMarked: true,
       auditLog: [{ action: 'admin_marked', by: 'system', byName: 'Automatic', at: Date.now() }],
     })
-    await tell(db, rep, date, leaveType, deadline)
+    await tell(db, rep, date, leaveType, deadline, cfg)
     written++
   }
 
@@ -332,12 +361,18 @@ async function mark(db, date, stage, deadline, cfg) {
  * They are the one who can explain it, and they cannot appeal something they
  * were never told about. Management sees it in the leave tracker regardless.
  */
-async function tell(db, rep, date, leaveType, deadline) {
+async function tell(db, rep, date, leaveType, deadline, cfg) {
+  // A half day is not the end of it: not started by the full-day cutoff and it
+  // becomes a whole day. Say so, and when the afternoon opens, while there is
+  // still time to act on it.
+  const afternoon = leaveType === 'half_day' && cfg.halfDayResumeAt < cfg.fullDayAt
+    ? ` You can still start from ${cfg.halfDayResumeAt}; not started by ${cfg.fullDayAt} and it becomes a full day.`
+    : ''
   await db.collection('alerts').add({
     type: 'duty_not_started',
     message:
       `${isOffice(rep) ? 'Day not started' : 'No punch-in'} by ${deadline}, so ${leaveType === 'full_day' ? 'a full day' : 'a half day'} `
-      + 'of leave was recorded automatically. If that is wrong, open Leave, cancel it and say '
+      + 'of leave was recorded automatically.' + afternoon + ' If that is wrong, open Leave, cancel it and say '
       + 'what happened — your manager decides.',
     relatedId: rep.uid,
     toUid: rep.uid,

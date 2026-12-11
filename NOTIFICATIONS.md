@@ -31,6 +31,7 @@ An alert carries **at most one** of these:
 | `toUid: "<uid>"` | that one person | anything about *your* record — your leave, your expenses, a colleague sharing a visit with you |
 | `toRole: "admin_group"` | admin, super admin, **every** sales manager | company business — approvals, money, exceptions |
 | `toRole: "admins"` | admin and super admin only | the admins' copy of a request sent to one person's own reporting manager (see below) |
+| `exceptUid: "<uid>"` | *(not an address)* removes that one person from whoever the address reaches | the admins' copy above, so the manager is not told twice |
 | `toRole: "everyone"` | every approved account | nothing yet. The door exists so that the day something is genuinely for all hands, no rule has to change |
 | *(neither)* | **admin, super admin, sales manager** | see below |
 
@@ -81,6 +82,10 @@ manager** (`toUid: managerId`) **plus the admins** (`toRole: "admins"`) when
 they have a reporting manager — two documents, written by `addSignOffAlert` in
 `src/data/team.ts`. Someone with no manager yet gets the single `admin_group`
 alert below, as before.
+
+The admins' copy carries **`exceptUid: managerId`**, and the bell and push both
+skip that one person. A manager who is also an admin therefore hears once, not
+twice. Any new reader of `alerts` must honour it too.
 
 | Type | Message | Goes to | Raised when |
 |---|---|---|---|
