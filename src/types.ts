@@ -609,6 +609,12 @@ export interface Alert {
    * their team; see canSee in data/team.ts and recipientsFor in push.js.
    */
   aboutUid?: string
+  /**
+   * Somebody this alert skips although its address covers them: the manager,
+   * on the admins' copy of a request already sent to them by `toUid`. Without
+   * it a manager who is also an admin got every request of theirs twice.
+   */
+  exceptUid?: string
 }
 
 // ── ALLOCATION ────────────────────────────────────────────────────────────────

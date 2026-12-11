@@ -24,6 +24,9 @@ export default function NotificationBell() {
       const all = snap.docs
         .map(d => ({ id: d.id, ...d.data() } as Alert))
         .filter(a => {
+          // Skipped by name: the manager, on the admins' copy of a request
+          // they already have. Same test as recipientsFor in functions/push.js.
+          if (a.exceptUid && a.exceptUid === appUser?.uid) return false
           // Addressed to one person: only that person, whoever they are.
           if (a.toUid) return a.toUid === appUser?.uid
           // Genuinely for all hands. Nothing writes one yet; the door exists so

@@ -57,6 +57,13 @@ async function tokensFor(db, uids) {
 
 /** Who an alert is for, resolved to uids. */
 async function recipientsFor(db, alert) {
+  const uids = await addressed(db, alert)
+  // The manager, on the admins' copy of a request they already have by name.
+  // Same test as the bell (NotificationBell.tsx).
+  return alert.exceptUid ? uids.filter(u => u !== alert.exceptUid) : uids
+}
+
+async function addressed(db, alert) {
   if (alert.toUid) return [alert.toUid]
 
   // Untagged means management, the same way the bell reads it — a forgotten

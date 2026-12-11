@@ -41,7 +41,7 @@ const MAY_RESET = {
 function audiences(managerId, role) {
   if (role === 'sales_manager') return [{ toRole: 'admins' }]
   return managerId
-    ? [{ toUid: managerId }, { toRole: 'admins' }]
+    ? [{ toUid: managerId }, { toRole: 'admins', exceptUid: managerId }]
     : [{ toRole: 'admin_group' }]
 }
 
