@@ -91,8 +91,11 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
   const [locIssue, setLocIssue] = useState<LocationIssue | null>(null)
   const [locating, setLocating] = useState(true)
 
-  // Odometer
-  const [odoStatus, setOdoStatus] = useState<OdometerStatus>('recorded')
+  // Odometer. A manager is never asked: they claim no distance, and are as
+  // likely to be on a train or at a desk as driving. Their day is recorded as
+  // no vehicle, so ending it asks for no reading either.
+  const meterless = appUser.role === 'sales_manager'
+  const [odoStatus, setOdoStatus] = useState<OdometerStatus>(meterless ? 'no_vehicle' : 'recorded')
   const [odometer, setOdometer] = useState('')
   const [note, setNote] = useState('')
   const [photo, setPhoto] = useState<CapturedPhoto | null>(null)
@@ -128,7 +131,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
   useEffect(() => { void locate() }, [])
 
   useEffect(() => {
-    if (!isIn) return
+    if (!isIn || meterless) return
     let alive = true
     void lastDutyDay(appUser.uid, localDateStr()).then(prev => {
       if (!alive) return
@@ -566,8 +569,8 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
           )}
         </div>
 
-        {/* Meter status — only asked at the start of the day */}
-        {isIn && (
+        {/* Meter status — only asked at the start of the day, and never of a manager */}
+        {isIn && !meterless && (
           <div>
             <div style={{ marginBottom: 10 }}><Eyebrow>Your vehicle meter</Eyebrow></div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

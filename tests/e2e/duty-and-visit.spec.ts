@@ -241,12 +241,13 @@ test.describe('an outlet visit', () => {
     await expect(page.getByRole('button', { name: 'Your team', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Your day' }).click()
 
-    // No vehicle, no meter, no explanation demanded. An officer is held to the
-    // reading because it evidences a distance claim; a manager on a train is
-    // not filing one.
+    // No meter question at all, no reading, no explanation. An officer is held
+    // to the reading because it evidences a distance claim; a manager on a
+    // train is not filing one.
     await clickStable(page.getByRole('button', { name: /Start the day/ }))
     await expect(page.getByRole('heading', { name: 'Start your day' })).toBeVisible()
-    await page.getByText('I am not using a vehicle').click()
+    await expect(page.getByText('Your vehicle meter')).toHaveCount(0)
+    await expect(page.getByText('Opening reading')).toHaveCount(0)
     await page.getByRole('button', { name: 'Start the day' }).click()
 
     await expect(page.getByRole('button', { name: /Log a visit/ })).toBeEnabled()
