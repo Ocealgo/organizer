@@ -8,9 +8,10 @@ import { useDutySession } from '../../hooks/useDutySession'
 import { getFixOrReason } from '../../device/location'
 import { useConfirm } from '../../hooks/useConfirm'
 import { localDateStr } from '../../utils/date'
-import type { AppUser, DutySession, LeaveRecord } from '../../types'
+import type { AppUser, DutySession, LeaveRecord, Task } from '../../types'
 import { PrimaryButton, GhostButton, ChipGroup, inputStyle } from '../../components/ui'
-import { logWork, minutesLabel } from '../../data/tasks'
+import { logWork, minutesLabel, logTime, timeLabel } from '../../data/tasks'
+import DayActions from '../../components/DayActions'
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 const span = (ms: number) => {
@@ -33,9 +34,10 @@ const span = (ms: number) => {
  * The box says so before it happens. On a half day, Start day waits for the
  * afternoon, exactly as the field punch-in does.
  *
- * Ending the day asks what they got done besides their tasks (required) and
- * whether anything is in their way (optional). Ticked tasks say only part of
- * what a day in the office was; this is the rest of it, in their words. A
+ * Ending the day shows what they did on their tasks, filled in from the
+ * tasks themselves, then takes an additional note (optional) and whether
+ * anything is in their way (optional). The list is the day; the note is
+ * anything it does not show, in their words. A
  * blocker is sent to their manager (or, with no manager, the admins). The
  * note can be corrected for the rest of that day.
  *
@@ -108,8 +110,10 @@ function useCutoffs(uid: string | undefined, role: string | undefined): Cutoffs 
   }
 }
 
-export default function OfficeDay({ tasksToday, todayLeave = null }: {
+export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = [] }: {
   tasksToday: { done: number; total: number }
+  /** Their own tasks from today and earlier ones still open: time can be logged on each when ending the day. */
+  workedOn?: Task[]
   /** Today's leave, if any: a half day holds Start day until the afternoon. */
   todayLeave?: LeaveRecord | null
 }) {
@@ -128,6 +132,8 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
   const [logs, setLogs] = useState<{ title: string; minutes: number }[]>([])
   const [logTitle, setLogTitle] = useState('')
   const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
+  /** Time put in today, per task, to add to each when the day ends. */
+  const [taskMins, setTaskMins] = useState<Record<string, '' | '15' | '30' | '60' | '120' | '240'>>({})
 
   // Keep "on for 3h 10m" moving while the screen is open — and, before the
   // day starts, the cutoff note and the half-day hold, which change with the clock.
@@ -163,7 +169,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
 
   const openSheet = (kind: 'end' | 'edit') => {
     setNote(session?.endNote ?? ''); setBlockers(session?.blockers ?? '')
-    setLogs([]); setLogTitle(''); setLogMins(''); setSheet(kind)
+    setLogs([]); setLogTitle(''); setLogMins(''); setTaskMins({}); setSheet(kind)
   }
   const addLog = () => {
     if (!logTitle.trim()) return
@@ -172,7 +178,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
   }
 
   const submit = async () => {
-    if (!session || !note.trim()) return
+    if (!session) return
     setBusy(true)
     try {
       // A line typed but not added is still meant: add it.
@@ -180,7 +186,11 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
       for (const l of lines) {
         await logWork(appUser, { title: l.title, date: session.date, minutes: l.minutes || undefined })
       }
-      setLogs([]); setLogTitle(''); setLogMins('')
+      for (const x of workedOn) {
+        const m = Number(taskMins[x.id!] || 0)
+        if (m > 0) await logTime(appUser, x, m)
+      }
+      setLogs([]); setLogTitle(''); setLogMins(''); setTaskMins({})
       if (sheet === 'end') {
         const { fix, issue } = await getFixOrReason({ capturedBy: appUser.uid })
         await saveNote(appUser, session, note, blockers, {
@@ -264,6 +274,12 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
                 )}
               </div>
             )}
+            {!sheet && (
+              <div data-testid="office-day-actions" style={{ marginTop: 10 }}>
+                <div style={{ fontSize: 12, color: t.text3, marginBottom: 2 }}>From your tasks</div>
+                <DayActions date={session.date} compact />
+              </div>
+            )}
           </div>
           {!sheet && canEditNote && (
             <GhostButton onClick={() => openSheet('edit')}>{session.endNote ? 'Edit note' : 'Add a note'}</GhostButton>
@@ -279,13 +295,34 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
               {tasksToday.total ? ` · ${tasksToday.done} of ${tasksToday.total} tasks done${openCount ? `, ${openCount} still open` : ''}` : ''}
             </div>
           )}
+          <div data-testid="end-day-actions" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: 13, color: t.text2 }}>From your tasks today — filled in by itself</span>
+            <DayActions date={session.date} compact />
+          </div>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, color: t.text2 }}>What did you get done today, besides your tasks?</span>
+            <span style={{ fontSize: 13, color: t.text2 }}>Additional note on the day (optional)</span>
             <textarea rows={3} value={note} maxLength={NOTE_MAX} onChange={e => setNote(e.target.value)}
-              aria-label="What did you get done today"
-              placeholder="Calls, meetings, things people asked for… — required"
-              style={{ ...inputStyle(t, { missing: !note.trim() }), resize: 'vertical', lineHeight: 1.5 }} />
+              aria-label="Additional note on the day"
+              placeholder="Anything the list above does not show — calls, meetings, things people asked for…"
+              style={{ ...inputStyle(t), resize: 'vertical', lineHeight: 1.5 }} />
           </label>
+          {workedOn.length > 0 && (
+            <div data-testid="end-day-task-time" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 13, color: t.text2 }}>Time on your tasks today (optional)</span>
+              {workedOn.map(x => (
+                <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                  borderTop: `0.5px solid ${t.border}`, padding: '7px 0' }}>
+                  <span style={{ flex: '1 1 180px', minWidth: 0, fontSize: 14, color: t.text }}>
+                    {x.title}
+                    {timeLabel(x) && <span style={{ display: 'block', fontSize: 12, color: t.text3 }}>{timeLabel(x)}</span>}
+                  </span>
+                  <ChipGroup value={taskMins[x.id!] ?? ''} onChange={v => setTaskMins(m => ({ ...m, [x.id!]: m[x.id!] === v ? '' : v }))}
+                    options={[{ id: '15' as const, label: '15m' }, { id: '30' as const, label: '30m' }, { id: '60' as const, label: '1h' },
+                      { id: '120' as const, label: '2h' }, { id: '240' as const, label: '4h' }]} />
+                </div>
+              ))}
+            </div>
+          )}
           <div data-testid="end-day-logs" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: 13, color: t.text2 }}>Work that wasn't a task (optional)</span>
             {logs.map((l, i) => (
@@ -316,7 +353,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
               style={{ ...inputStyle(t), resize: 'vertical', lineHeight: 1.5 }} />
           </label>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <PrimaryButton disabled={busy || !note.trim()} onClick={submit}>
+            <PrimaryButton disabled={busy} onClick={submit}>
               {busy ? 'Saving' : sheet === 'end' ? 'End day' : 'Save note'}
             </PrimaryButton>
             <GhostButton disabled={busy} onClick={() => setSheet(null)}>Cancel</GhostButton>

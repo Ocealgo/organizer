@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { before, after, beforeEach, describe, it } from 'node:test'
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing'
-import { doc, setDoc, getDoc, updateDoc, deleteDoc, setLogLevel, collection, query, where, getDocs } from 'firebase/firestore'
+import { doc, setDoc, getDoc, updateDoc, deleteDoc, setLogLevel, collection, collectionGroup, query, where, getDocs } from 'firebase/firestore'
 
 setLogLevel('error')
 
@@ -1841,6 +1841,123 @@ describe('tasks', () => {
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't4'), { targetDate: '2026-12-20', updatedAt: 3 }))
   })
 
+  // ── checklist, estimate, time ──
+  const items = (...done) => done.map((d, i) => ({ id: `i${i}`, text: `step ${i}`, done: d }))
+
+  it('a task CAN carry a checklist of up to 20 lines and an estimate; not more, not nonsense', async () => {
+    await assertSucceeds(put(O1, 't1', task(O1, O1, { checklist: items(false, false), estimateMins: 120 })))
+    await assertFails(put(O1, 't2', task(O1, O1, { checklist: items(...Array(21).fill(false)) })))
+    await assertFails(put(O1, 't3', task(O1, O1, { estimateMins: 0 })))
+    await assertFails(put(O1, 't4', task(O1, O1, { estimateMins: 6001 })))
+    // Time spent is logged afterwards, never born with the task.
+    await assertFails(put(O1, 't5', task(O1, O1, { spentMins: 30 })))
+  })
+
+  it('the assignee, whoever set it and the closer CAN tick the checklist; nobody else, and not once closed', async () => {
+    await seedTask('t1', task(O1, O1, { checklist: items(false, false) }))
+    const tick = (by) => updateDoc(doc(asUser(by), 'tasks', 't1'), { checklist: items(true, false), updatedAt: 2 })
+    await assertSucceeds(tick(O1))
+    await assertSucceeds(tick(U.mgr))
+    await assertFails(tick(U.mgrPlus))
+    await assertFails(tick(O2))
+    // Ticking is not a back door to anything else.
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { checklist: items(true), title: 'x', updatedAt: 3 }))
+    await seedTask('t2', doneTask(O1, O1, { status: 'closed', closedAt: 5, closedByUid: U.mgr, closedByName: U.mgr, checklist: items(false) }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't2'), { checklist: items(true), updatedAt: 6 }))
+  })
+
+  it('only the assignee CAN log time, and only ever adding to it', async () => {
+    await seedTask('t1', task(O1, U.mgr, { spentMins: 30 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { spentMins: 60, updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { spentMins: 10, updatedAt: 3 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { spentMins: 90, updatedAt: 4 }))
+  })
+
+  it('whoever set it CAN change the estimate; the assignee CANNOT', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { estimateMins: 240, updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { estimateMins: 480, updatedAt: 3 }))
+  })
+
+  // ── repeating tasks ──
+  const series = (assignee, reporter, over = {}) => ({
+    title: 'Weekly stock report', priority: 'medium', repeat: { every: 'week', weekdays: [1] }, startDate: '2026-12-07',
+    assigneeUid: assignee, assigneeName: assignee, reporterUid: reporter, reporterName: reporter,
+    viewerUids: viewers(assignee, reporter), active: true, createdAt: 1, ...over,
+  })
+
+  it('a repeating task CAN be set up by whoever may give the work; not for someone they may not', async () => {
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'task_series', 's1'), series(O1, U.mgr)))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'task_series', 's2'), series(O1, O1)))
+    await assertFails(setDoc(doc(asUser(U.mgrPlus), 'task_series', 's3'), series(O1, U.mgrPlus)))
+    await assertFails(setDoc(doc(asUser(O1), 'task_series', 's4'), series(O2, O1)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'task_series', 's5'), series(O1, O1)))
+  })
+
+  it('a repeating task\'s day CAN be made by whoever set it up, with the series-and-day id only', async () => {
+    await seed((db) => setDoc(doc(db, 'task_series', 's1'), series(O1, U.mgr)))
+    const day = task(O1, U.mgr, { date: '2026-12-07', seriesId: 's1' })
+    await assertFails(put(U.mgr, 'random', day))
+    await assertFails(put(O1, 's1_2026-12-07', task(O1, O1, { date: '2026-12-07', seriesId: 's1' })))
+    await assertSucceeds(put(U.mgr, 's1_2026-12-07', day))
+  })
+
+  it('a repeating task CAN be stopped by whoever set it up or the closer, not by the assignee; never edited', async () => {
+    await seed((db) => setDoc(doc(db, 'task_series', 's1'), series(O1, O1)))
+    await seed((db) => setDoc(doc(db, 'task_series', 's2'), series(O1, U.admin, { viewerUids: viewers(O1, U.admin) })))
+    const stop = { active: false, stoppedByName: 'x', updatedAt: 2 }
+    await assertFails(updateDoc(doc(asUser(O1), 'task_series', 's1'), { title: 'Other', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'task_series', 's1'), stop))
+    await assertFails(updateDoc(doc(asUser(O1), 'task_series', 's2'), stop))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'task_series', 's2'), stop))
+  })
+
+  it('only the people on a repeating task CAN read it', async () => {
+    await seed((db) => setDoc(doc(db, 'task_series', 's1'), series(O1, O1)))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'task_series', 's1')))
+    await assertFails(getDoc(doc(asUser(U.mgrPlus), 'task_series', 's1')))
+    await assertSucceeds(getDocs(query(collection(asUser(O1), 'task_series'),
+      where('viewerUids', 'array-contains', O1), where('active', '==', true))))
+  })
+
+  // ── templates ──
+  it('a template is its owner\'s alone', async () => {
+    const tpl = (owner) => ({ ownerUid: owner, name: 'Launch post', title: 'Launch post', priority: 'high',
+      checklist: ['Draft', 'Photo'], createdAt: 1 })
+    await assertSucceeds(setDoc(doc(asUser(O1), 'task_templates', 'p1'), tpl(O1)))
+    await assertFails(setDoc(doc(asUser(O1), 'task_templates', 'p2'), tpl(O2)))
+    await assertFails(getDoc(doc(asUser(O2), 'task_templates', 'p1')))
+    await assertSucceeds(getDocs(query(collection(asUser(O1), 'task_templates'), where('ownerUid', '==', O1))))
+    await assertFails(updateDoc(doc(asUser(O1), 'task_templates', 'p1'), { name: 'x' }))
+    await assertFails(deleteDoc(doc(asUser(O2), 'task_templates', 'p1')))
+    await assertSucceeds(deleteDoc(doc(asUser(O1), 'task_templates', 'p1')))
+  })
+
+  // ── your own day ──
+  it('anyone CAN read, across tasks, the history lines they wrote; not anybody else\'s', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await seed((db) => setDoc(doc(db, 'tasks', 't1', 'history', 'h1'), { action: 'created', by: U.mgr, byName: 'm', at: 10 }))
+    await seed((db) => setDoc(doc(db, 'tasks', 't1', 'history', 'h2'), { action: 'status', by: O1, byName: 'o', at: 11 }))
+    const mine = (who, by) => getDocs(query(collectionGroup(asUser(who), 'history'),
+      where('by', '==', by), where('at', '>=', 0), where('at', '<=', 100)))
+    await assertSucceeds(mine(U.mgr, U.mgr))
+    await assertSucceeds(mine(O1, O1))
+    await assertFails(mine(O1, U.mgr))
+    await assertSucceeds(mine(U.admin, O1))
+  })
+
+  it('a note on the day is its writer\'s, under their own id and date; an admin CAN read it', async () => {
+    const note = (uid, date = '2026-12-12') => ({ uid, name: uid, date, note: 'Afternoon on the dispute', updatedAt: 1 })
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-12`), note(U.mgr)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'day_notes', `${O1}_2026-12-12`), note(O1)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-11`), note(U.mgr)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-12`), { ...note(U.mgr), note: 'x'.repeat(2001) }))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-12`)))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-01`)))
+    await assertFails(getDoc(doc(asUser(O1), 'day_notes', `${U.mgr}_2026-12-12`)))
+    await assertSucceeds(getDoc(doc(asUser(U.admin), 'day_notes', `${U.mgr}_2026-12-12`)))
+  })
+
   // ── closing and reopening ──
   const close = (by) => ({ status: 'closed', closedAt: 5, closedByUid: by, closedByName: by, updatedAt: 5 })
   const reopen = (count, note = 'The colours are off') => ({
@@ -2081,10 +2198,11 @@ describe('office day', () => {
       { endAt: 2, status: 'closed', endNote: 'Calls with two printers', blockers: '' }))
   })
 
-  it('an office day CANNOT be ended without a note; a field day still CAN', async () => {
+  it('an office day CAN be ended with an empty note, but not with no note field at all; a field day still CAN', async () => {
     await seed((db) => setDoc(doc(db, 'duty_sessions', 'd1'), day(O)))
     await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed' }))
-    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed', endNote: '' }))
+    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed', endNote: 'x'.repeat(2001) }))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endAt: 2, status: 'closed', endNote: '' }))
     await seed((db) => setDoc(doc(db, 'duty_sessions', 'f1'), {
       uid: U.rep, name: U.rep, date: '2026-12-07', startAt: 1, status: 'active', createdAt: 1,
       odometerStatus: 'no_vehicle', odometerIssueNote: 'Bus',
@@ -2098,7 +2216,8 @@ describe('office day', () => {
     await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'),
       { endNote: 'Second go', blockers: 'Waiting on label proofs', noteEditedAt: Date.now() }))
     await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: 'Same', endAt: endAt + 3600_000 }))
-    await assertFails(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: '' }))
+    // The note is optional, so clearing it on correction is allowed.
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'd1'), { endNote: '' }))
     await assertFails(updateDoc(doc(asUser(U.mgr), 'duty_sessions', 'd1'), { endNote: 'Manager wrote this' }))
   })
 
@@ -2220,5 +2339,29 @@ describe('task ownership and links', () => {
     await assertSucceeds(deleteDoc(doc(asUser(O1), 'tasks', 't1', 'files', 'f1')))
     await assertSucceeds(deleteDoc(doc(asUser(U.admin2), 'tasks', 't1', 'files', 'f2')))
     await assertSucceeds(deleteDoc(doc(asUser(U.admin), 'tasks', 't1', 'files', 'f3')))
+  })
+})
+
+describe('manager log: no new desk days', () => {
+  const entry = (kind, over = {}) => ({
+    uid: U.mgr, name: 'Manoj', date: '2026-12-07', kind, title: 'x', withUids: [], createdAt: 1, ...over,
+  })
+
+  it('a manager CAN log a meeting or a day out with a rep, and CANNOT log a desk day', async () => {
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a1'), entry('meeting')))
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a2'), entry('joint_field', { withUids: [U.rep] })))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a3'), entry('office')))
+  })
+
+  it('an old desk day CAN still be edited and deleted, but a meeting CANNOT be turned into one', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'manager_activities', 'old'), entry('office'))
+      await setDoc(doc(db, 'manager_activities', 'm1'), entry('meeting'))
+    })
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'manager_activities', 'old'), { title: 'Depot', updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'manager_activities', 'm1'), { kind: 'office' }))
+    await assertSucceeds(deleteDoc(doc(asUser(U.mgr), 'manager_activities', 'old')))
+    // An admin is not held to it.
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'manager_activities', 'm1'), { kind: 'office' }))
   })
 })

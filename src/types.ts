@@ -576,7 +576,7 @@ export interface Alert {
     | 'duty_auto_closed' | 'party_pin_moved' | 'duty_not_started'
     | 'expense_unfiled' | 'expense_verified'
     | 'team_changed'
-    | 'task_assigned' | 'task_status' | 'task_comment'
+    | 'task_assigned' | 'task_status' | 'task_comment' | 'task_mention' | 'task_due'
     | 'plan_submitted' | 'plan_returned' | 'plan_approved' | 'month_submitted' | 'month_closed'
   message: string; relatedId: string; read: boolean; createdAt: number
   /** Where tapping it lands, e.g. `/?go=expenses`. Relative paths only. */
@@ -2111,6 +2111,74 @@ export interface Task {
   /** How many times a closer sent it back, and what they said last time. */
   reopenCount?: number
   lastReopenNote?: string
+  /** Steps to tick off, in order. Up to 20. */
+  checklist?: TaskCheckItem[]
+  /** How long whoever set it expects it to take, in minutes. */
+  estimateMins?: number
+  /** Time the person it is for has put in so far, in minutes. */
+  spentMins?: number
+  /** Made by a repeating task (task_series/{seriesId}), one per day it repeats on. */
+  seriesId?: string
+}
+
+/** One line of a task's checklist. */
+export interface TaskCheckItem {
+  id: string
+  text: string
+  done: boolean
+  /** Who ticked it and when, while it is ticked. */
+  doneByName?: string
+  doneAt?: number
+}
+
+/**
+ * When a repeating task comes round: every working day (Monday to Saturday),
+ * on chosen weekdays (0 = Sunday … 6 = Saturday), or on one date each month
+ * (the month's last day when it is shorter).
+ */
+export type TaskRepeat =
+  | { every: 'workday' }
+  | { every: 'week'; weekdays: number[] }
+  | { every: 'month'; monthDay: number }
+
+/**
+ * A repeating task: the pattern a task is made from on each day it comes
+ * round. A scheduled function makes the day's task just after midnight; the
+ * first one is made when the series is, if it falls on the start day.
+ */
+export interface TaskSeries {
+  id?: string
+  title: string
+  notes?: string
+  priority: TaskPriority
+  /** The checklist each task starts with: just the lines. */
+  checklist?: string[]
+  estimateMins?: number
+  repeat: TaskRepeat
+  startDate: string
+  endDate?: string
+  /** Days from the day a task comes round to its target date, if any. */
+  targetOffset?: number
+  assigneeUid: string; assigneeName: string
+  reporterUid: string; reporterName: string
+  viewerUids: string[]
+  active: boolean
+  createdAt: number
+  updatedAt?: number
+  stoppedByName?: string
+}
+
+/** A task saved to start new ones from. Only its owner sees it. */
+export interface TaskTemplate {
+  id?: string
+  ownerUid: string
+  name: string
+  title: string
+  notes?: string
+  priority: TaskPriority
+  checklist?: string[]
+  estimateMins?: number
+  createdAt: number
 }
 
 export interface TaskComment {
@@ -2119,6 +2187,8 @@ export interface TaskComment {
   byUid: string; byName: string
   at: number
   editedAt?: number
+  /** People named with @ in it, who were told. */
+  mentions?: string[]
 }
 
 /** A link on a task: the work itself (a Drive folder, a design, the post). */
@@ -2149,7 +2219,7 @@ export interface TaskFile {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time'
   from?: string
   to?: string
   by: string; byName: string

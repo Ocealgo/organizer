@@ -57,7 +57,7 @@ import PlanReview from "../plans/PlanReview";
 import OfficeMonitor from "../reports/OfficeMonitor";
 import OfficeReport from "../reports/OfficeReport";
 import { usePendingPlans } from "../../data/plans";
-import { useTasks, useTasksWithStatus, isFinished } from "../../data/tasks";
+import { useTasks, useTasksWithStatus, useOpenTasks, isFinished, isOverdue } from "../../data/tasks";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -360,6 +360,10 @@ export default function AdminDashboard() {
   const toCloseCount = useMemo(() => waitingToClose(appUser, team, doneTasks, "team").length, [appUser, team, doneTasks]);
   const myTasksToday = tasksToday.filter((x) => x.assigneeUid === appUser?.uid);
   const teamTasksToday = tasksToday.filter((x) => x.assigneeUid !== appUser?.uid && sees(x.assigneeUid));
+  // Late work from any day: their own, and their team's (never anyone else's).
+  const { tasks: openTasks } = useOpenTasks(appUser);
+  const overdueMine = openTasks.filter((x) => x.assigneeUid === appUser?.uid && isOverdue(x, todayIso)).length;
+  const overdueTeam = openTasks.filter((x) => x.assigneeUid !== appUser?.uid && sees(x.assigneeUid) && isOverdue(x, todayIso)).length;
   // Any month: a December plan sent in November still waits on someone.
   const plansWaiting = usePendingPlans(appUser).length;
   const [planToOpen, setPlanToOpen] = useState<string | undefined>();
@@ -1481,9 +1485,10 @@ export default function AdminDashboard() {
   // owns. Sales, products, stock and credit belong to the company whatever
   // the channel, so they sit under "business" once: when online sales arrive
   // they become a channel filter inside those screens, not a second copy.
-  // A manager with nobody in the office under them has no office work to run,
-  // so the section goes. Their own tasks stay reachable while they have any
-  // open today. Admins keep it: everyone's work is theirs.
+  // A manager with nobody in the office under them has no office team to run:
+  // To close, Monitor office staff, the Office work report and Team plans go.
+  // Tasks stays for every manager — they get tasks of their own, team or no
+  // team. Admins keep it all: everyone's work is theirs.
   const hasOfficeTeam = isAdminRole(appUser)
     || team.reporteesOf(appUser?.uid).some((u) => isOfficeStaff(u));
   const myOpenTasks = myTasksToday.filter((x) => !isFinished(x)).length;
@@ -1493,8 +1498,7 @@ export default function AdminDashboard() {
   // Office people this viewer looks after, and how many have started their day.
   const officeTeamSize = team.approved.filter((u) => isOfficeStaff(u) && sees(u.uid)).length;
   const officeInNow = todayDuty.filter((d: any) => d.status === "active" && d.kind === "office").length;
-  const showOfficeWork = (screen: SubScreen) =>
-    hasOfficeTeam || (screen === "tasks" && myOpenTasks > 0);
+  const showOfficeWork = (screen: SubScreen) => hasOfficeTeam || screen === "tasks";
   const modules = [
     {
       name: "Monitor reps",
@@ -1608,10 +1612,17 @@ export default function AdminDashboard() {
     // Everyone in management has tasks of their own and their team's.
     {
       name: "Tasks",
-      desc: "Today's work, yours and your team's",
+      desc: hasOfficeTeam ? "Today's work, yours and your team's" : "Your own work",
       screen: "tasks" as SubScreen,
       group: "office" as ModuleGroup,
-      value: `${myTasksToday.filter((x) => !isFinished(x)).length} yours · ${teamTasksToday.filter((x) => !isFinished(x)).length} team`,
+      value: [
+        hasOfficeTeam
+          ? `${myOpenTasks} yours · ${teamTasksToday.filter((x) => !isFinished(x)).length} team`
+          : `${myOpenTasks} open today`,
+        overdueMine + (hasOfficeTeam ? overdueTeam : 0) > 0
+          ? `${overdueMine + (hasOfficeTeam ? overdueTeam : 0)} overdue` : "",
+      ].filter(Boolean).join(" · "),
+      warn: overdueMine + (hasOfficeTeam ? overdueTeam : 0) > 0,
     },
     // Done work on their team, waiting for them to close. A count, not a
     // notification per task: Done already counts as finished everywhere.

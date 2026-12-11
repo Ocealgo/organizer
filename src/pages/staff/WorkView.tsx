@@ -4,14 +4,18 @@ import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
-import type { LeaveRecord } from '../../types'
+import type { LeaveRecord, Task } from '../../types'
+
+/** "Fri, 11 Dec". */
+const shortDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
 import { PageHeader, RowGroup, ListRow, Section, GhostButton } from '../../components/ui'
 import LeaveHistory from '../sales/LeaveHistory'
 import TasksTab from '../tasks/TasksTab'
-import { useTasks, moveTask, STATUS_LABEL, PRIORITY_LABEL } from '../../data/tasks'
+import { useTasks, useOpenTasks, moveTask, dueOf, overdueLabel, STATUS_LABEL, PRIORITY_LABEL } from '../../data/tasks'
 import { useTeam } from '../../data/team'
 import TaskForm from '../tasks/TaskForm'
-import { minutesLabel, isFinished, isOverdue } from '../../data/tasks'
+import { minutesLabel, isFinished, isOverdue, checklistProgress, timeLabel } from '../../data/tasks'
+import { useConfirm } from '../../hooks/useConfirm'
 import OfficeDay from './OfficeDay'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
@@ -34,9 +38,11 @@ export default function WorkView({ primary }: {
   const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
   const [adding, setAdding] = useState(false)
+  const { modal, showConfirm } = useConfirm()
   const team = useTeam()
   const today = localDateStr()
   const { tasks: todays } = useTasks(appUser, today, today)
+  const { tasks: open_ } = useOpenTasks(appUser)
   const { plan } = usePlan(appUser?.uid, localMonthStr())
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
 
@@ -108,16 +114,94 @@ export default function WorkView({ primary }: {
   const done = mine.filter(isFinished).length
   const open = mine.length - done
   const loggedMins = mine.reduce((n, x) => n + (x.logged ? x.minutes ?? 0 : 0), 0)
+  /**
+   * Unfinished work from before today. A task shows on its own day, so
+   * without this one not done yesterday dropped off this screen at midnight
+   * and was only findable by paging back through All my tasks. It stays here,
+   * oldest first, until it is done.
+   */
+  const earlier = open_.filter(x => x.assigneeUid === appUser.uid && x.date < today)
+    .sort((a, b) => dueOf(a).localeCompare(dueOf(b)) || a.date.localeCompare(b.date))
+
+  /** One task with its tick box: today's, or one carried forward from an earlier day. */
+  const taskRow = (x: Task, prefix: 'today' | 'earlier') => {
+    const carried = prefix === 'earlier'
+    const isDone = isFinished(x)
+    const isClosed = x.status === 'closed'
+    return (
+      <div key={x.id} data-testid={`${prefix}-${x.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10,
+        borderTop: `0.5px solid ${t.border}`, minHeight: 48 }}>
+        {/* The person a task is for ticks it Done, whoever set it.
+            Once their manager has closed it, the mark stays put. */}
+        {!isClosed ? (
+          <button type="button" className="oc-action" aria-pressed={isDone}
+            aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
+            onClick={async () => {
+              const left = (x.checklist ?? []).filter(i => !i.done).length
+              if (!isDone && left > 0 && !await showConfirm('Mark it done?',
+                `${left} of ${x.checklist!.length} checklist steps are not ticked.`, 'Mark done')) return
+              await moveTask(appUser, x, isDone ? 'todo' : 'done')
+            }}
+            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, cursor: 'pointer',
+              border: `0.5px solid ${isDone ? t.text2 : t.border2}`, background: isDone ? t.text2 : 'transparent',
+              color: t.bg, fontSize: 14, lineHeight: '24px', padding: 0 }}>
+            {isDone ? '✓' : ''}
+          </button>
+        ) : (
+          <span aria-label={`"${x.title}" is closed`} title={`Closed by ${x.closedByName ?? 'your manager'}`}
+            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: 'inline-flex', alignItems: 'center',
+              justifyContent: 'center', border: `0.5px dashed ${t.border2}`, color: t.text3, fontSize: 13,
+              background: isDone ? t.tint : 'transparent' }}>
+            {isDone ? '✓' : ''}
+          </span>
+        )}
+        <button type="button" className="oc-row" onClick={() => { setTaskId(x.id); setScreen('tasks') }}
+          style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: '10px 0' }}>
+          <span style={{ display: 'block', fontSize: 14, color: isDone ? t.text3 : t.text,
+            textDecoration: isDone ? 'line-through' : 'none' }}>{x.title}</span>
+          <span style={{ display: 'block', fontSize: 12, color: carried && isOverdue(x, today) ? t.warn : t.text3, marginTop: 2 }}>
+            {[carried ? (isOverdue(x, today) ? overdueLabel(x, today) : `planned ${shortDay(x.date)}`) : '',
+              x.logged ? `Logged${x.minutes ? ` · ${minutesLabel(x.minutes)}` : ''}` : '',
+              checklistProgress(x) ? `☑ ${checklistProgress(x)}` : '',
+              timeLabel(x),
+              isClosed ? `Closed by ${x.closedByName ?? 'your manager'}` : '',
+              x.targetDate && !isDone && !(carried && isOverdue(x, today)) ? `${isOverdue(x, today) ? 'overdue · ' : ''}target ${shortDay(x.targetDate)}` : '',
+              x.reopenCount && !isDone ? `Reopened: ${x.lastReopenNote ?? ''}` : '',
+              x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
+              x.reporterUid !== appUser.uid ? `from ${x.reporterName}` : '',
+              x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
+              x.notes ? x.notes.slice(0, 80) : ''].filter(Boolean).join(' · ') || ' '}
+          </span>
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
+      {modal}
       <PageHeader eyebrow="Your work" title={`Hello, ${appUser.name.split(' ')[0]}`} subtitle={who} />
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28 }}>
         <Section label="Today">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <OfficeDay tasksToday={{ done, total: mine.length }}
+              workedOn={[...mine.filter(x => !x.logged && x.status !== 'closed'), ...earlier]}
               todayLeave={leaves.find((l) => l.date === today
                 && (l.status === 'active' || l.status === 'unmark_requested' || l.status === 'pending_approval')) ?? null} />
+
+            {earlier.length > 0 && (
+              <div data-testid="earlier-tasks">
+                <div style={{ fontSize: 14, fontWeight: 500, color: t.text, marginBottom: 6 }}>
+                  Still open from earlier · {earlier.length}
+                  <span style={{ fontWeight: 400, color: earlier.some(x => isOverdue(x, today)) ? t.warn : t.text3 }}>
+                    {earlier.some(x => isOverdue(x, today)) ? ` · ${earlier.filter(x => isOverdue(x, today)).length} overdue` : ''}
+                  </span>
+                </div>
+                <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
+                  {earlier.map(x => taskRow(x, 'earlier'))}
+                </div>
+              </div>
+            )}
 
             <div data-testid="today-tasks">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, marginBottom: 6 }}>
@@ -142,49 +226,7 @@ export default function WorkView({ primary }: {
                 </div>
               ) : (
                 <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-                  {mine.map(x => {
-                    const isDone = isFinished(x)
-                    const isClosed = x.status === 'closed'
-                    return (
-                      <div key={x.id} data-testid={`today-${x.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10,
-                        borderTop: `0.5px solid ${t.border}`, minHeight: 48 }}>
-                        {/* The person a task is for ticks it Done, whoever set it.
-                            Once their manager has closed it, the mark stays put. */}
-                        {!isClosed ? (
-                          <button type="button" className="oc-action" aria-pressed={isDone}
-                            aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
-                            onClick={() => moveTask(appUser, x, isDone ? 'todo' : 'done')}
-                            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, cursor: 'pointer',
-                              border: `0.5px solid ${isDone ? t.text2 : t.border2}`, background: isDone ? t.text2 : 'transparent',
-                              color: t.bg, fontSize: 14, lineHeight: '24px', padding: 0 }}>
-                            {isDone ? '✓' : ''}
-                          </button>
-                        ) : (
-                          <span aria-label={`"${x.title}" is approved`} title={`Approved by ${x.closedByName ?? 'your manager'}`}
-                            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: 'inline-flex', alignItems: 'center',
-                              justifyContent: 'center', border: `0.5px dashed ${t.border2}`, color: t.text3, fontSize: 13,
-                              background: isDone ? t.tint : 'transparent' }}>
-                            {isDone ? '✓' : ''}
-                          </span>
-                        )}
-                        <button type="button" className="oc-row" onClick={() => { setTaskId(x.id); setScreen('tasks') }}
-                          style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: '10px 0' }}>
-                          <span style={{ display: 'block', fontSize: 14, color: isDone ? t.text3 : t.text,
-                            textDecoration: isDone ? 'line-through' : 'none' }}>{x.title}</span>
-                          <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
-                            {[x.logged ? `Logged${x.minutes ? ` · ${minutesLabel(x.minutes)}` : ''}` : '',
-                              isClosed ? `Approved by ${x.closedByName ?? 'your manager'}` : '',
-                              x.targetDate && !isDone ? `${isOverdue(x, today) ? 'overdue · ' : ''}target ${new Date(x.targetDate + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}` : '',
-                              x.reopenCount && !isDone ? `Reopened: ${x.lastReopenNote ?? ''}` : '',
-                              x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
-                              x.reporterUid !== appUser.uid ? `from ${x.reporterName}` : '',
-                              x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
-                              x.notes ? x.notes.slice(0, 80) : ''].filter(Boolean).join(' · ') || ' '}
-                          </span>
-                        </button>
-                      </div>
-                    )
-                  })}
+                  {mine.map(x => taskRow(x, 'today'))}
                 </div>
               )}
             </div>

@@ -4,7 +4,7 @@ import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'fi
 import { db, storage } from '../firebase'
 import { onSnapshot } from './live'
 import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
-import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile } from '../types'
+import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem } from '../types'
 import { localDateStr } from '../utils/date'
 
 /**
@@ -43,12 +43,12 @@ export function mayClose(viewer: AppUser | null | undefined, assignee: { uid: st
 }
 
 /**
- * The words for a status, for whoever is reading. Office staff see Closed as
- * Approved — it is their manager accepting the work — while managers, who do
- * the closing, see Closed. The stored value is `closed` for both.
+ * The words for a status, for whoever is reading. Everyone reads Closed now:
+ * office staff used to see it as Approved, which read like a second, separate
+ * step from the one their manager takes.
  */
-export function statusLabelFor(viewer: { role: AppUser['role'] } | null | undefined, s: TaskStatus): string {
-  return s === 'closed' && isOfficeStaff(viewer) ? 'Approved' : STATUS_LABEL[s]
+export function statusLabelFor(_viewer: { role: AppUser['role'] } | null | undefined, s: TaskStatus): string {
+  return STATUS_LABEL[s]
 }
 
 /** The day it must be finished by: its target date when it has one, else its day. */
@@ -96,18 +96,47 @@ function alertTo(batch: ReturnType<typeof writeBatch>, toUid: string, type: stri
   })
 }
 
+/** Most lines a checklist holds, and the longest line. Mirrored in firestore.rules. */
+export const MAX_CHECKLIST = 20
+export const CHECKLIST_TEXT_MAX = 200
+/** The longest estimate: a working fortnight, in minutes. Mirrored in firestore.rules. */
+export const MAX_ESTIMATE_MINS = 100 * 60
+
+const newItemId = () => Math.random().toString(36).slice(2, 10)
+
+/** Lines as typed, tidied into checklist items: blanks dropped, capped. */
+export function checklistFrom(lines: string[]): TaskCheckItem[] {
+  return lines.map(l => l.trim().slice(0, CHECKLIST_TEXT_MAX)).filter(Boolean).slice(0, MAX_CHECKLIST)
+    .map(text => ({ id: newItemId(), text, done: false }))
+}
+
+/** "2/5", or '' with no checklist. */
+export function checklistProgress(t: Pick<Task, 'checklist'>): string {
+  const c = t.checklist ?? []
+  return c.length ? `${c.filter(i => i.done).length}/${c.length}` : ''
+}
+
 export async function createTask(by: AppUser, assignee: AppUser, f: {
   title: string; date: string; priority: TaskPriority; notes?: string; targetDate?: string
   /** How many files are about to be attached, so the alert can say so. */
   files?: number
+  checklist?: string[]
+  estimateMins?: number
+  /** For a repeating task's first day: a fixed id, so the nightly run cannot make it twice. */
+  id?: string
+  seriesId?: string
 }): Promise<string> {
-  const ref = doc(collection(db, 'tasks'))
+  const ref = f.id ? doc(db, 'tasks', f.id) : doc(collection(db, 'tasks'))
   const now = Date.now()
   const batch = writeBatch(db)
+  const checklist = checklistFrom(f.checklist ?? [])
   const task: Omit<Task, 'id'> = {
     title: f.title.trim(), date: f.date, status: 'todo', priority: f.priority,
     ...(f.notes?.trim() ? { notes: f.notes.trim() } : {}),
     ...(f.targetDate ? { targetDate: f.targetDate } : {}),
+    ...(checklist.length ? { checklist } : {}),
+    ...(f.estimateMins && f.estimateMins > 0 ? { estimateMins: Math.min(MAX_ESTIMATE_MINS, Math.round(f.estimateMins)) } : {}),
+    ...(f.seriesId ? { seriesId: f.seriesId } : {}),
     assigneeUid: assignee.uid, assigneeName: assignee.name,
     reporterUid: by.uid, reporterName: by.name,
     viewerUids: viewersFor(assignee, by.uid),
@@ -189,8 +218,8 @@ function closeInto(batch: ReturnType<typeof writeBatch>, by: AppUser, t: Task, n
   })
   historyLine(batch, t.id!, { action: 'closed', from: 'done', to: 'closed', by: by.uid, byName: by.name, at: now })
   if (t.assigneeUid !== by.uid) {
-    // Told to the person who did it, in their words: their manager approved it.
-    alertTo(batch, t.assigneeUid, 'task_closed', `${by.name} approved "${t.title}"`, t.id!)
+    // Told to the person who did it: their manager closed it.
+    alertTo(batch, t.assigneeUid, 'task_closed', `${by.name} closed "${t.title}"`, t.id!)
   }
 }
 
@@ -238,12 +267,13 @@ export async function reopenTask(by: AppUser, t: Task, note: string) {
   await batch.commit()
 }
 
-export async function editTask(by: AppUser, t: Task, patch: Partial<Pick<Task, 'title' | 'date' | 'priority' | 'notes'>> & { targetDate?: string | null }) {
+export async function editTask(by: AppUser, t: Task, patch: Partial<Pick<Task, 'title' | 'date' | 'priority' | 'notes'>> & { targetDate?: string | null; estimateMins?: number | null }) {
   const now = Date.now()
   const batch = writeBatch(db)
-  // An emptied target date is removed, not stored blank.
+  // An emptied target date or estimate is removed, not stored blank.
   const write: Record<string, unknown> = { ...patch, updatedAt: now }
   if ('targetDate' in patch && !patch.targetDate) write.targetDate = deleteField()
+  if ('estimateMins' in patch && !patch.estimateMins) write.estimateMins = deleteField()
   batch.update(doc(db, 'tasks', t.id!), write)
   const what = Object.keys(patch).join(', ')
   historyLine(batch, t.id!, { action: 'edited', to: what, by: by.uid, byName: by.name, at: now })
@@ -265,19 +295,109 @@ export async function reassignTask(by: AppUser, t: Task, to: AppUser) {
   await batch.commit()
 }
 
-export async function addComment(by: AppUser, t: Task, text: string) {
+/**
+ * Who in a comment was named with @: anyone on the task, written as "@Name"
+ * (their full name as the app knows it). Longest names first, so "@Sana Staff"
+ * is not taken for a "@Sana".
+ */
+export function mentionsIn(text: string, people: { uid: string; name: string }[]): string[] {
+  const found = new Set<string>()
+  let rest = text.toLowerCase()
+  for (const p of [...people].sort((a, b) => b.name.length - a.name.length)) {
+    const tag = '@' + p.name.toLowerCase()
+    if (rest.includes(tag)) { found.add(p.uid); rest = rest.split(tag).join(' ') }
+  }
+  return [...found]
+}
+
+/**
+ * A comment. Whoever was named with @ is told they were mentioned; the
+ * assignee and reporter, if not named, hear about the comment as before.
+ * `people` is who may be named: the task's viewers.
+ */
+export async function addComment(by: AppUser, t: Task, text: string, people: { uid: string; name: string }[] = []) {
   const body = text.trim()
   if (!body) return
   const now = Date.now()
   const batch = writeBatch(db)
-  batch.set(doc(collection(db, 'tasks', t.id!, 'comments')), { text: body, byUid: by.uid, byName: by.name, at: now })
+  const mentions = mentionsIn(body, people.filter(p => t.viewerUids.includes(p.uid))).filter(uid => uid !== by.uid)
+  batch.set(doc(collection(db, 'tasks', t.id!, 'comments')), {
+    text: body, byUid: by.uid, byName: by.name, at: now, ...(mentions.length ? { mentions } : {}),
+  })
   batch.update(doc(db, 'tasks', t.id!), { commentCount: increment(1), updatedAt: now })
   historyLine(batch, t.id!, { action: 'commented', by: by.uid, byName: by.name, at: now })
+  for (const uid of mentions) {
+    alertTo(batch, uid, 'task_mention', `${by.name} mentioned you on "${t.title}": ${body.slice(0, 120)}`, t.id!)
+  }
   for (const uid of new Set([t.assigneeUid, t.reporterUid])) {
-    if (uid !== by.uid) alertTo(batch, uid, 'task_comment', `${by.name} on "${t.title}": ${body.slice(0, 120)}`, t.id!)
+    if (uid !== by.uid && !mentions.includes(uid)) {
+      alertTo(batch, uid, 'task_comment', `${by.name} on "${t.title}": ${body.slice(0, 120)}`, t.id!)
+    }
   }
   await batch.commit()
 }
+
+/**
+ * Save a task's whole checklist. Ticks are not written to history (the line
+ * itself says who ticked it); adding or removing lines is, once.
+ */
+export async function saveChecklist(by: AppUser, t: Task, items: TaskCheckItem[], what?: string) {
+  const now = Date.now()
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'tasks', t.id!), {
+    checklist: items.slice(0, MAX_CHECKLIST).map(i => ({
+      id: i.id, text: i.text.trim().slice(0, CHECKLIST_TEXT_MAX), done: i.done,
+      ...(i.done && i.doneByName ? { doneByName: i.doneByName } : {}),
+      ...(i.done && i.doneAt ? { doneAt: i.doneAt } : {}),
+    })),
+    updatedAt: now,
+  })
+  if (what) historyLine(batch, t.id!, { action: 'checklist', to: what, by: by.uid, byName: by.name, at: now })
+  await batch.commit()
+}
+
+export function toggleItem(by: AppUser, t: Task, itemId: string) {
+  const now = Date.now()
+  return saveChecklist(by, t, (t.checklist ?? []).map(i => i.id !== itemId ? i
+    : i.done ? { id: i.id, text: i.text, done: false } : { ...i, done: true, doneByName: by.name, doneAt: now }))
+}
+
+export function addItems(by: AppUser, t: Task, lines: string[]) {
+  const fresh = checklistFrom(lines).slice(0, MAX_CHECKLIST - (t.checklist?.length ?? 0))
+  if (!fresh.length) return Promise.resolve()
+  return saveChecklist(by, t, [...(t.checklist ?? []), ...fresh],
+    `added ${fresh.length === 1 ? `“${fresh[0].text}”` : `${fresh.length} lines`} to the checklist`)
+}
+
+export function removeItem(by: AppUser, t: Task, itemId: string) {
+  const gone = (t.checklist ?? []).find(i => i.id === itemId)
+  return saveChecklist(by, t, (t.checklist ?? []).filter(i => i.id !== itemId),
+    gone ? `removed “${gone.text}” from the checklist` : undefined)
+}
+
+/**
+ * Time put in, added to what the task already has. The person it is for logs
+ * it, from the task or at the end of the day.
+ */
+export async function logTime(by: AppUser, t: Task, minutes: number) {
+  const m = Math.round(minutes)
+  if (!(m > 0)) return
+  const now = Date.now()
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'tasks', t.id!), { spentMins: Math.min(100000, (t.spentMins ?? 0) + m), updatedAt: now })
+  historyLine(batch, t.id!, { action: 'time', to: minutesLabel(m), by: by.uid, byName: by.name, at: now })
+  await batch.commit()
+}
+
+/** "est 2h · 1h 30m spent", or '' when neither is known. */
+export function timeLabel(t: Pick<Task, 'estimateMins' | 'spentMins'>): string {
+  return [t.estimateMins ? `est ${minutesLabel(t.estimateMins)}` : '',
+    t.spentMins ? `${minutesLabel(t.spentMins)} spent` : ''].filter(Boolean).join(' · ')
+}
+
+/** Spent more than estimated. */
+export const overEstimate = (t: Pick<Task, 'estimateMins' | 'spentMins'>) =>
+  !!t.estimateMins && (t.spentMins ?? 0) > t.estimateMins
 
 /**
  * Tasks dated from..to (inclusive) that this viewer may see. Admins get every
@@ -307,6 +427,48 @@ export function useTasks(viewer: AppUser | null | undefined, from: string, to: s
  * Every task with one status, whatever its day: Done ones for the To close
  * list. Admins read them all; anyone else, the ones they are on.
  */
+/** Not finished yet: what can be late, and what carries forward to the next day. */
+export const OPEN_STATUSES: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'blocked']
+
+/**
+ * Every unfinished task the viewer can see, whatever day it is on.
+ *
+ * The period screens ask for tasks by their day, so work left over from an
+ * earlier week fell out of every view the moment the week changed: an
+ * overdue task was only ever red inside the range somebody happened to pick.
+ * This is the query that does not depend on a range: the work screen's
+ * "Still open from earlier", the Overdue filter and the calendar read it.
+ * Uses the same (viewerUids, status) index as useTasksWithStatus.
+ */
+export function useOpenTasks(viewer: AppUser | null | undefined) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const admin = isAdminRole(viewer)
+  useEffect(() => {
+    if (!viewer) return
+    setLoaded(false)
+    const base = collection(db, 'tasks')
+    const q = admin
+      ? query(base, where('status', 'in', OPEN_STATUSES))
+      : query(base, where('viewerUids', 'array-contains', viewer.uid), where('status', 'in', OPEN_STATUSES))
+    return onSnapshot(q, snap => {
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)))
+      setLoaded(true)
+    })
+  }, [viewer?.uid, admin])
+  return { tasks, loaded }
+}
+
+/** Whole days from one YYYY-MM-DD to another (positive when `to` is later). */
+export const daysBetween = (from: string, to: string) =>
+  Math.round((new Date(to + 'T00:00:00').getTime() - new Date(from + 'T00:00:00').getTime()) / 86400000)
+
+/** "overdue 3 days", "overdue 1 day". */
+export const overdueLabel = (t: Task, today: string) => {
+  const n = daysBetween(dueOf(t), today)
+  return `overdue ${n} day${n === 1 ? '' : 's'}`
+}
+
 export function useTasksWithStatus(viewer: AppUser | null | undefined, status: TaskStatus) {
   const [tasks, setTasks] = useState<Task[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -323,6 +485,53 @@ export function useTasksWithStatus(viewer: AppUser | null | undefined, status: T
       setLoaded(true)
     })
   }, [viewer?.uid, admin, status])
+  return { tasks, loaded }
+}
+
+/** How far back the board and list reach for finished work. */
+/**
+ * A short code that tells two tasks apart when their names are the same:
+ * six characters hashed (FNV-1a) from the whole document id, so it never
+ * changes and needs no counter. Hashed rather than cut from the id because
+ * a repeating task's ids all begin with the same series id.
+ */
+export function taskCode(id = ''): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
+  return h.toString(36).toUpperCase().padStart(6, '0').slice(-6)
+}
+
+/** Whether a task matches what was typed in the search box: its name or its code. */
+export function matchesSearch(x: { id?: string; title: string }, q: string): boolean {
+  const s = q.trim().toLowerCase().replace(/^#/, '')
+  return !s || x.title.toLowerCase().includes(s) || taskCode(x.id).toLowerCase().startsWith(s)
+}
+
+export const RECENT_DAYS = 14
+
+/**
+ * Work finished (Done or Closed) since `since` (YYYY-MM-DD), whatever day it
+ * was planned for: the board's Done and Closed columns. Without a limit those
+ * columns only ever grow. Reopening clears completedAt, so anything here is
+ * finished now. Index: (viewerUids CONTAINS, completedAt).
+ */
+export function useRecentlyFinished(viewer: AppUser | null | undefined, since: string) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const admin = isAdminRole(viewer)
+  useEffect(() => {
+    if (!viewer) return
+    setLoaded(false)
+    const start = new Date(since + 'T00:00:00').getTime()
+    const base = collection(db, 'tasks')
+    const q = admin
+      ? query(base, where('completedAt', '>=', start))
+      : query(base, where('viewerUids', 'array-contains', viewer.uid), where('completedAt', '>=', start))
+    return onSnapshot(q, snap => {
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => isFinished(x)))
+      setLoaded(true)
+    })
+  }, [viewer?.uid, admin, since])
   return { tasks, loaded }
 }
 
@@ -366,6 +575,13 @@ export async function refreshTaskViewers(person: Pick<AppUser, 'uid' | 'managerI
     const batch = writeBatch(db)
     docs.slice(i, i + 400).forEach(t =>
       batch.update(doc(db, 'tasks', t.id!), { viewerUids: viewersFor(person, t.reporterUid) }))
+    await batch.commit()
+  }
+  // Repeating tasks carry the same list, for the tasks they will make.
+  const series = await getDocs(query(collection(db, 'task_series'), where('assigneeUid', '==', person.uid)))
+  if (!series.empty) {
+    const batch = writeBatch(db)
+    series.docs.forEach(d => batch.update(d.ref, { viewerUids: viewersFor(person, d.data().reporterUid) }))
     await batch.commit()
   }
 }

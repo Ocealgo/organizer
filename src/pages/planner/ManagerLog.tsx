@@ -25,8 +25,13 @@ import {
   ChipGroup, GhostButton, PrimaryButton, inputStyle,
 } from '../../components/ui'
 import { localDateStr } from '../../utils/date'
+import DayActions, { DayNoteView } from '../../components/DayActions'
 
-interface Props { onBack: () => void }
+interface Props {
+  onBack: () => void
+  /** Open one of the day's tasks, when the screen holding this can. */
+  onOpenTask?: (taskId: string) => void
+}
 
 const longDay = (d: string) =>
   new Date(d + 'T00:00:00').toLocaleDateString('en-IN',
@@ -86,7 +91,7 @@ function diffLines(before?: ManagerActivitySnapshot, after?: ManagerActivitySnap
 
 /**
  * A manager's day in one line for the admin: attendance as the register reads
- * it, plus whether anything was logged. A past working day with no punch-in
+ * it. A past working day with no punch-in
  * says absent outright — the register's "No record" is too gentle for a
  * manager, whose day is not swept and marked by the morning job.
  */
@@ -95,8 +100,11 @@ function managerDayLine(day: Day, logged: number): { text: string; warn: boolean
   const base = day.mark === 'none' ? 'Absent — did not start the day' : s.text
   const worked = !!day.session
   if (logged > 0) return { text: base, warn: !worked && (day.mark === 'none' || day.mark === 'absent') }
-  if (worked) return { text: `${base} · nothing logged`, warn: true }
-  if (day.mark === 'not_yet') return { text: 'Not started yet · nothing logged', warn: false }
+  // A started day with no meeting logged is an ordinary day now: its task
+  // work is listed under the line, and logging is only for meetings and days
+  // out with a rep.
+  if (worked) return { text: base, warn: false }
+  if (day.mark === 'not_yet') return { text: 'Not started yet', warn: false }
   return { text: base, warn: day.mark === 'none' || day.mark === 'absent' || s.tone === 'warn' }
 }
 
@@ -125,7 +133,7 @@ const ACTION_WORD: Record<ManagerActivityAudit['action'], string> = {
  * so an admin sees what was written late and what was changed or taken out.
  * Other people's days are an admin's.
  */
-export default function ManagerLog({ onBack }: Props) {
+export default function ManagerLog({ onBack, onOpenTask }: Props) {
   const holidayOn = useHolidays()
   const { t } = useTheme()
   const { appUser } = useAuth()
@@ -476,8 +484,8 @@ export default function ManagerLog({ onBack }: Props) {
         eyebrow={isAdmin ? 'Reports' : 'My day'}
         title={isAdmin ? 'Monitor managers' : 'What I did'}
         subtitle={isAdmin
-          ? 'Meetings, days out with a rep, and desk days — and every change made to them.'
-          : 'Only the parts the app cannot see for itself.'}
+          ? 'Meetings and days out with a rep — and every change made to them.'
+          : 'Meetings and days out with a rep — today, or a recent day you missed.'}
         onBack={onBack}
       />
 
@@ -489,8 +497,9 @@ export default function ManagerLog({ onBack }: Props) {
           <>
             <Note>
               Approvals, dispatches, the week you assigned and the money you confirmed are
-              already recorded against your name — no need to write those here. This is for
-              what nothing else sees.
+              already recorded against your name, and your work on tasks with your note on the
+              day is in My activity — no need to write those here. This is for meetings and
+              days out with a rep, which nothing else sees.
             </Note>
 
             <Section label={editingId ? 'Edit this entry' : 'Log something'}>
@@ -525,7 +534,9 @@ export default function ManagerLog({ onBack }: Props) {
                   <ChipGroup
                     value={kind}
                     onChange={(k: ManagerActivityKind) => { setKind(k); setBlocked(null) }}
-                    options={(['meeting', 'joint_field', 'office'] as ManagerActivityKind[])
+                    // A desk day is no longer logged here — tasks and the day
+                    // note cover it. An old one being edited keeps its chip.
+                    options={(['meeting', 'joint_field', ...(editingId && kind === 'office' ? ['office'] : [])] as ManagerActivityKind[])
                       .map(k => ({ id: k, label: MANAGER_ACTIVITY_LABEL[k] }))}
                   />
                 </Field>
@@ -751,6 +762,12 @@ export default function ManagerLog({ onBack }: Props) {
                       <div style={{ fontSize: 14, color: t.text, fontWeight: 500 }}>{p.name}</div>
                       <div style={{ fontSize: 12, color: status.warn ? t.warn : t.text3, marginTop: 2 }}>
                         {status.text}
+                      </div>
+                      {/* What their tasks show for the day, and their note on it. */}
+                      <div data-testid="manager-day-tasks" style={{ marginTop: 8, paddingLeft: 12, borderLeft: `0.5px solid ${t.border}`,
+                        display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <DayActions uid={p.uid} date={date} compact />
+                        <DayNoteView uid={p.uid} date={date} />
                       </div>
                     {p.rows.map(e => (
                       <div key={e.id} style={{ padding: '8px 0 0 12px', borderLeft: `0.5px solid ${t.border}`, marginTop: 8 }}>

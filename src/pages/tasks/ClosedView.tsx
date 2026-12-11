@@ -19,7 +19,7 @@ export default function ClosedView({ range, periodLabel, inScope, onOpen, approv
   /** The scope picked on the screen around it (Mine, My team, Everyone). */
   inScope: (uid: string) => boolean
   onOpen: (id: string) => void
-  /** Office staff's own Overview: Closed reads Approved, and To close reads waiting for approval. */
+  /** Office staff's own Overview: the same words, with the empty state about their own work. */
   approvedWords?: boolean
 }) {
   const { appUser } = useAuth()
@@ -60,8 +60,8 @@ export default function ClosedView({ range, periodLabel, inScope, onOpen, approv
   }
 
   const W = approvedWords
-    ? { closed: 'Approved', by: 'Approved by', when: 'approved', waiting: 'Waiting for approval', waitingCtx: 'Done, not approved yet',
-        none: 'Nothing approved in this period', noneBody: 'Your work shows here once your manager approves it.' }
+    ? { closed: 'Closed', by: 'Closed by', when: 'closed', waiting: 'Waiting to close', waitingCtx: 'Done, not closed yet',
+        none: 'Nothing closed in this period', noneBody: 'Your work shows here once your manager closes it.' }
     : { closed: 'Closed', by: 'Closed by', when: 'closed', waiting: 'Waiting to close', waitingCtx: 'Done, not closed yet',
         none: 'Nothing closed in this period', noneBody: 'Closed work shows here by the day it was closed.' }
   const cell = { padding: '9px 10px 9px 0', borderBottom: `0.5px solid ${t.border}`, verticalAlign: 'top' as const }
@@ -98,7 +98,7 @@ export default function ClosedView({ range, periodLabel, inScope, onOpen, approv
 
       {!loaded ? null : rows.length === 0 ? (
         <EmptyState title={W.none}
-          body={totals.waiting ? `${totals.waiting} done and ${approvedWords ? 'waiting for approval' : 'waiting to be closed'}.` : W.noneBody} />
+          body={totals.waiting ? `${totals.waiting} done and waiting to be closed.` : W.noneBody} />
       ) : (
         <div className="oc-scroll-x">
           <table data-testid="closed-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14, minWidth: 820 }}>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { accountTag } from '../../auth/permissions'
+import { accountTag, isFieldStaff } from '../../auth/permissions'
 import { collection, query, where, updateDoc, doc, addDoc } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
@@ -32,13 +32,15 @@ import OutletVisitScreen from './OutletVisitScreen'
 import RemoteContactScreen from './RemoteContactScreen'
 import OpportunitiesScreen from '../reports/OpportunitiesScreen'
 import ManagerLog from '../planner/ManagerLog'
+import TasksTab from '../tasks/TasksTab'
+import { useOpenTasks, isOverdue } from '../../data/tasks'
 
 interface Props { name: string }
 
 const todayStr = () => localDateStr()
 const currentMonth = () => localMonthStr()
 
-type SubScreen = 'home' | 'duty' | 'outlet' | 'contact' | 'opportunities' | 'visits' | 'parties' | 'stock' | 'expenses' | 'credits' | 'allocations' | 'history' | 'leaves' | 'managerLog'
+type SubScreen = 'home' | 'duty' | 'outlet' | 'contact' | 'opportunities' | 'visits' | 'parties' | 'stock' | 'expenses' | 'credits' | 'allocations' | 'history' | 'leaves' | 'managerLog' | 'tasks'
 
 export default function SalesView({ name }: Props) {
   const { appUser } = useAuth()
@@ -139,6 +141,12 @@ export default function SalesView({ name }: Props) {
   // line at the top of the screen, which row is offered, and which of the two
   // duty forms opens — would otherwise treat the second as the first.
   const { session: dutySession, loading: dutyLoading, isOnDuty, isDayClosed } = useDutySession(appUser?.uid)
+  // A manager on a field day still has tasks of their own; a rep never holds
+  // one (mayAssignTask refuses field roles), so a rep opens no listener.
+  const holdsTasks = !!appUser && !isFieldStaff(appUser)
+  const { tasks: openTasks } = useOpenTasks(holdsTasks ? appUser : null)
+  /** A task opened from What I did, and the screen Back returns to. */
+  const [taskToOpen, setTaskToOpen] = useState<string | undefined>()
 
   useEffect(() => {
     return onSnapshot(collection(db, 'parties'), snap => {
@@ -529,8 +537,10 @@ export default function SalesView({ name }: Props) {
   if (screen === 'expenses')    return <ExpenseLogger onBack={() => setScreen('home')} onLogVisit={date => { setVisitInitialDate(date); setScreen('visits') }} defaultToDay={expenseDefaultToDay} />
   if (screen === 'credits')     return <CreditBook onBack={() => { const ret = creditReturnScreen; setDeepLinkPaymentPartyId(undefined); setDeepLinkPaymentId(undefined); setCreditReturnScreen('home'); setScreen(ret) }} initialPartyId={deepLinkPaymentPartyId} focusPaymentId={deepLinkPaymentId} salesRepOnly={!!deepLinkPaymentId} />
   if (screen === 'allocations') return <AllocationManager onBack={() => { const ret = allocReturnScreen; setHighlightAllocationId(undefined); setAllocSalesRepOnly(false); setAllocReturnScreen('home'); setScreen(ret) }} parties={parties} canDispatch={false} canMarkPaid={false} highlightId={highlightAllocationId} salesRepOnly={allocSalesRepOnly} />
-  if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
+  if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onOpenTask={appUser?.role === 'sales_manager' ? id => { setTaskToOpen(id); setScreen('tasks') } : undefined} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
   if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} onBack={() => setScreen('home')} />
+  if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen} backToCaller
+    onBack={() => { setScreen(taskToOpen ? 'history' : 'home'); setTaskToOpen(undefined) }} />
   // A sales manager working a field day logs their meetings and desk time on
   // the same screen they punch in on. A rep never reaches it — the row that
   // leads here is theirs only.
@@ -973,16 +983,28 @@ export default function SalesView({ name }: Props) {
               disabled={isOnFullLeave || dutyLoading || !isOnDuty}
               onClick={() => setScreen('contact')}
             />
-            {/* A manager's own day. Not gated on a duty session: a meeting or a
-                desk day is exactly what happens when nobody punched in, and
-                that is the case this exists to record. A rep never sees it. */}
+            {/* A manager's meetings and days out with a rep (their task work
+                and day note are in My activity). Not gated on a duty session, so a
+                day that got away can still be logged. A rep never sees it. */}
             {appUser?.role === 'sales_manager' && (
               <ListRow
                 title="What I did"
-                desc="Meetings, days out with a rep, desk days — today, or a recent day you missed"
+                desc="Meetings and days out with a rep — today, or a recent day you missed"
                 onClick={() => setScreen('managerLog')}
               />
             )}
+            {/* A manager's own tasks: they hold work of their own, team or no
+                team. Opens on the board of their own work, New task at the top. */}
+            {holdsTasks && (() => {
+              const mine = openTasks.filter(x => x.assigneeUid === appUser!.uid)
+              const late = mine.filter(x => isOverdue(x, todayStr())).length
+              return (
+                <ListRow title="My tasks" desc="Your own work — add one, or move it along the board"
+                  value={mine.length ? `${mine.length} open${late ? ` · ${late} overdue` : ''}` : undefined}
+                  warn={late > 0}
+                  onClick={() => setScreen('tasks')} />
+              )
+            })()}
             <ListRow
               title="Add an expense"
               desc="Log travel, food and daily allowance"

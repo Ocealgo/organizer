@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react'
 import { collection, query, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
+import DayActions, { DayNoteBox, DayNoteView } from '../../components/DayActions'
+import { MANAGER_BACKDATE_DAYS } from '../../types'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import {
@@ -18,6 +20,8 @@ interface Props {
   onBack: () => void
   onViewAllocation?: (allocId: string) => void
   onViewPayment?: (partyId: string, paymentId: string) => void
+  /** A manager's task, opened from the day's task work. */
+  onOpenTask?: (taskId: string) => void
 }
 type FilterTab = 'all' | 'visits' | 'activity' | 'expense'
 
@@ -67,7 +71,11 @@ const CAT_LABEL: Record<string, string> = {
   lodging: 'Lodging', printing: 'Printing', other: 'Other',
 }
 
-export default function ActivityScreen({ onBack, onViewAllocation, onViewPayment }: Props) {
+/** Whole days from `date` to today. */
+const daysAgo = (date: string) =>
+  Math.round((new Date(localDateStr() + 'T00:00:00').getTime() - new Date(date + 'T00:00:00').getTime()) / 86400000)
+
+export default function ActivityScreen({ onBack, onViewAllocation, onViewPayment, onOpenTask }: Props) {
   const { appUser } = useAuth()
   const { t } = useTheme()
 
@@ -277,6 +285,26 @@ export default function ActivityScreen({ onBack, onViewAllocation, onViewPayment
             )}
           </div>
         </Section>
+
+        {/* A manager's day from their tasks, and their note on it — the same
+            two things the end-of-day screen shows, kept here to read and to
+            correct later. One day at a time: each is its own read. */}
+        {appUser?.role === 'sales_manager' && (timeFilter === 'day' ? (
+          <>
+            <Section label={`From your tasks · ${selectedDate === localDateStr() ? 'today' : dayFmt(selectedDate)}`}>
+              <DayActions date={selectedDate} onOpenTask={onOpenTask} />
+            </Section>
+            <Section label="Additional note on the day (optional)">
+              {daysAgo(selectedDate) <= MANAGER_BACKDATE_DAYS
+                ? <DayNoteBox date={selectedDate} />
+                : <DayNoteView uid={appUser.uid} date={selectedDate} empty="No note on this day." />}
+            </Section>
+          </>
+        ) : (
+          <div data-testid="activity-tasks-hint" style={{ fontSize: 13, color: t.text3 }}>
+            Pick A day to see that day's work on tasks and your note on it.
+          </div>
+        ))}
 
         {sortedDays.length === 0 ? (
           <EmptyState
