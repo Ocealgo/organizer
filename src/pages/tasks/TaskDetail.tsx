@@ -10,14 +10,14 @@ import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
-  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode } from '../../data/tasks'
+  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
 import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
-import { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
+import TaskForm, { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
 import { useTaskGate, TASK_GATE_TEXT } from '../../data/taskGate'
 import TaskFiles from './TaskFiles'
 import { localDateStr } from '../../utils/date'
@@ -25,12 +25,28 @@ import { localDateStr } from '../../utils/date'
 const when = (at: number) => new Date(at).toLocaleString('en-IN',
   { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-export default function TaskDetail({ id, team, onBack }: { id: string; team: Team; onBack: () => void }) {
+export default function TaskDetail({ id, team, onBack, onOpenTask }: {
+  id: string; team: Team; onBack: () => void
+  /** Open another task (a meeting's follow-up) in this one's place. */
+  onOpenTask?: (id: string) => void
+}) {
   const { appUser } = useAuth()
   const { locked } = useTaskGate(appUser)
   const { t } = useTheme()
   const [task, setTask] = useState<Task | null>(null)
   const [missing, setMissing] = useState(false)
+  const followUps = useFollowUps(appUser, task?.kind ? task.id : undefined)
+  const [addingFollowUp, setAddingFollowUp] = useState(false)
+  /** The meeting a follow-up came from, for those who may read it (its manager, admins). */
+  const [meetingOf, setMeetingOf] = useState<{ id: string; title: string } | null>(null)
+  const meetingId = task?.followUpOf && appUser && (task.reporterUid === appUser.uid || isAdminRole(appUser))
+    ? task.followUpOf : undefined
+  useEffect(() => {
+    setMeetingOf(null)
+    if (!meetingId) return
+    return onSnapshot(doc(db, 'tasks', meetingId),
+      s => setMeetingOf(s.exists() ? { id: s.id, title: String(s.data().title ?? '') } : null), () => setMeetingOf(null))
+  }, [meetingId])
   const [comments, setComments] = useState<TaskComment[]>([])
   const [history, setHistory] = useState<TaskHistory[]>([])
   const [links, setLinks] = useState<TaskLink[]>([])
@@ -144,7 +160,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   return (
     <div data-testid="task-detail" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow={`Task #${taskCode(task.id)} · ${label(task.status)}`} title={task.title}
-        subtitle={[
+        subtitle={task.kind ? [task.date, kindLabel(task)].join(' · ') : [
           task.date + (task.targetDate ? ` · target ${short(task.targetDate)}` : '') + (overdue ? ' · overdue' : ''),
           PRIORITY_LABEL[task.priority],
           `for ${task.assigneeName}`,
@@ -267,6 +283,51 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
             )}
           </div>
         ) : null}
+
+        {meetingOf && (
+          <div data-testid="task-meeting-of" style={{ fontSize: 13, color: t.text2 }}>
+            Follow-up to the meeting{' '}
+            {onOpenTask ? (
+              <button type="button" className="oc-action" onClick={() => onOpenTask(meetingOf.id)}
+                style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: t.text, cursor: 'pointer',
+                  textDecoration: 'underline', textDecorationColor: t.border2, textUnderlineOffset: 3 }}>
+                “{meetingOf.title}”
+              </button>
+            ) : `“${meetingOf.title}”`}
+          </div>
+        )}
+
+        {task.kind && (
+          <div data-testid="task-followups">
+            <div style={{ marginBottom: 10 }}><Eyebrow>{`Follow-ups · ${followUps.length}`}</Eyebrow></div>
+            {followUps.map(f => (
+              <button key={f.id} type="button" className="oc-row" disabled={!onOpenTask} onClick={() => onOpenTask?.(f.id!)}
+                style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%', textAlign: 'left',
+                  background: 'none', border: 'none', borderTop: `0.5px solid ${t.border}`, padding: '9px 0',
+                  cursor: onOpenTask ? 'pointer' : 'default', fontSize: 14, color: isFinished(f) ? t.text3 : t.text }}>
+                <span style={{ textDecoration: isFinished(f) ? 'line-through' : 'none' }}>
+                  {f.title}<span style={{ color: t.text3, fontSize: 12 }}>{` · ${f.assigneeUid === appUser.uid ? 'you' : f.assigneeName}`}</span>
+                </span>
+                <span style={{ fontSize: 13, color: t.text2, whiteSpace: 'nowrap' }}>{label(f.status)}</span>
+              </button>
+            ))}
+            {followUps.length === 0 && !addingFollowUp && (
+              <div style={{ fontSize: 13, color: t.text3, marginBottom: 8 }}>
+                What has to happen because of it: each one is an ordinary task, for you or someone on your team.
+              </div>
+            )}
+            {task.reporterUid === appUser.uid && (addingFollowUp ? (
+              <div style={{ marginTop: 10 }}>
+                <TaskForm team={team} followUpOf={task} defaultDate={localDateStr()}
+                  onDone={() => setAddingFollowUp(false)} onCancel={() => setAddingFollowUp(false)} />
+              </div>
+            ) : (
+              <div style={{ marginTop: 8 }}>
+                <GhostButton onClick={() => setAddingFollowUp(true)}>Add follow-up</GhostButton>
+              </div>
+            ))}
+          </div>
+        )}
 
         {series && (
           <div data-testid="task-series" style={{ fontSize: 13, color: t.text2, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>

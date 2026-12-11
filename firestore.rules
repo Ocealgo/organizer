@@ -884,6 +884,12 @@ service cloud.firestore {
     }
 
     function viewersOk(d) {
+      // A meeting or a day out with a rep is the manager's alone (admins read
+      // everything anyway): not their own manager's, not the people named.
+      return ('kind' in d) ? d.viewerUids == [d.assigneeUid] : viewersOkPlain(d);
+    }
+
+    function viewersOkPlain(d) {
       return d.viewerUids is list
         && d.viewerUids.hasAll([d.assigneeUid, d.reporterUid])
         && (managerOf(d.assigneeUid) == null
@@ -903,7 +909,34 @@ service cloud.firestore {
         // Time spent, in minutes, only ever on logged work.
         && (!('minutes' in d) || (d.get('logged', false) == true
             && d.minutes is int && d.minutes > 0 && d.minutes <= 720))
-        && extrasOk(d);
+        && extrasOk(d)
+        && kindOk(d);
+    }
+
+    // A meeting or a day out with a rep: a sales manager's own task, naming
+    // up to 30 people (exactly one rep for a day out), optionally at a party.
+    // An ordinary task carries none of those fields.
+    function kindOk(d) {
+      return !('kind' in d)
+        ? !d.keys().hasAny(['withUids', 'withNames', 'partyId', 'partyName'])
+        : (d.kind in ['meeting', 'joint_field']
+           && d.assigneeUid == d.reporterUid
+           && roleOf(d.assigneeUid) == 'sales_manager'
+           && d.withUids is list && d.withUids.size() <= 30
+           && d.withNames is list && d.withNames.size() == d.withUids.size()
+           && (d.kind == 'meeting' || d.withUids.size() == 1)
+           && (!('partyId' in d) || (d.kind == 'meeting' && d.partyId is string && d.partyName is string))
+           && !('followUpOf' in d) && !('seriesId' in d));
+    }
+
+    // A follow-up names the meeting it came from, which has to be a meeting
+    // set by whoever is making the follow-up.
+    function followUpOk(d) {
+      return !('followUpOf' in d)
+        || (d.followUpOf is string && !('followUpTitle' in d)
+            && !('kind' in d)
+            && get(/databases/$(database)/documents/tasks/$(d.followUpOf)).data.get('kind', null) != null
+            && get(/databases/$(database)/documents/tasks/$(d.followUpOf)).data.reporterUid == request.auth.uid);
     }
 
     // A checklist (up to 20 lines), an estimate (up to 100 hours) and the time
@@ -1047,6 +1080,7 @@ service cloud.firestore {
         && request.resource.data.commentCount == 0
         && !('spentMins' in request.resource.data)
         && seriesTaskOk(id, request.resource.data)
+        && followUpOk(request.resource.data)
         && mayAssignTask(request.resource.data.assigneeUid)
         && viewersOk(request.resource.data)
         && ((request.resource.data.reporterUid == request.auth.uid
@@ -1103,8 +1137,10 @@ service cloud.firestore {
 
       // Housekeeping an admin does when people move, never the content: hand a
       // task to someone else (a person moved to Field), or update who may see
-      // it (a person's manager changed).
+      // it (a person's manager changed). Never a meeting: that stays the
+      // manager's own.
       allow update: if isAdmin()
+        && !('kind' in resource.data)
         && onlyChanged(['assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);
@@ -1273,33 +1309,14 @@ service cloud.firestore {
     // Meetings, days out with a rep, days at the desk — the parts of a
     // manager's day nothing else records.
     match /manager_activities/{id} {
-      // The admin branch stands alone so "everybody, this month" is answerable.
-      // The second matches a manager listing their own with a uid filter. The
-      // third lets somebody read a meeting they were actually at — answerable
-      // because their query carries `array-contains` on the same field, which
-      // is what makes the constraint checkable for every document it could
-      // return. `withUids` is always written, empty array included, so this
-      // never has to reason about a missing field.
+      // Read-only history since meetings and days out with a rep became tasks
+      // (Dec 2026). The admin branch stands alone so "everybody, this month"
+      // is answerable; the second matches a manager listing their own with a
+      // uid filter. The reps named no longer read it: a meeting is the
+      // manager's and the admins' only.
       allow read: if isAdmin()
-        || resource.data.uid == request.auth.uid
-        || request.auth.uid in resource.data.withUids;
-
-      // Only ever about yourself, and only a manager has this kind of day.
-      // A desk day ('office') is no longer logged: tasks, which need the day
-      // started, and the day note cover it. Old ones stay readable and editable.
-      allow create: if isSalesManager()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.kind in ['meeting', 'joint_field'];
-
-      // Their own entries, theirs to correct. A same-day-only rule was the
-      // first instinct, but expressing "today" here means timestamp arithmetic
-      // that compiles happily and can still deny at runtime — a brittle guard
-      // on a log whose value is that it exists at all, not that it cannot be
-      // revised. `updatedAt` records that it changed, and an admin sees it.
-      allow update, delete: if isAdmin()
-        || (isSalesManager() && resource.data.uid == request.auth.uid
-          && (request.method == 'delete' || request.resource.data.kind != 'office'
-              || resource.data.kind == 'office'));
+        || resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
     }
 
     // Every add, edit and delete on the log above, written in the same batch.
@@ -1307,10 +1324,7 @@ service cloud.firestore {
     // read. Written as yourself, about your own log unless you are an admin.
     match /manager_activity_audit/{id} {
       allow read: if isAdmin();
-      allow create: if request.resource.data.by == request.auth.uid
-        && (isAdmin()
-          || (isSalesManager() && request.resource.data.uid == request.auth.uid));
-      allow update, delete: if false;
+      allow create, update, delete: if false;
     }
 
     // ── ALERTS ──────────────────────────────────────────────────────────────

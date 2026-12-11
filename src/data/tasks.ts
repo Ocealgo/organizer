@@ -4,7 +4,8 @@ import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'fi
 import { db, storage } from '../firebase'
 import { onSnapshot } from './live'
 import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
-import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem } from '../types'
+import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem, TaskKind } from '../types'
+import { TASK_KIND_LABEL, MAX_MEETING_PEOPLE } from '../types'
 import { localDateStr } from '../utils/date'
 
 /**
@@ -125,6 +126,14 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   /** For a repeating task's first day: a fixed id, so the nightly run cannot make it twice. */
   id?: string
   seriesId?: string
+  /** A meeting or a day out with a rep: the manager's own, seen by them and admins only. */
+  kind?: TaskKind
+  withPeople?: { uid: string; name: string }[]
+  party?: { id: string; name: string }
+  /** Already happened: made straight as done. */
+  done?: boolean
+  /** A follow-up from this meeting. */
+  followUpOf?: Pick<Task, 'id' | 'title'>
 }): Promise<string> {
   const ref = f.id ? doc(db, 'tasks', f.id) : doc(collection(db, 'tasks'))
   const now = Date.now()
@@ -137,9 +146,19 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
     ...(checklist.length ? { checklist } : {}),
     ...(f.estimateMins && f.estimateMins > 0 ? { estimateMins: Math.min(MAX_ESTIMATE_MINS, Math.round(f.estimateMins)) } : {}),
     ...(f.seriesId ? { seriesId: f.seriesId } : {}),
+    ...(f.kind ? {
+      kind: f.kind,
+      withUids: (f.withPeople ?? []).map(p => p.uid).slice(0, MAX_MEETING_PEOPLE),
+      withNames: (f.withPeople ?? []).map(p => p.name).slice(0, MAX_MEETING_PEOPLE),
+      ...(f.party ? { partyId: f.party.id, partyName: f.party.name } : {}),
+    } : {}),
+    // Only the id: the person a follow-up is for does not learn the meeting's name.
+    ...(f.followUpOf?.id ? { followUpOf: f.followUpOf.id } : {}),
+    ...(f.done ? { status: 'done' as const, completedAt: now } : {}),
     assigneeUid: assignee.uid, assigneeName: assignee.name,
     reporterUid: by.uid, reporterName: by.name,
-    viewerUids: viewersFor(assignee, by.uid),
+    // A meeting is the manager's alone: not their own manager's to see.
+    viewerUids: f.kind ? [by.uid] : viewersFor(assignee, by.uid),
     commentCount: 0, createdAt: now,
   }
   batch.set(ref, task)
@@ -502,9 +521,10 @@ export function taskCode(id = ''): string {
 }
 
 /** Whether a task matches what was typed in the search box: its name or its code. */
-export function matchesSearch(x: { id?: string; title: string }, q: string): boolean {
+export function matchesSearch(x: { id?: string; title: string; withNames?: string[] }, q: string): boolean {
   const s = q.trim().toLowerCase().replace(/^#/, '')
   return !s || x.title.toLowerCase().includes(s) || taskCode(x.id).toLowerCase().startsWith(s)
+    || (x.withNames ?? []).some(n => n.toLowerCase().includes(s))
 }
 
 export const RECENT_DAYS = 14
@@ -570,7 +590,8 @@ export function useClosedTasks(viewer: AppUser | null | undefined, from: string,
  */
 export async function refreshTaskViewers(person: Pick<AppUser, 'uid' | 'managerId'>) {
   const snap = await getDocs(query(collection(db, 'tasks'), where('assigneeUid', '==', person.uid)))
-  const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Task))
+  // A meeting stays the manager's alone whoever manages them.
+  const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(t => !t.kind)
   for (let i = 0; i < docs.length; i += 400) {
     const batch = writeBatch(db)
     docs.slice(i, i + 400).forEach(t =>
@@ -753,4 +774,47 @@ export function useTaskFiles(taskId: string) {
       .catch(() => { /* gone, or not ours to read: the row stays without a link */ }))
   }), [taskId])
   return files
+}
+
+/** "Meeting · with Ravi, Priya · at Sri Traders", or '' for an ordinary task. */
+export function kindLabel(t: Pick<Task, 'kind' | 'withNames' | 'partyName'>): string {
+  if (!t.kind) return ''
+  const names = t.withNames ?? []
+  const firsts = names.map(n => n.split(' ')[0])
+  return [
+    TASK_KIND_LABEL[t.kind],
+    firsts.length ? `with ${firsts.length > 3 ? `${firsts.slice(0, 3).join(', ')} +${firsts.length - 3}` : firsts.join(', ')}` : '',
+    t.partyName ? `at ${t.partyName}` : '',
+  ].filter(Boolean).join(' · ')
+}
+
+/**
+ * The follow-ups made from a meeting. A manager asks for the ones they can
+ * see (they set every one, so they are a viewer); an admin asks for all.
+ * Index: (followUpOf, viewerUids CONTAINS).
+ */
+export function useFollowUps(viewer: AppUser | null | undefined, meetingId: string | undefined) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  useEffect(() => {
+    if (!viewer || !meetingId) return
+    const base = collection(db, 'tasks')
+    const q = isAdminRole(viewer)
+      ? query(base, where('followUpOf', '==', meetingId))
+      : query(base, where('followUpOf', '==', meetingId), where('viewerUids', 'array-contains', viewer.uid))
+    return onSnapshot(q, s => setTasks(s.docs.map(d => ({ id: d.id, ...d.data() } as Task))
+      .sort((a, b) => a.createdAt - b.createdAt)), () => setTasks([]))
+  }, [viewer, meetingId])
+  return tasks
+}
+
+/** Every manager's meetings and days out between two dates, for an admin. Index: (kind, date). */
+export function useMeetingTasks(enabled: boolean, from: string, to: string) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  useEffect(() => {
+    if (!enabled) { setTasks([]); return }
+    return onSnapshot(query(collection(db, 'tasks'), where('kind', 'in', ['meeting', 'joint_field']),
+      where('date', '>=', from), where('date', '<=', to)),
+    s => setTasks(s.docs.map(d => ({ id: d.id, ...d.data() } as Task))), () => setTasks([]))
+  }, [enabled, from, to])
+  return tasks
 }

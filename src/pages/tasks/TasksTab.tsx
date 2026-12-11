@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasks, useOpenTasks, useRecentlyFinished, RECENT_DAYS, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask, checklistProgress, timeLabel, overEstimate, taskCode, matchesSearch } from '../../data/tasks'
+import { useTasks, useOpenTasks, useRecentlyFinished, RECENT_DAYS, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask, checklistProgress, timeLabel, overEstimate, taskCode, matchesSearch, kindLabel } from '../../data/tasks'
 import { useActiveSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import TaskBoard from './TaskBoard'
@@ -178,7 +178,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   if (!appUser) return null
   // A task opened from a list elsewhere (My activity) goes back there, not to
   // a board the person never saw.
-  if (openId) return <TaskDetail id={openId} team={team}
+  if (openId) return <TaskDetail key={openId} id={openId} team={team} onOpenTask={setOpenId}
     onBack={() => { if (backToCaller && openId === initialTaskId) onBack(); else setOpenId(undefined) }} />
 
   const focusName = who !== 'all' ? team.byUid.get(who)?.name : undefined
@@ -206,6 +206,8 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
         <span style={{ display: 'block', fontSize: 12, color: overdue(x) || (!isFinished(x) && overEstimate(x)) ? t.warn : t.text3, marginTop: 2 }}>
           {[
             `#${taskCode(x.id)}`,
+            kindLabel(x),
+            x.followUpOf && x.reporterUid === appUser.uid ? 'follow-up' : '',
             scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
             x.targetDate && !isFinished(x) && !overdue(x) ? `target ${dayLabel(x.targetDate, today)}` : '',

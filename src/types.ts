@@ -2119,7 +2119,36 @@ export interface Task {
   spentMins?: number
   /** Made by a repeating task (task_series/{seriesId}), one per day it repeats on. */
   seriesId?: string
+  /**
+   * A manager's meeting or day out with a rep, kept as a task so it can be
+   * planned, prepared for and followed up. Absent on ordinary tasks. Always
+   * the manager's own (assignee and reporter), and seen only by them and by
+   * admins: viewerUids is just the manager.
+   */
+  kind?: TaskKind
+  /** Who was there, or the one rep being accompanied. Named, not shown it. */
+  withUids?: string[]
+  withNames?: string[]
+  /** A meeting at a distributor or retailer. */
+  partyId?: string
+  partyName?: string
+  /**
+   * A follow-up made from a meeting: that meeting's task id. Only the id, so
+   * whoever the follow-up is for learns nothing about the meeting; the
+   * manager and admins, who can read it, see which one it was.
+   */
+  followUpOf?: string
 }
+
+export type TaskKind = 'meeting' | 'joint_field'
+
+export const TASK_KIND_LABEL: Record<TaskKind, string> = {
+  meeting: 'Meeting',
+  joint_field: 'Out with a rep',
+}
+
+/** The most people one meeting can name. Mirrored in firestore.rules. */
+export const MAX_MEETING_PEOPLE = 30
 
 /** One line of a task's checklist. */
 export interface TaskCheckItem {

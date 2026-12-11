@@ -145,34 +145,19 @@ async function settings(db) {
  * leave a manager marked, and leave this sweep wrote earlier today.
  */
 async function outstanding(db, date, cfg) {
-  const [users, sessions, leaves, managerDays] = await Promise.all([
+  const [users, sessions, leaves] = await Promise.all([
     db.collection('users').where('status', '==', 'approved').get(),
     db.collection('duty_sessions').where('date', '==', date).get(),
     db.collection('leave_records').where('date', '==', date).get(),
-    db.collection('manager_activities').where('date', '==', date).get(),
   ])
 
   /**
-   * A punch-in, or a manager's day that produced no punch-in.
-   *
-   * A sales manager only gets a punch-in button in field mode, so one who
-   * spent the day at the depot or in meetings could not comply with this
-   * sweep however hard they tried — the button is not there. Until now the
-   * only remedy was unticking them in Settings, which switches the check off
-   * for them entirely.
-   *
-   * A logged meeting or joint day (or an old desk day) is that manager saying
-   * what they were doing, which is the same thing a punch-in says. It counts.
+   * A punch-in, and nothing else. Managers start the day like everyone else
+   * (Dec 2026): their meetings and task work can only happen inside a started
+   * day, so a logged meeting no longer stands in for one — and naming a rep
+   * in a meeting no longer marks the rep present. Everybody starts their own.
    */
-  const started = new Set([
-    ...sessions.docs.map(d => d.data().uid),
-    ...managerDays.docs.map(d => d.data().uid),
-    // And anybody the manager named as being there. A rep who spent the
-    // morning in a team review the manager called was working, and marking
-    // them absent for not punching in would be the app contradicting the
-    // manager who logged it — while docking the rep for attending.
-    ...managerDays.docs.flatMap(d => d.data().withUids || []),
-  ])
+  const started = new Set(sessions.docs.map(d => d.data().uid))
   const leaveByUid = new Map()
   /**
    * People whose automatic leave a manager has already thrown out today.
@@ -203,23 +188,6 @@ async function outstanding(db, date, cfg) {
     .filter(u => cfg.roles.includes(u.role))
     .filter(u => !cfg.exemptUids.includes(u.uid))
     .filter(u => !cleared.has(u.uid))
-
-  /**
-   * A manager's task work that day counts too. The app only lets a manager
-   * work on tasks after pressing Start the day, so this should never be the
-   * only sign — it is a backstop for a day whose punch-in went astray. Asked
-   * only for managers not already counted, one small query each.
-   */
-  const from = new Date(date + 'T00:00:00+05:30').getTime()
-  const to = from + 86400000
-  await Promise.all(reps
-    .filter(u => u.role === 'sales_manager' && !started.has(u.uid))
-    .map(async u => {
-      const h = await db.collectionGroup('history')
-        .where('by', '==', u.uid).where('at', '>=', from).where('at', '<', to)
-        .limit(5).get()
-      if (h.docs.some(d => d.ref.parent.parent?.parent.id === 'tasks' && !d.data().auto)) started.add(u.uid)
-    }))
 
   return { reps, started, leaveByUid }
 }

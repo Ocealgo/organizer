@@ -653,7 +653,7 @@ test('time put in can be logged against each task when ending the day', async ({
 
 // ── The day, filled in from tasks ───────────────────────────────────────────
 
-test('My activity fills in from the manager\'s own task actions that day, with a note of their own; What I did is only meetings and days out', async ({ page, loginAs }) => {
+test('My activity fills in from the manager\'s own task actions that day, with a note of their own', async ({ page, loginAs }) => {
   // Yesterday's work is not today's.
   await task('manager', 'manager', dayFromToday(-1), 'Old follow-up')
   await loginAs('manager')
@@ -665,11 +665,6 @@ test('My activity fills in from the manager\'s own task actions that day, with a
   await page.getByRole('button', { name: /Call the distributor/ }).click()
   await page.getByTestId('move-to').getByRole('button', { name: 'In progress' }).click()
   await page.getByRole('button', { name: /Back/ }).first().click()
-  await page.getByRole('button', { name: /Back/ }).first().click()
-
-  // What I did is only the log; the day's task work is in My activity.
-  await page.getByRole('button', { name: /^What I did/ }).click()
-  await expect(page.getByTestId('day-actions')).toHaveCount(0)
   await page.getByRole('button', { name: /Back/ }).first().click()
 
   await page.getByRole('button', { name: /^My activity/ }).click()
@@ -725,4 +720,28 @@ test('two tasks with the same name are told apart by their code, and either can 
   // The task page carries the same code.
   await cards.first().click()
   await expect(page.getByText(`Task #${codes[1]}`, { exact: false })).toBeVisible()
+})
+
+test('a follow-up from a meeting goes to an office worker, who never sees the meeting', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await page.getByRole('button', { name: 'New task' }).click()
+  await page.getByTestId('task-kind').getByRole('button', { name: 'Meeting' }).click()
+  await page.getByTestId('task-form').getByPlaceholder('e.g. Team review').fill('Kochi distributor review')
+  await page.getByTestId('task-form').getByRole('button', { name: 'Add meeting' }).click()
+  await page.locator('[data-testid^="card-"]').filter({ hasText: 'Kochi distributor review' }).click()
+
+  await page.getByRole('button', { name: 'Add follow-up' }).click()
+  const form = page.getByTestId('task-followups').getByTestId('task-form')
+  await form.getByPlaceholder('e.g. Design the Diwali poster').fill('Send Kochi the price list')
+  await form.getByText(/\(you\)/).click()
+  await page.getByRole('option', { name: /Sana Staff/ }).click()
+  await form.getByRole('button', { name: 'Add follow-up' }).click()
+  await expect(page.getByTestId('task-followups')).toContainText('Send Kochi the price list')
+
+  const staff = await asAlso('staff')
+  await expect(staff.getByText('Send Kochi the price list').first()).toBeVisible()
+  await expect(staff.getByText('Kochi distributor review')).toHaveCount(0)
 })

@@ -140,12 +140,21 @@ test('a manager cannot work on tasks before starting the day, and can as soon as
   await expect(page.getByRole('button', { name: 'In progress' })).toBeEnabled()
 })
 
-test('Log something offers a meeting or a day out with a rep, and no desk day', async ({ page, loginAs }) => {
+test('a manager makes a meeting from New task, and the admin sees it in Monitor managers', async ({ page, loginAs, asAlso }) => {
   await openDay('manager', todayLocal())
   await loginAs('manager')
+  // What I did is gone: meetings are tasks.
   await page.getByRole('button', { name: 'Your day' }).click()
-  await page.getByRole('button', { name: /^What I did/ }).click()
-  await expect(page.getByRole('button', { name: 'Meeting', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Out with a rep', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Office day', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^What I did/ })).toHaveCount(0)
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await page.getByRole('button', { name: 'New task' }).click()
+  await page.getByTestId('task-kind').getByRole('button', { name: 'Meeting' }).click()
+  await page.getByTestId('task-form').getByPlaceholder('e.g. Team review').fill('Monday team review')
+  await page.getByTestId('task-happened').getByRole('checkbox').check()
+  await page.getByTestId('task-form').getByRole('button', { name: 'Add meeting' }).click()
+  await expect(page.locator('[data-testid^="card-"]').filter({ hasText: 'Monday team review' })).toContainText('Meeting')
+
+  const admin = await asAlso('admin')
+  await openManagers(admin)
+  await expect(managerDay(admin, 'Manoj Manager', 'Monday team review')).toBeVisible()
 })

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { collectionGroup, getDoc, query, where, doc, setDoc, type DocumentReference } from 'firebase/firestore'
 import { db } from '../firebase'
 import { onSnapshot } from './live'
-import type { AppUser, TaskStatus } from '../types'
+import type { AppUser, TaskStatus, TaskKind } from '../types'
+import { TASK_KIND_LABEL } from '../types'
 import { STATUS_LABEL } from './tasks'
 
 /**
@@ -23,6 +24,8 @@ export interface DayAction {
   /** Who the task is for, or whose plan it is. */
   forName?: string
   forUid?: string
+  /** A meeting or a day out with a rep, rather than an ordinary task. */
+  taskKind?: TaskKind
   action: string
   from?: string
   to?: string
@@ -75,6 +78,7 @@ export function useDayActions(uid: string | undefined, date: string) {
           id: d.id, kind, parentId: p.id, title,
           forName: kind === 'task' ? data?.assigneeName : data?.name,
           forUid: kind === 'task' ? data?.assigneeUid : data?.uid,
+          ...(kind === 'task' && data?.kind ? { taskKind: data.kind as TaskKind } : {}),
           action: h.action, from: h.from, to: h.to, note: h.note, at: h.at,
         } as DayAction
       }))
@@ -119,7 +123,10 @@ export function summarise(actions: DayAction[], me: Pick<AppUser, 'uid'>): DayLi
       continue
     }
     switch (a.action) {
-      case 'created': add('created', 'Created', a, quoted(a) + forWhom(a)); break
+      case 'created':
+        if (a.taskKind) add('meeting', 'Meetings and days out', a, `${TASK_KIND_LABEL[a.taskKind]}: ${quoted(a)}`)
+        else add('created', 'Created', a, quoted(a) + forWhom(a))
+        break
       case 'status': {
         const to = a.to as TaskStatus
         add(`status_${to}`, to === 'done' ? 'Marked done' : `Moved to ${STATUS_LABEL[to] ?? to}`, a, quoted(a) + forWhom(a))
@@ -137,7 +144,7 @@ export function summarise(actions: DayAction[], me: Pick<AppUser, 'uid'>): DayLi
     }
   }
   // Most telling first: what was finished and closed, then started, then the rest.
-  const order = ['status_done', 'closed', 'reopened', 'created', 'status_in_progress', 'status_in_review', 'status_blocked',
+  const order = ['meeting', 'status_done', 'closed', 'reopened', 'created', 'status_in_progress', 'status_in_review', 'status_blocked',
     'status_todo', 'time', 'assigned', 'commented', 'checklist', 'edited', 'added', 'removed']
   const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? (k.startsWith('plan_') ? order.length + 1 : order.length) : i }
   return [...lines.values()].sort((a, b) => rank(a.key) - rank(b.key))

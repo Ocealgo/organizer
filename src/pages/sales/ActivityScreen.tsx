@@ -3,7 +3,7 @@ import { collection, query, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import DayActions, { DayNoteBox, DayNoteView } from '../../components/DayActions'
-import { MANAGER_BACKDATE_DAYS } from '../../types'
+import { MANAGER_BACKDATE_DAYS, MANAGER_ACTIVITY_LABEL, type ManagerActivity } from '../../types'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import {
@@ -69,6 +69,36 @@ const PAY_LABEL: Record<string, string> = {
 const CAT_LABEL: Record<string, string> = {
   bus_fare: 'Bus fare', fuel: 'Fuel', food: 'Food',
   lodging: 'Lodging', printing: 'Printing', other: 'Other',
+}
+
+/**
+ * The manager log from before meetings and days out became tasks (Dec 2026):
+ * read-only history, shown for the day it covers. Nothing when the day has none.
+ */
+function OldLogEntries({ uid, date }: { uid: string; date: string }) {
+  const { t } = useTheme()
+  const [rows, setRows] = useState<ManagerActivity[]>([])
+  useEffect(() => onSnapshot(
+    query(collection(db, 'manager_activities'), where('uid', '==', uid), where('date', '==', date)),
+    s => setRows(s.docs.map(d => ({ id: d.id, ...d.data() } as ManagerActivity)).sort((a, b) => a.createdAt - b.createdAt)),
+    () => setRows([])), [uid, date])
+  if (!rows.length) return null
+  return (
+    <Section label="Logged that day (old log, read only)">
+      <div data-testid="old-log-entries">
+        {rows.map(e => (
+          <div key={e.id} style={{ borderTop: `0.5px solid ${t.border}`, padding: '9px 0', fontSize: 14, color: t.text }}>
+            {e.title}
+            <div style={{ fontSize: 12, color: t.text3, marginTop: 2 }}>
+              {[MANAGER_ACTIVITY_LABEL[e.kind], e.withNames?.length ? e.withNames.join(', ') : null, e.partyName,
+                e.minutes ? `${e.minutes} min` : null].filter(Boolean).join(' · ')}
+            </div>
+            {e.notes && <div style={{ fontSize: 12, color: t.text2, marginTop: 4, lineHeight: 1.55 }}>{e.notes}</div>}
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
 }
 
 /** Whole days from `date` to today. */
@@ -294,6 +324,7 @@ export default function ActivityScreen({ onBack, onViewAllocation, onViewPayment
             <Section label={`From your tasks · ${selectedDate === localDateStr() ? 'today' : dayFmt(selectedDate)}`}>
               <DayActions date={selectedDate} onOpenTask={onOpenTask} />
             </Section>
+            <OldLogEntries uid={appUser.uid} date={selectedDate} />
             <Section label="Additional note on the day (optional)">
               {daysAgo(selectedDate) <= MANAGER_BACKDATE_DAYS
                 ? <DayNoteBox date={selectedDate} />
