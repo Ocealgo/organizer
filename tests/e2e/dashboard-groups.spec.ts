@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo } from './fixtures/seed'
+import { reportsTo, task, dayFromToday } from './fixtures/seed'
 
 /**
  * The Overview's module rows, in four sections: who does the work (field,
@@ -49,10 +49,17 @@ test('a report opened from the Overview goes back to the Overview, and from Repo
   await expect(page.getByTestId('modules-field')).toHaveCount(0)
 })
 
-test('a manager with nobody in the office under them has no Office work section', async ({ page, loginAs }) => {
+test('a manager with nobody in the office under them keeps Tasks for their own work, and nothing else in Office work', async ({ page, loginAs }) => {
+  await task('managerPlus', 'managerPlus', dayFromToday(-2), 'Meena late report')
   await loginAs('managerPlus')
   await expect(page.getByTestId('modules-field')).toBeVisible()
-  await expect(page.getByTestId('modules-office')).toHaveCount(0)
+  const office = page.getByTestId('modules-office')
+  await expect(office).toBeVisible()
+  await expect(office.getByRole('button', { name: /^Tasks/ })).toContainText('Your own work')
+  await expect(office.getByRole('button', { name: /^Tasks/ })).toContainText('1 overdue')
+  for (const name of ['To close', 'Monitor office staff', 'Office work report', 'Team plans']) {
+    await expect(office.getByRole('button', { name: new RegExp(`^${name}`) })).toHaveCount(0)
+  }
 })
 
 test('the Overview has no Visits today list any more', async ({ page, loginAs }) => {

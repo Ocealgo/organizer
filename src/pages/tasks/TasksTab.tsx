@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
 import { useTasks, useOpenTasks, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel } from '../../data/tasks'
-import { isOfficeStaff, isFieldStaff } from '../../auth/permissions'
+import { isOfficeStaff, isFieldStaff, isAdminRole } from '../../auth/permissions'
 import CustomSelect from '../../components/CustomSelect'
 import TaskCalendar from './TaskCalendar'
 import ScopePicker from '../../components/ScopePicker'
@@ -59,7 +59,15 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   const { t } = useTheme()
   const team = useTeam()
   const today = localDateStr()
-  const scopes = scopesFor(appUser)
+  /**
+   * Mine for everyone; My team for whoever has office people under them; and
+   * Everyone for admins only. A manager sees their own work and their own
+   * team's, never the rest of the company's (the rules hold them to that too:
+   * a task is readable only by its viewers). A manager with no office team
+   * gets Mine alone rather than an empty My team.
+   */
+  const hasOfficeTeam = team.reporteesOf(appUser?.uid).some(u => !isFieldStaff(u))
+  const scopes = scopesFor(appUser).filter(s => s !== 'team' || hasOfficeTeam || isAdminRole(appUser))
 
   const [period, setPeriod] = useState<Period>('week')
   const [day, setDay] = useState(today)

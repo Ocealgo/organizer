@@ -28,6 +28,7 @@
  */
 import { getFirestore } from 'firebase-admin/firestore'
 import { getAuth } from 'firebase-admin/auth'
+import { getStorage } from 'firebase-admin/storage'
 import {
   resetWorld, seedWorld, closeAdmin, USERS, PASSWORD, PROJECT_ID,
   companyStock, companyAllocation, assignedDay, todayLocal,
@@ -1155,6 +1156,115 @@ async function officeHistory() {
   }
 }
 
+/**
+ * Tasks for every filter on the Tasks screen, so each one has something to
+ * show: every status, every priority, overdue by a day, a week, three weeks
+ * and six (into last month), work carried forward but not late yet, today's
+ * work, next week's and next month's, assigned and self-made, Done waiting to
+ * be closed, Closed, reopened, logged, and one task with files, a comment and
+ * a link. Spread over four office people: Sana, Divya and Rahul under Manoj,
+ * and Neha with no manager (an admin's Everyone, not Manoj's My team). Manoj
+ * and Asha have a few of their own for Mine.
+ *
+ * Dates are counted from the day it is seeded, so "overdue 3 days" stays true.
+ */
+const RAHUL = {
+  uid: 'sandbox_office2', email: 'office2@ocealgo.test', phone: '9800000012',
+  name: 'Rahul Office', role: 'staff', designation: 'Content Writer',
+}
+const NEHA = {
+  uid: 'sandbox_office3', email: 'office3@ocealgo.test', phone: '9800000013',
+  name: 'Neha Office', role: 'staff', designation: 'Accounts Assistant',
+}
+
+async function taskShowcase() {
+  const db = getFirestore()
+  const M = USERS.manager, A = USERS.admin, S = USERS.staff
+  for (const [u, mgr] of [[RAHUL, M], [NEHA, null]]) {
+    await getAuth().createUser({ uid: u.uid, email: u.email, password: PASSWORD, displayName: u.name, phoneNumber: `+91${u.phone}` })
+    await db.doc(`users/${u.uid}`).set({
+      email: u.email, name: u.name, phone: `+91${u.phone}`, role: u.role, designation: u.designation,
+      ...(mgr ? { managerId: mgr.uid, managerName: mgr.name } : {}), status: 'approved', createdAt: Date.now(),
+    })
+  }
+  const managerOf = { [S.uid]: M.uid, [DIVYA.uid]: M.uid, [RAHUL.uid]: M.uid }
+  const D = (n) => dayBack(-n) // days from today: -3 is three days ago
+
+  // [who, set by, day, title, status, priority, extra]
+  const ROWS = [
+    // Overdue: a day, days, a week, three weeks, six weeks (last month).
+    [S, M, D(-45), 'Distributor price list', 'todo', 'urgent'],
+    [S, M, D(-20), 'Diwali offer leaflet', 'in_progress', 'high', { targetDate: D(-12) }],
+    [DIVYA, M, D(-8), 'Pouch label final', 'blocked', 'high'],
+    [DIVYA, DIVYA, D(-3), 'Retailer standee design', 'in_review', 'medium'],
+    [RAHUL, M, D(-1), 'Website product copy', 'todo', 'low'],
+    [RAHUL, M, D(-5), 'Press release draft', 'in_progress', 'urgent', { targetDate: D(-2) }],
+    [NEHA, A, D(-10), 'Stock sheet clean-up', 'todo', 'medium'],
+    [M, M, D(-2), 'Review the brochure budget', 'todo', 'high'],
+    // Kiran runs field reps only: no office team, but work of his own.
+    [KIRAN, KIRAN, D(-4), 'Beat review for Arjun', 'todo', 'high'],
+    [KIRAN, A, D(0), 'Distributor meeting notes', 'in_progress', 'medium'],
+    // Carried forward, not late yet: planned earlier, target still ahead.
+    [S, S, D(-6), 'Annual catalogue', 'in_progress', 'medium', { targetDate: D(5) }],
+    [DIVYA, M, D(-4), 'Brand guide refresh', 'todo', 'low', { targetDate: D(10) }],
+    // Today.
+    [S, M, D(0), 'Instagram reel script', 'todo', 'high', { files: true }],
+    [S, S, D(0), 'Reply to retailer queries', 'done', 'medium'],
+    [DIVYA, M, D(0), 'Banner for the mall launch', 'in_progress', 'urgent'],
+    [RAHUL, RAHUL, D(0), 'Blog: choosing baby wipes', 'in_review', 'medium'],
+    [RAHUL, M, D(0), 'Proofread the label text', 'blocked', 'high'],
+    [NEHA, NEHA, D(0), 'Reconcile November bills', 'in_progress', 'medium'],
+    [A, A, D(0), 'Approve November expenses', 'todo', 'medium'],
+    [M, M, D(0), 'Team review prep', 'in_progress', 'medium'],
+    // Finished this week: waiting to be closed, closed, closed after a reopen, logged.
+    [DIVYA, M, D(-2), 'Story template v2', 'done', 'medium'],
+    [S, M, D(-1), 'Festival poster', 'closed', 'high'],
+    [RAHUL, M, D(-3), 'December newsletter', 'closed', 'medium', { reopened: 'Add the offer dates' }],
+    [S, S, D(-1), 'Call with the label printer', 'done', 'medium', { logged: 30 }],
+    // Ahead: tomorrow, this week, next week, next month.
+    [DIVYA, M, D(1), 'Packaging mock-up', 'todo', 'urgent'],
+    [M, M, D(3), 'Hiring plan for the office', 'todo', 'low'],
+    [S, M, D(7), 'Republic Day creatives', 'todo', 'high'],
+    [DIVYA, DIVYA, D(14), 'Spring catalogue shoot plan', 'todo', 'medium', { targetDate: D(20) }],
+    [RAHUL, M, D(25), 'Year-end report', 'todo', 'medium'],
+  ]
+
+  const bucket = getStorage().bucket('demo-ocealgo.appspot.com')
+  for (const [who, by, date, title, status, priority, extra = {}] of ROWS) {
+    const mgr = managerOf[who.uid]
+    const viewerUids = [...new Set([who.uid, by.uid, ...(mgr ? [mgr] : [])])]
+    const created = at(date, 9, 30)
+    const finished = status === 'done' || status === 'closed'
+    const ref = db.collection('tasks').doc()
+    await ref.set({
+      title, date, status, priority,
+      ...(extra.targetDate ? { targetDate: extra.targetDate } : {}),
+      assigneeUid: who.uid, assigneeName: who.name, reporterUid: by.uid, reporterName: by.name,
+      viewerUids, commentCount: extra.files ? 1 : 0, createdAt: created,
+      ...(finished ? { completedAt: at(date, 16, 0) } : {}),
+      ...(status === 'closed' ? { closedAt: at(date, 18, 0), closedByUid: M.uid, closedByName: M.name } : {}),
+      ...(extra.reopened ? { reopenCount: 1, lastReopenNote: extra.reopened } : {}),
+      ...(extra.logged ? { logged: true, minutes: extra.logged } : {}),
+    })
+    await ref.collection('history').add({ action: 'created', to: who.name, by: by.uid, byName: by.name, at: created })
+    if (extra.files) {
+      const FILES = [
+        ['brief.pdf', 'application/pdf', Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')],
+        ['reference.png', 'image/png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')],
+      ]
+      for (const [name, contentType, bytes] of FILES) {
+        const fileRef = ref.collection('files').doc()
+        const path = `tasks/${ref.id}/${fileRef.id}/${name}`
+        await bucket.file(path).save(bytes, { contentType, metadata: { metadata: { byUid: by.uid } } })
+        await fileRef.set({ name, path, size: bytes.length, contentType, byUid: by.uid, byName: by.name, at: created + 60000 })
+        await ref.collection('history').add({ action: 'attached', to: name, by: by.uid, byName: by.name, at: created + 60000 })
+      }
+      await ref.collection('comments').add({ text: 'Keep it under 30 seconds, and end on the pack shot.', byUid: by.uid, byName: by.name, at: created + 120000 })
+      await ref.collection('links').add({ url: 'https://drive.google.com/drive/folders/reel-references', label: 'Reel references', byUid: by.uid, byName: by.name, at: created + 180000 })
+    }
+  }
+}
+
 async function main() {
   console.log(`\n  Rebuilding the ${PROJECT_ID} world…`)
   // A line per step, so a slow or stuck emulator shows where it stopped.
@@ -1172,6 +1282,7 @@ async function main() {
   await step('a week of manager activity', managerWeek)
   await step('a week in the office', officeWeek)
   await step('four weeks of office work', officeHistory)
+  await step('tasks for every filter', taskShowcase)
   await closeAdmin()
 
   console.log('\n  Signed-out and ready. Every account uses the same password.\n')
@@ -1182,6 +1293,8 @@ async function main() {
   console.log(`    ${'super'.padEnd(PAD)}  ${SUPER.email.padEnd(24)} ${SUPER.phone}  ${SUPER.role}  (sandbox only)`)
   console.log(`    ${'manager3'.padEnd(PAD)}  ${KIRAN.email.padEnd(24)} ${KIRAN.phone}  ${KIRAN.role}  (sandbox only)`)
   console.log(`    ${'office1'.padEnd(PAD)}  ${DIVYA.email.padEnd(24)} ${DIVYA.phone}  ${DIVYA.role}  (sandbox only)`)
+  console.log(`    ${'office2'.padEnd(PAD)}  ${RAHUL.email.padEnd(24)} ${RAHUL.phone}  ${RAHUL.role}  (sandbox only)`)
+  console.log(`    ${'office3'.padEnd(PAD)}  ${NEHA.email.padEnd(24)} ${NEHA.phone}  ${NEHA.role}  (sandbox only, no manager)`)
   console.log(`\n    password  ${PASSWORD}`)
   console.log('\n  Either the email or the mobile number signs them in.')
   console.log('\n  App: http://127.0.0.1:5174')
@@ -1197,6 +1310,12 @@ async function main() {
   console.log('  Closing: as manager, the To close tile has her Done work; Tasks → My team')
   console.log('  → Closed shows what was closed this week, with Excel and PDF.')
   console.log('  Reports → Office work report: a month of charts for Sana and Divya.')
+  console.log('\n  Task filters: as manager, Tasks → My team → Person (Sana, Divya, Rahul, each')
+  console.log('  with open and overdue counts); the Overdue chip (late work from any date, back')
+  console.log('  six weeks); Calendar (‹ › for last and next month). As admin, Everyone adds')
+  console.log('  Neha, who has no manager. As staff (Sana): "Still open from earlier" on the')
+  console.log('  work screen; "Instagram reel script" today has two files, a comment and a link.')
+  console.log('  As manager3 (Kiran, no office team): Tasks shows his own work only, one overdue.')
   console.log('\n  Field-only manager: manager3 (Kiran) has Arjun under them and no office')
   console.log('  staff, so their Overview has no Office work section. Arjun\'s leave request')
   console.log('  waits on Kiran, not on Manoj.')
