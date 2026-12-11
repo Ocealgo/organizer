@@ -108,6 +108,10 @@
       .oc-row, .oc-action { transition: background-color .12s ease, color .12s ease; }
       .oc-row:hover { background: var(--oc-hover) !important; }
       .oc-action:hover { color: var(--oc-text) !important; }
+      /* A task card on the board: its own bordered area, firmer on hover and
+         while held, so it is plain what is being picked up. */
+      .oc-card { transition: border-color .12s ease, box-shadow .12s ease; }
+      .oc-card:hover, .oc-card:focus-within { border-color: var(--oc-text3) !important; }
 
       .oc-modules { display: grid; grid-template-columns: 1fr 1fr; }
       .oc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }

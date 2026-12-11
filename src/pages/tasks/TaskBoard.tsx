@@ -158,11 +158,13 @@ export default function TaskBoard({ cols, tasks, label, count, card, whyNot, onD
                 </div>
               )}
               {tasks.filter(x => x.status === s).sort((a, b) => a.date.localeCompare(b.date)).map(x => (
-                <div key={x.id} data-testid={`card-${x.id}`}
+                <div key={x.id} data-testid={`card-${x.id}`} className="oc-card"
                   onPointerDown={e => startPress(e, x)}
                   onClickCapture={e => { if (swallowClick.current) { e.stopPropagation(); e.preventDefault() } }}
                   onContextMenu={e => { if (dragRef.current) e.preventDefault() }}
                   style={{ opacity: drag?.task.id === x.id ? 0.35 : 1,
+                    border: `1px solid ${drag?.task.id === x.id ? t.text2 : t.border2}`,
+                    borderRadius: 8, background: t.bg, marginTop: 8, overflow: 'hidden',
                     cursor: x.status === 'closed' ? undefined : drag ? 'grabbing' : 'grab',
                     WebkitTouchCallout: 'none' } as React.CSSProperties}>
                   {card(x)}

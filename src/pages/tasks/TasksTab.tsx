@@ -182,12 +182,12 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
     : `${range.from} to ${range.to}`
 
   /** One task. On the board the column already says its status, so the row does not. */
-  const Row = ({ x, status = true }: { x: Task; status?: boolean }) => (
+  const Row = ({ x, status = true, boxed = false }: { x: Task; status?: boolean; boxed?: boolean }) => (
     <button className="oc-row" data-testid={`task-${x.id}`} onClick={() => setOpenId(x.id)}
       style={{
         display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%',
-        textAlign: 'left', background: 'none', border: 'none', borderTop: `0.5px solid ${t.border}`,
-        padding: '11px 0', cursor: 'pointer', minHeight: 44,
+        textAlign: 'left', background: 'none', border: 'none', borderTop: boxed ? 'none' : `0.5px solid ${t.border}`,
+        padding: boxed ? '10px 12px' : '11px 0', cursor: boxed ? 'inherit' : 'pointer', minHeight: 44,
       }}>
       <span style={{ minWidth: 0 }}>
         <span style={{ display: 'block', fontSize: 14, color: isFinished(x) ? t.text3 : t.text,
@@ -378,7 +378,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
         ) : (
           <>
             <TaskBoard cols={cols} tasks={inScope} label={label} count={s => counts[s] ?? 0}
-              card={x => <Row x={x} status={false} />} whyNot={whyNot} onDrop={drop} />
+              card={x => <Row x={x} status={false} boxed />} whyNot={whyNot} onDrop={drop} />
             {moveError && <div role="alert" style={{ fontSize: 13, color: t.warn }}>{moveError}</div>}
           </>
         )}
