@@ -175,7 +175,8 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
     : period === 'month' ? new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
     : `${range.from} to ${range.to}`
 
-  const Row = ({ x }: { x: Task }) => (
+  /** One task. On the board the column already says its status, so the row does not. */
+  const Row = ({ x, status = true }: { x: Task; status?: boolean }) => (
     <button className="oc-row" data-testid={`task-${x.id}`} onClick={() => setOpenId(x.id)}
       style={{
         display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%',
@@ -196,9 +197,11 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
           ].filter(Boolean).join(' · ') || ' '}
         </span>
       </span>
-      <span style={{ fontSize: 13, color: x.status === 'blocked' ? t.warn : t.text2, whiteSpace: 'nowrap' }}>
-        {label(x.status)}
-      </span>
+      {status && (
+        <span style={{ fontSize: 13, color: x.status === 'blocked' ? t.warn : t.text2, whiteSpace: 'nowrap' }}>
+          {label(x.status)}
+        </span>
+      )}
     </button>
   )
 
@@ -340,7 +343,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
         ) : (
           <>
             <TaskBoard cols={cols} tasks={inScope} label={label} count={s => counts[s] ?? 0}
-              card={x => <Row x={x} />} whyNot={whyNot}
+              card={x => <Row x={x} status={false} />} whyNot={whyNot}
               onDrop={(x, s) => {
                 setMoveError('')
                 const done = s === 'closed' ? closeTask(appUser, x) : moveTask(appUser, x, s)
