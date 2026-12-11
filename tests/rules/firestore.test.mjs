@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { before, after, beforeEach, describe, it } from 'node:test'
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing'
-import { doc, setDoc, getDoc, updateDoc, deleteDoc, setLogLevel, collection, query, where, getDocs } from 'firebase/firestore'
+import { doc, setDoc, getDoc, updateDoc, deleteDoc, setLogLevel, collection, collectionGroup, query, where, getDocs } from 'firebase/firestore'
 
 setLogLevel('error')
 
@@ -1931,6 +1931,31 @@ describe('tasks', () => {
     await assertFails(updateDoc(doc(asUser(O1), 'task_templates', 'p1'), { name: 'x' }))
     await assertFails(deleteDoc(doc(asUser(O2), 'task_templates', 'p1')))
     await assertSucceeds(deleteDoc(doc(asUser(O1), 'task_templates', 'p1')))
+  })
+
+  // ── your own day ──
+  it('anyone CAN read, across tasks, the history lines they wrote; not anybody else\'s', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await seed((db) => setDoc(doc(db, 'tasks', 't1', 'history', 'h1'), { action: 'created', by: U.mgr, byName: 'm', at: 10 }))
+    await seed((db) => setDoc(doc(db, 'tasks', 't1', 'history', 'h2'), { action: 'status', by: O1, byName: 'o', at: 11 }))
+    const mine = (who, by) => getDocs(query(collectionGroup(asUser(who), 'history'),
+      where('by', '==', by), where('at', '>=', 0), where('at', '<=', 100)))
+    await assertSucceeds(mine(U.mgr, U.mgr))
+    await assertSucceeds(mine(O1, O1))
+    await assertFails(mine(O1, U.mgr))
+    await assertSucceeds(mine(U.admin, O1))
+  })
+
+  it('a note on the day is its writer\'s, under their own id and date; an admin CAN read it', async () => {
+    const note = (uid, date = '2026-12-12') => ({ uid, name: uid, date, note: 'Afternoon on the dispute', updatedAt: 1 })
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-12`), note(U.mgr)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'day_notes', `${O1}_2026-12-12`), note(O1)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-11`), note(U.mgr)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-12`), { ...note(U.mgr), note: 'x'.repeat(2001) }))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-12`)))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'day_notes', `${U.mgr}_2026-12-01`)))
+    await assertFails(getDoc(doc(asUser(O1), 'day_notes', `${U.mgr}_2026-12-12`)))
+    await assertSucceeds(getDoc(doc(asUser(U.admin), 'day_notes', `${U.mgr}_2026-12-12`)))
   })
 
   // ── closing and reopening ──

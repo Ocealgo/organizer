@@ -145,6 +145,8 @@ export default function SalesView({ name }: Props) {
   // one (mayAssignTask refuses field roles), so a rep opens no listener.
   const holdsTasks = !!appUser && !isFieldStaff(appUser)
   const { tasks: openTasks } = useOpenTasks(holdsTasks ? appUser : null)
+  /** A task opened from What I did, and the screen Back returns to. */
+  const [taskToOpen, setTaskToOpen] = useState<string | undefined>()
 
   useEffect(() => {
     return onSnapshot(collection(db, 'parties'), snap => {
@@ -537,11 +539,13 @@ export default function SalesView({ name }: Props) {
   if (screen === 'allocations') return <AllocationManager onBack={() => { const ret = allocReturnScreen; setHighlightAllocationId(undefined); setAllocSalesRepOnly(false); setAllocReturnScreen('home'); setScreen(ret) }} parties={parties} canDispatch={false} canMarkPaid={false} highlightId={highlightAllocationId} salesRepOnly={allocSalesRepOnly} />
   if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
   if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} onBack={() => setScreen('home')} />
-  if (screen === 'tasks' && holdsTasks) return <TasksTab onBack={() => setScreen('home')} />
+  if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen}
+    onBack={() => { setScreen(taskToOpen ? 'managerLog' : 'home'); setTaskToOpen(undefined) }} />
   // A sales manager working a field day logs their meetings and desk time on
   // the same screen they punch in on. A rep never reaches it — the row that
   // leads here is theirs only.
-  if (screen === 'managerLog') return <ManagerLog onBack={() => setScreen('home')} />
+  if (screen === 'managerLog') return <ManagerLog onBack={() => setScreen('home')}
+    onOpenTask={holdsTasks ? id => { setTaskToOpen(id); setScreen('tasks') } : undefined} />
 
   // Online Sales — not built yet
   if (isOnline) return (

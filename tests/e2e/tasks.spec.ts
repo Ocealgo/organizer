@@ -644,3 +644,44 @@ test('time put in can be logged against each task when ending the day', async ({
   await page.goto(`/?go=tasks&task=${id}`)
   await expect(page.getByTestId('task-time')).toContainText('Estimated 1h · 2h spent · 1h over')
 })
+
+// ── The day, filled in from tasks ───────────────────────────────────────────
+
+test('What I did fills in from the manager\'s own task actions that day, with a note of their own', async ({ page, loginAs }) => {
+  // Yesterday's work is not today's.
+  await task('manager', 'manager', dayFromToday(-1), 'Old follow-up')
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await page.getByRole('button', { name: 'New task' }).click()
+  await page.getByTestId('task-form').getByPlaceholder('e.g. Design the Diwali poster').fill('Call the distributor')
+  await page.getByTestId('task-form').getByRole('button', { name: 'Add task' }).click()
+  await page.getByRole('button', { name: /Call the distributor/ }).click()
+  await page.getByTestId('move-to').getByRole('button', { name: 'In progress' }).click()
+  await page.getByRole('button', { name: /Back/ }).first().click()
+  await page.getByRole('button', { name: /Back/ }).first().click()
+
+  await page.getByRole('button', { name: /^What I did/ }).click()
+  const day = page.getByTestId('day-actions')
+  await expect(day.getByTestId('day-line-created')).toContainText('Call the distributor')
+  await expect(day.getByTestId('day-line-status_in_progress')).toContainText('Call the distributor')
+  await expect(day).not.toContainText('Old follow-up')
+
+  await page.getByLabel('A note on the day').fill('Afternoon went on the stock dispute.')
+  await page.getByTestId('day-note').getByRole('button', { name: 'Save note' }).click()
+  await expect(page.getByTestId('day-note')).toContainText('Saved')
+  await page.reload()
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^What I did/ }).click()
+  await expect(page.getByLabel('A note on the day')).toHaveValue('Afternoon went on the stock dispute.')
+})
+
+test('office staff see the day\'s task actions when ending the day', async ({ page, loginAs }) => {
+  const id = await task('staff', 'staff', dayFromToday(0), 'Brochure layout')
+  await loginAs('staff')
+  await page.getByTestId('today-tasks').getByRole('button', { name: 'Mark "Brochure layout" done' }).click()
+  await page.getByTestId('office-day').getByRole('button', { name: 'Start day' }).click()
+  await page.getByTestId('office-day').getByRole('button', { name: 'End day' }).click()
+  await expect(page.getByTestId('end-day-actions').getByTestId('day-line-status_done')).toContainText('Brochure layout')
+  expect(id).toBeTruthy()
+})

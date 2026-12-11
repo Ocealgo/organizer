@@ -84,7 +84,9 @@ async function makeRepeatingTasksFor(db, date) {
       const batch = db.batch()
       batch.create(ref, taskFor(s, d.id, date, now))
       batch.set(ref.collection('history').doc(), {
-        action: 'created', to: s.assigneeName, by: s.reporterUid, byName: `${s.reporterName} (repeats)`, at: now,
+        // `auto`: made by the schedule, not by a person, so it is left out
+        // of "From your tasks" for whoever set the series up.
+        action: 'created', to: s.assigneeName, by: s.reporterUid, byName: `${s.reporterName} (repeats)`, at: now, auto: true,
       })
       await batch.commit()
       made++

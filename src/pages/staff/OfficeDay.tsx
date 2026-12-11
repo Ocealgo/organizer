@@ -11,6 +11,7 @@ import { localDateStr } from '../../utils/date'
 import type { AppUser, DutySession, LeaveRecord, Task } from '../../types'
 import { PrimaryButton, GhostButton, ChipGroup, inputStyle } from '../../components/ui'
 import { logWork, minutesLabel, logTime, timeLabel } from '../../data/tasks'
+import DayActions from '../../components/DayActions'
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 const span = (ms: number) => {
@@ -272,6 +273,12 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
                 )}
               </div>
             )}
+            {!sheet && (
+              <div data-testid="office-day-actions" style={{ marginTop: 10 }}>
+                <div style={{ fontSize: 12, color: t.text3, marginBottom: 2 }}>From your tasks</div>
+                <DayActions date={session.date} compact />
+              </div>
+            )}
           </div>
           {!sheet && canEditNote && (
             <GhostButton onClick={() => openSheet('edit')}>{session.endNote ? 'Edit note' : 'Add a note'}</GhostButton>
@@ -287,6 +294,10 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
               {tasksToday.total ? ` · ${tasksToday.done} of ${tasksToday.total} tasks done${openCount ? `, ${openCount} still open` : ''}` : ''}
             </div>
           )}
+          <div data-testid="end-day-actions" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: 13, color: t.text2 }}>From your tasks today — filled in by itself</span>
+            <DayActions date={session.date} compact />
+          </div>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: 13, color: t.text2 }}>What did you get done today, besides your tasks?</span>
             <textarea rows={3} value={note} maxLength={NOTE_MAX} onChange={e => setNote(e.target.value)}

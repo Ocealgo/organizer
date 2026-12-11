@@ -1188,6 +1188,31 @@ service cloud.firestore {
       }
     }
 
+    // ── YOUR OWN DAY ────────────────────────────────────────────────────────
+    // "From your tasks": the history lines a person wrote on one day, read
+    // across every task and plan at once (a collection group query on `by`
+    // and `at`). Anyone may read the lines they wrote themselves; an admin,
+    // anyone's. The per-collection rules above still decide everything else.
+    match /{path=**}/history/{h} {
+      allow read: if isAdmin() || (approved() && resource.data.by == request.auth.uid);
+    }
+
+    // day_notes/{uid}_{date}: a note on the day, in the person's own words,
+    // beside the list the app fills in. Theirs to write; an admin may read.
+    match /day_notes/{id} {
+      allow read: if (resource == null && id.matches(request.auth.uid + '_.*'))
+        || isAdmin()
+        || (approved() && resource.data.uid == request.auth.uid);
+      allow create, update: if approved()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && id == request.auth.uid + '_' + request.resource.data.date
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 2000;
+      allow delete: if false;
+    }
+
     // ── REPEATING TASKS ─────────────────────────────────────────────────────
     // The pattern a task is made from each day it comes round. Set up like a
     // task (same people may give it, same viewers); a scheduled function makes

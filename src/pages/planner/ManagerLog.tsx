@@ -25,8 +25,13 @@ import {
   ChipGroup, GhostButton, PrimaryButton, inputStyle,
 } from '../../components/ui'
 import { localDateStr } from '../../utils/date'
+import DayActions, { DayNoteBox } from '../../components/DayActions'
 
-interface Props { onBack: () => void }
+interface Props {
+  onBack: () => void
+  /** Open one of the day's tasks, when the screen holding this can. */
+  onOpenTask?: (taskId: string) => void
+}
 
 const longDay = (d: string) =>
   new Date(d + 'T00:00:00').toLocaleDateString('en-IN',
@@ -125,7 +130,7 @@ const ACTION_WORD: Record<ManagerActivityAudit['action'], string> = {
  * so an admin sees what was written late and what was changed or taken out.
  * Other people's days are an admin's.
  */
-export default function ManagerLog({ onBack }: Props) {
+export default function ManagerLog({ onBack, onOpenTask }: Props) {
   const holidayOn = useHolidays()
   const { t } = useTheme()
   const { appUser } = useAuth()
@@ -489,9 +494,17 @@ export default function ManagerLog({ onBack }: Props) {
           <>
             <Note>
               Approvals, dispatches, the week you assigned and the money you confirmed are
-              already recorded against your name — no need to write those here. This is for
-              what nothing else sees.
+              already recorded against your name — no need to write those here. Your work on
+              tasks fills in below by itself. This is for what nothing else sees.
             </Note>
+
+            <Section label={`From your tasks · ${logDate === today ? 'today' : longDay(logDate)}`}>
+              <DayActions date={logDate} onOpenTask={onOpenTask} />
+            </Section>
+
+            <Section label="A note on the day">
+              <DayNoteBox date={logDate} />
+            </Section>
 
             <Section label={editingId ? 'Edit this entry' : 'Log something'}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
