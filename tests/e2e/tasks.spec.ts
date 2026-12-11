@@ -457,3 +457,29 @@ test('the calendar puts work on its due day and marks what is overdue', async ({
   await expect(cal.getByTestId(`cal-${dueDay}`)).toContainText('Due later')
   await expect(cal.getByTestId(`cal-${dayFromToday(0)}`)).not.toContainText('Due later')
 })
+
+test('a manager on a field day adds a task for themselves from Your day', async ({ page, loginAs }) => {
+  await task('manager', 'manager', dayFromToday(-3), 'Old follow-up')
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+
+  // Their own count, overdue included, sits on the row under Yours.
+  const row = page.getByRole('button', { name: /^Add my task/ })
+  await expect(row).toContainText('1 open · 1 overdue')
+  await row.click()
+
+  // Straight to the form, the task theirs.
+  await expect(page.getByTestId('tasks-tab')).toBeVisible()
+  await page.getByTestId('task-form').getByPlaceholder('e.g. Design the Diwali poster').fill('Call the distributor')
+  await page.getByRole('button', { name: 'Add task' }).click()
+  await expect(page.getByTestId('tasks-tab')).toContainText('Call the distributor')
+
+  await page.getByRole('button', { name: /Back/ }).first().click()
+  await expect(page.getByRole('button', { name: /^Add my task/ })).toContainText('2 open · 1 overdue')
+})
+
+test('a rep has no Add my task row', async ({ page, loginAs }) => {
+  await loginAs('rep')
+  await expect(page.getByTestId('field-greeting')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Add my task/ })).toHaveCount(0)
+})

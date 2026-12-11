@@ -50,8 +50,10 @@ const dayLabel = (s: string, today: string) => {
  *
  * `focusUid` opens it on one person (from My team).
  */
-export default function TasksTab({ onBack, initialTaskId, focusUid }: {
+export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding }: {
   onBack: () => void
+  /** Open with the new-task form already out (Your day → Add my task). */
+  startAdding?: boolean
   initialTaskId?: string
   focusUid?: string
 }) {
@@ -87,7 +89,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid }: {
   const cols = office ? STATUS_ORDER : board.cols
   const label = (s: TaskStatus) => statusLabelFor(appUser, s)
   const [openId, setOpenId] = useState<string | undefined>(initialTaskId)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(!!startAdding)
 
   const range = useMemo(() => {
     if (period === 'day') return { from: day, to: day }
