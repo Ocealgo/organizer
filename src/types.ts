@@ -2130,10 +2130,26 @@ export interface TaskLink {
   at: number
 }
 
+/**
+ * A file on a task: a brief, a reference image, a sheet of figures. The bytes
+ * are in Storage at `path` (tasks/{taskId}/{fileId}/{name}); this is the record
+ * the task screen lists. Never edited, only removed and added again.
+ */
+export interface TaskFile {
+  id?: string
+  name: string
+  /** Storage path. Store this, not a download URL: URLs carry tokens. */
+  path: string
+  size: number
+  contentType: string
+  byUid: string; byName: string
+  at: number
+}
+
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'closed' | 'reopened'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened'
   from?: string
   to?: string
   by: string; byName: string

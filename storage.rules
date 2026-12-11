@@ -3,12 +3,19 @@ rules_version = '2';
 // ─────────────────────────────────────────────────────────────────────────────
 // Ocealgo — Cloud Storage rules
 //
-// Everything here is field evidence: odometer photos, shelf and display photos,
-// expense bills. It is written once by the officer who captured it and read by
-// management. Nothing is editable or deletable by a client, because the whole
-// point of the photo is that it cannot be changed after the fact.
+// Two kinds of file live here.
+//
+// Field evidence: odometer photos, shelf and display photos, expense bills. It
+// is written once by the officer who captured it and read by management.
+// Nothing is editable or deletable by a client, because the whole point of the
+// photo is that it cannot be changed after the fact.
+//
+// Task files: reference files attached to an office task. Seen by exactly the
+// people who can see the task, removable by whoever added one, the task's
+// owner, or an admin.
 //
 // Layout:  field/{uid}/{sessionId}/{kind}-{timestamp}.jpg
+//          tasks/{taskId}/{fileId}/{name}
 // ─────────────────────────────────────────────────────────────────────────────
 
 service firebase.storage {
@@ -38,6 +45,55 @@ service firebase.storage {
     function validPhoto() {
       return request.resource.size < 6 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
+    }
+
+    function isAdmin() {
+      return approved() && userData().role in ['admin', 'super_admin'];
+    }
+
+    // The task a file belongs to. With userData() that is two documents a
+    // request reads, which is what cross-service rules allow; keep it so.
+    function task(taskId) {
+      return firestore.get(/databases/(default)/documents/tasks/$(taskId)).data;
+    }
+
+    // Exactly who can see the task in firestore.rules (seesTask): its viewers,
+    // if their account is approved, and admins.
+    function seesTask(taskId) {
+      return approved()
+        && (request.auth.uid in task(taskId).viewerUids || userData().role in ['admin', 'super_admin']);
+    }
+
+    // The same list as FILE_TYPES in src/data/tasks.ts. The app names the type
+    // from the extension, so these are the only ones it ever sends.
+    function validTaskFile() {
+      return request.resource.size > 0
+        && request.resource.size <= 15 * 1024 * 1024
+        && request.resource.contentType in [
+          'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif',
+          'application/pdf',
+          'application/vnd.ms-excel',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'text/csv',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.ms-powerpoint',
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          'text/plain'
+        ];
+    }
+
+    match /tasks/{taskId}/{fileId}/{name} {
+      allow read: if seesTask(taskId);
+      allow create: if seesTask(taskId)
+        && validTaskFile()
+        && request.resource.metadata.byUid == request.auth.uid;
+      // Replaced by removing and adding again, never overwritten in place.
+      allow update: if false;
+      allow delete: if approved()
+        && (resource.metadata.byUid == request.auth.uid
+            || isAdmin()
+            || task(taskId).reporterUid == request.auth.uid);
     }
 
     match /field/{uid}/{allPaths=**} {
