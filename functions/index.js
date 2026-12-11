@@ -206,3 +206,9 @@ exports.requestPasswordReset = requestPasswordReset
  */
 Object.assign(exports, require('./push'))
 Object.assign(exports, require('./attendance'))
+
+// Repeating tasks and the day-before reminder. Only the two schedules are
+// exported; the module's helpers stay out of the deploy.
+const taskJobs = require('./taskJobs')
+exports.makeRepeatingTasks = taskJobs.makeRepeatingTasks
+exports.remindDueTomorrow = taskJobs.remindDueTomorrow

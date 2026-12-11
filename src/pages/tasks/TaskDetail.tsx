@@ -9,13 +9,16 @@ import type { Team } from '../../data/team'
 import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
-  closeTask, reopenTask,
+  closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
+  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX,
 } from '../../data/tasks'
+import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
+import { useConfirm } from '../../hooks/useConfirm'
 import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
 import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
-import { assignableFor } from './TaskForm'
+import { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
 import TaskFiles from './TaskFiles'
 import { localDateStr } from '../../utils/date'
 
@@ -34,12 +37,16 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   const [linkLabel, setLinkLabel] = useState('')
   const [comment, setComment] = useState('')
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState({ title: '', date: '', targetDate: '', priority: 'medium' as TaskPriority, notes: '' })
+  const [draft, setDraft] = useState({ title: '', date: '', targetDate: '', priority: 'medium' as TaskPriority, notes: '', estimate: '' })
+  const [step, setStep] = useState('')
+  const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
+  const { modal, showConfirm } = useConfirm()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reopening, setReopening] = useState(false)
   const [reopenNote, setReopenNote] = useState('')
 
+  const series = useSeries(task?.seriesId)
   useEffect(() => onSnapshot(doc(db, 'tasks', id), snap => {
     if (!snap.exists()) { setMissing(true); return }
     setTask({ id: snap.id, ...snap.data() } as Task)
@@ -69,6 +76,38 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
   const closer = mayClose(appUser, team.byUid.get(task.assigneeUid), task.assigneeUid)
   const canClose = closer && task.status === 'done'
   const canReopen = closer && isFinished(task)
+  // The checklist: ticked and added to by the person it is for, whoever set
+  // it, and whoever closes their work (firestore.rules says the same).
+  const canCheck = !closed && (task.assigneeUid === appUser.uid || isOwner || closer)
+  const items = task.checklist ?? []
+  const openItems = items.filter(i => !i.done).length
+  const canStopSeries = !!series?.active && (series.reporterUid === appUser.uid || closer)
+
+  /** Marking Done with steps unticked is allowed, after asking. */
+  const moveTo = async (s: Task['status']) => {
+    if (s === 'done' && openItems > 0
+      && !await showConfirm('Mark it done?', `${openItems} of ${items.length} checklist steps are not ticked.`, 'Mark done')) return
+    await run(() => moveTask(appUser, task, s))
+  }
+  /** People who may be named with @: everyone on the task but the writer. */
+  const mentionable = task.viewerUids.filter(u => u !== appUser.uid)
+    .map(uid => ({ uid, name: team.byUid.get(uid)?.name ?? (uid === task.assigneeUid ? task.assigneeName : uid === task.reporterUid ? task.reporterName : '') }))
+    .filter(p => p.name)
+  /** The half-typed "@Sa" at the end of the comment, if any, and who it could be. */
+  const atMatch = /(^|\s)@([^@\n]{0,30})$/.exec(comment)
+  const suggestions = atMatch
+    ? mentionable.filter(p => p.name.toLowerCase().startsWith(atMatch[2].toLowerCase()) && p.name.toLowerCase() !== atMatch[2].toLowerCase())
+    : []
+  const pickMention = (name: string) =>
+    setComment(c => c.replace(/@([^@\n]{0,30})$/, `@${name} `))
+  /** A comment's text with each @Name of someone on the task picked out. */
+  const withMentions = (text: string) => {
+    const names = [...mentionable.map(p => p.name), appUser.name].sort((a, b) => b.length - a.length)
+    if (!names.length) return text
+    const esc = names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    const parts = text.split(new RegExp(`(@(?:${esc.join('|')}))`, 'gi'))
+    return parts.map((p, i) => i % 2 ? <span key={i} style={{ color: t.text, fontWeight: 500 }}>{p}</span> : p)
+  }
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setError('')
@@ -90,6 +129,8 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
       case 'detached': return `removed the file ${h.to}`
       case 'closed': return 'closed it'
       case 'reopened': return `reopened it: “${h.to}”`
+      case 'checklist': return h.to ?? 'changed the checklist'
+      case 'time': return `logged ${h.to}`
     }
   }
 
@@ -108,6 +149,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
           `for ${task.assigneeName}`,
           task.reporterUid !== task.assigneeUid ? `set by ${task.reporterName}` : '',
           SOURCE_LABEL[sourceOf(task)],
+          task.seriesId ? 'repeats' : '',
         ].filter(Boolean).join(' · ')}
         onBack={onBack} />
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 720 }}>
@@ -154,12 +196,91 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
           </div>
         )}
 
+        {(items.length > 0 || canCheck) && (
+          <div data-testid="task-checklist">
+            <div style={{ marginBottom: 8 }}><Eyebrow>Checklist{items.length ? ` · ${checklistProgress(task)}` : ''}</Eyebrow></div>
+            {items.map(i => (
+              <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 10, borderTop: `0.5px solid ${t.border}`, minHeight: 44 }}>
+                <button type="button" className="oc-action" role="checkbox" aria-checked={i.done}
+                  aria-label={i.text} disabled={!canCheck || busy}
+                  onClick={() => run(() => toggleItem(appUser, task, i.id))}
+                  style={{ width: 22, height: 22, flexShrink: 0, borderRadius: 5, padding: 0, fontSize: 13, lineHeight: '20px',
+                    cursor: canCheck ? 'pointer' : 'default', color: t.bg,
+                    border: `0.5px solid ${i.done ? t.text2 : t.border2}`, background: i.done ? t.text2 : 'transparent' }}>
+                  {i.done ? '✓' : ''}
+                </button>
+                <span style={{ flex: 1, minWidth: 0, padding: '8px 0' }}>
+                  <span style={{ display: 'block', fontSize: 14, color: i.done ? t.text3 : t.text,
+                    textDecoration: i.done ? 'line-through' : 'none' }}>{i.text}</span>
+                  {i.done && i.doneByName && (
+                    <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                      {i.doneByName}{i.doneAt ? ` · ${when(i.doneAt)}` : ''}
+                    </span>
+                  )}
+                </span>
+                {canCheck && (
+                  <GhostButton ariaLabel={`Remove “${i.text}”`} disabled={busy}
+                    onClick={() => run(() => removeItem(appUser, task, i.id))}>✕</GhostButton>
+                )}
+              </div>
+            ))}
+            {canCheck && items.length < MAX_CHECKLIST && (
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <input value={step} onChange={e => setStep(e.target.value)} maxLength={CHECKLIST_TEXT_MAX}
+                  aria-label="New checklist step" placeholder={items.length ? 'Add a step' : 'Break it into steps'}
+                  onKeyDown={e => { if (e.key === 'Enter' && step.trim()) { e.preventDefault(); run(async () => { await addItems(appUser, task, [step]); setStep('') }) } }}
+                  style={{ ...inputStyle(t), flex: 1, width: 'auto' }} />
+                <GhostButton disabled={busy || !step.trim()}
+                  onClick={() => run(async () => { await addItems(appUser, task, [step]); setStep('') })}>Add step</GhostButton>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(task.estimateMins || task.spentMins || task.assigneeUid === appUser.uid) && !task.logged ? (
+          <div data-testid="task-time">
+            <div style={{ marginBottom: 8 }}><Eyebrow>Time</Eyebrow></div>
+            <div style={{ fontSize: 14, color: overEstimate(task) ? t.warn : t.text2 }}>
+              {task.estimateMins ? `Estimated ${minutesLabel(task.estimateMins)}` : 'No estimate'}
+              {' · '}
+              {task.spentMins ? `${minutesLabel(task.spentMins)} spent` : 'nothing logged yet'}
+              {overEstimate(task) ? ` · ${minutesLabel(task.spentMins! - task.estimateMins!)} over` : ''}
+            </div>
+            {task.assigneeUid === appUser.uid && !closed && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+                <ChipGroup value={logMins} onChange={setLogMins}
+                  options={[{ id: '15' as const, label: '15m' }, { id: '30' as const, label: '30m' },
+                    { id: '60' as const, label: '1h' }, { id: '120' as const, label: '2h' }]} />
+                <GhostButton disabled={busy || !logMins} onClick={() => run(async () => {
+                  await logTime(appUser, task, Number(logMins)); setLogMins('')
+                })}>Log time</GhostButton>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {series && (
+          <div data-testid="task-series" style={{ fontSize: 13, color: t.text2, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span>
+              {series.active ? `Repeats: ${repeatLabel(series.repeat)}${series.endDate ? `, until ${short(series.endDate)}` : ''}`
+                : `Stopped repeating${series.stoppedByName ? ` (${series.stoppedByName})` : ''}`}
+            </span>
+            {canStopSeries && (
+              <GhostButton disabled={busy} onClick={async () => {
+                if (await showConfirm('Stop repeating?', 'No more of these are made. The ones already made stay.', 'Stop repeating')) {
+                  await run(() => stopSeries(appUser, series))
+                }
+              }}>Stop repeating</GhostButton>
+            )}
+          </div>
+        )}
+
         {canMove && (
           <div data-testid="move-to">
             <div style={{ marginBottom: 8 }}><Eyebrow>Move to</Eyebrow></div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {WORKER_STATUSES.filter(s => s !== task.status).map(s => (
-                <GhostButton key={s} disabled={busy} onClick={() => run(() => moveTask(appUser, task, s))}>
+                <GhostButton key={s} disabled={busy} onClick={() => moveTo(s)}>
                   {STATUS_LABEL[s]}
                 </GhostButton>
               ))}
@@ -170,7 +291,8 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
         {canEdit && !editing && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <GhostButton onClick={() => {
-              setDraft({ title: task.title, date: task.date, targetDate: task.targetDate ?? '', priority: task.priority, notes: task.notes ?? '' })
+              setDraft({ title: task.title, date: task.date, targetDate: task.targetDate ?? '', priority: task.priority, notes: task.notes ?? '',
+                estimate: task.estimateMins ? String(task.estimateMins) : '' })
               setEditing(true)
             }}>Edit</GhostButton>
           </div>
@@ -188,6 +310,11 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
             <Field label="Priority">
               <ChipGroup value={draft.priority} onChange={p => setDraft({ ...draft, priority: p })}
                 options={(['low', 'medium', 'high', 'urgent'] as TaskPriority[]).map(p => ({ id: p, label: PRIORITY_LABEL[p] }))} />
+            </Field>
+            <Field label="Estimate">
+              <CustomSelect value={draft.estimate} onChange={v => setDraft({ ...draft, estimate: v })}
+                options={ESTIMATE_OPTIONS.some(o => o.value === draft.estimate) ? ESTIMATE_OPTIONS
+                  : [...ESTIMATE_OPTIONS, { value: draft.estimate, label: minutesLabel(Number(draft.estimate)) }]} />
             </Field>
             <Field label="Notes">
               <textarea rows={3} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })}
@@ -212,6 +339,7 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
                 if (draft.targetDate !== (task.targetDate ?? '')) patch.targetDate = draft.targetDate || null
                 if (draft.priority !== task.priority) patch.priority = draft.priority
                 if (draft.notes.trim() !== (task.notes ?? '')) patch.notes = draft.notes.trim()
+                if ((Number(draft.estimate) || 0) !== (task.estimateMins ?? 0)) patch.estimateMins = Number(draft.estimate) || null
                 if (Object.keys(patch).length) await editTask(appUser, task, patch)
                 setEditing(false)
               })}>Save</PrimaryButton>
@@ -263,18 +391,28 @@ export default function TaskDetail({ id, team, onBack }: { id: string; team: Tea
           {comments.map(c => (
             <div key={c.id} style={{ borderTop: `0.5px solid ${t.border}`, padding: '10px 0' }}>
               <div style={{ fontSize: 12, color: t.text3 }}>{c.byName} · {when(c.at)}</div>
-              <div style={{ fontSize: 14, color: t.text, marginTop: 3, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{c.text}</div>
+              <div style={{ fontSize: 14, color: t.text2, marginTop: 3, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{withMentions(c.text)}</div>
             </div>
           ))}
+          {suggestions.length > 0 && (
+            <div data-testid="mention-suggestions" role="listbox" aria-label="People on this task"
+              style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+              {suggestions.map(p => (
+                <GhostButton key={p.uid} onClick={() => pickMention(p.name)}>@{p.name}</GhostButton>
+              ))}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'flex-start' }}>
-            <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2}
-              placeholder="Write a comment" style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit', flex: 1 }} />
+            <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} aria-label="Comment"
+              placeholder={mentionable.length ? 'Write a comment — type @ to mention someone on this task' : 'Write a comment'}
+              style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit', flex: 1 }} />
             <GhostButton disabled={busy || !comment.trim()} onClick={() => run(async () => {
-              await addComment(appUser, task, comment); setComment('')
+              await addComment(appUser, task, comment, mentionable); setComment('')
             })}>Post</GhostButton>
           </div>
         </div>
 
+        {modal}
         <div data-testid="task-history">
           <div style={{ marginBottom: 10 }}><Eyebrow>History</Eyebrow></div>
           {history.map(h => (

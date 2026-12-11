@@ -8,9 +8,9 @@ import { useDutySession } from '../../hooks/useDutySession'
 import { getFixOrReason } from '../../device/location'
 import { useConfirm } from '../../hooks/useConfirm'
 import { localDateStr } from '../../utils/date'
-import type { AppUser, DutySession, LeaveRecord } from '../../types'
+import type { AppUser, DutySession, LeaveRecord, Task } from '../../types'
 import { PrimaryButton, GhostButton, ChipGroup, inputStyle } from '../../components/ui'
-import { logWork, minutesLabel } from '../../data/tasks'
+import { logWork, minutesLabel, logTime, timeLabel } from '../../data/tasks'
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 const span = (ms: number) => {
@@ -108,8 +108,10 @@ function useCutoffs(uid: string | undefined, role: string | undefined): Cutoffs 
   }
 }
 
-export default function OfficeDay({ tasksToday, todayLeave = null }: {
+export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = [] }: {
   tasksToday: { done: number; total: number }
+  /** Their own tasks from today and earlier ones still open: time can be logged on each when ending the day. */
+  workedOn?: Task[]
   /** Today's leave, if any: a half day holds Start day until the afternoon. */
   todayLeave?: LeaveRecord | null
 }) {
@@ -128,6 +130,8 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
   const [logs, setLogs] = useState<{ title: string; minutes: number }[]>([])
   const [logTitle, setLogTitle] = useState('')
   const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
+  /** Time put in today, per task, to add to each when the day ends. */
+  const [taskMins, setTaskMins] = useState<Record<string, '' | '15' | '30' | '60' | '120' | '240'>>({})
 
   // Keep "on for 3h 10m" moving while the screen is open — and, before the
   // day starts, the cutoff note and the half-day hold, which change with the clock.
@@ -163,7 +167,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
 
   const openSheet = (kind: 'end' | 'edit') => {
     setNote(session?.endNote ?? ''); setBlockers(session?.blockers ?? '')
-    setLogs([]); setLogTitle(''); setLogMins(''); setSheet(kind)
+    setLogs([]); setLogTitle(''); setLogMins(''); setTaskMins({}); setSheet(kind)
   }
   const addLog = () => {
     if (!logTitle.trim()) return
@@ -180,7 +184,11 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
       for (const l of lines) {
         await logWork(appUser, { title: l.title, date: session.date, minutes: l.minutes || undefined })
       }
-      setLogs([]); setLogTitle(''); setLogMins('')
+      for (const x of workedOn) {
+        const m = Number(taskMins[x.id!] || 0)
+        if (m > 0) await logTime(appUser, x, m)
+      }
+      setLogs([]); setLogTitle(''); setLogMins(''); setTaskMins({})
       if (sheet === 'end') {
         const { fix, issue } = await getFixOrReason({ capturedBy: appUser.uid })
         await saveNote(appUser, session, note, blockers, {
@@ -286,6 +294,23 @@ export default function OfficeDay({ tasksToday, todayLeave = null }: {
               placeholder="Calls, meetings, things people asked for… — required"
               style={{ ...inputStyle(t, { missing: !note.trim() }), resize: 'vertical', lineHeight: 1.5 }} />
           </label>
+          {workedOn.length > 0 && (
+            <div data-testid="end-day-task-time" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 13, color: t.text2 }}>Time on your tasks today (optional)</span>
+              {workedOn.map(x => (
+                <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                  borderTop: `0.5px solid ${t.border}`, padding: '7px 0' }}>
+                  <span style={{ flex: '1 1 180px', minWidth: 0, fontSize: 14, color: t.text }}>
+                    {x.title}
+                    {timeLabel(x) && <span style={{ display: 'block', fontSize: 12, color: t.text3 }}>{timeLabel(x)}</span>}
+                  </span>
+                  <ChipGroup value={taskMins[x.id!] ?? ''} onChange={v => setTaskMins(m => ({ ...m, [x.id!]: m[x.id!] === v ? '' : v }))}
+                    options={[{ id: '15' as const, label: '15m' }, { id: '30' as const, label: '30m' }, { id: '60' as const, label: '1h' },
+                      { id: '120' as const, label: '2h' }, { id: '240' as const, label: '4h' }]} />
+                </div>
+              ))}
+            </div>
+          )}
           <div data-testid="end-day-logs" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: 13, color: t.text2 }}>Work that wasn't a task (optional)</span>
             {logs.map((l, i) => (

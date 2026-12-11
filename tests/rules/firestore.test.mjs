@@ -1841,6 +1841,98 @@ describe('tasks', () => {
     await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't4'), { targetDate: '2026-12-20', updatedAt: 3 }))
   })
 
+  // ── checklist, estimate, time ──
+  const items = (...done) => done.map((d, i) => ({ id: `i${i}`, text: `step ${i}`, done: d }))
+
+  it('a task CAN carry a checklist of up to 20 lines and an estimate; not more, not nonsense', async () => {
+    await assertSucceeds(put(O1, 't1', task(O1, O1, { checklist: items(false, false), estimateMins: 120 })))
+    await assertFails(put(O1, 't2', task(O1, O1, { checklist: items(...Array(21).fill(false)) })))
+    await assertFails(put(O1, 't3', task(O1, O1, { estimateMins: 0 })))
+    await assertFails(put(O1, 't4', task(O1, O1, { estimateMins: 6001 })))
+    // Time spent is logged afterwards, never born with the task.
+    await assertFails(put(O1, 't5', task(O1, O1, { spentMins: 30 })))
+  })
+
+  it('the assignee, whoever set it and the closer CAN tick the checklist; nobody else, and not once closed', async () => {
+    await seedTask('t1', task(O1, O1, { checklist: items(false, false) }))
+    const tick = (by) => updateDoc(doc(asUser(by), 'tasks', 't1'), { checklist: items(true, false), updatedAt: 2 })
+    await assertSucceeds(tick(O1))
+    await assertSucceeds(tick(U.mgr))
+    await assertFails(tick(U.mgrPlus))
+    await assertFails(tick(O2))
+    // Ticking is not a back door to anything else.
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { checklist: items(true), title: 'x', updatedAt: 3 }))
+    await seedTask('t2', doneTask(O1, O1, { status: 'closed', closedAt: 5, closedByUid: U.mgr, closedByName: U.mgr, checklist: items(false) }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't2'), { checklist: items(true), updatedAt: 6 }))
+  })
+
+  it('only the assignee CAN log time, and only ever adding to it', async () => {
+    await seedTask('t1', task(O1, U.mgr, { spentMins: 30 }))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { spentMins: 60, updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { spentMins: 10, updatedAt: 3 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { spentMins: 90, updatedAt: 4 }))
+  })
+
+  it('whoever set it CAN change the estimate; the assignee CANNOT', async () => {
+    await seedTask('t1', task(O1, U.mgr))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), { estimateMins: 240, updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { estimateMins: 480, updatedAt: 3 }))
+  })
+
+  // ── repeating tasks ──
+  const series = (assignee, reporter, over = {}) => ({
+    title: 'Weekly stock report', priority: 'medium', repeat: { every: 'week', weekdays: [1] }, startDate: '2026-12-07',
+    assigneeUid: assignee, assigneeName: assignee, reporterUid: reporter, reporterName: reporter,
+    viewerUids: viewers(assignee, reporter), active: true, createdAt: 1, ...over,
+  })
+
+  it('a repeating task CAN be set up by whoever may give the work; not for someone they may not', async () => {
+    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'task_series', 's1'), series(O1, U.mgr)))
+    await assertSucceeds(setDoc(doc(asUser(O1), 'task_series', 's2'), series(O1, O1)))
+    await assertFails(setDoc(doc(asUser(U.mgrPlus), 'task_series', 's3'), series(O1, U.mgrPlus)))
+    await assertFails(setDoc(doc(asUser(O1), 'task_series', 's4'), series(O2, O1)))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'task_series', 's5'), series(O1, O1)))
+  })
+
+  it('a repeating task\'s day CAN be made by whoever set it up, with the series-and-day id only', async () => {
+    await seed((db) => setDoc(doc(db, 'task_series', 's1'), series(O1, U.mgr)))
+    const day = task(O1, U.mgr, { date: '2026-12-07', seriesId: 's1' })
+    await assertFails(put(U.mgr, 'random', day))
+    await assertFails(put(O1, 's1_2026-12-07', task(O1, O1, { date: '2026-12-07', seriesId: 's1' })))
+    await assertSucceeds(put(U.mgr, 's1_2026-12-07', day))
+  })
+
+  it('a repeating task CAN be stopped by whoever set it up or the closer, not by the assignee; never edited', async () => {
+    await seed((db) => setDoc(doc(db, 'task_series', 's1'), series(O1, O1)))
+    await seed((db) => setDoc(doc(db, 'task_series', 's2'), series(O1, U.admin, { viewerUids: viewers(O1, U.admin) })))
+    const stop = { active: false, stoppedByName: 'x', updatedAt: 2 }
+    await assertFails(updateDoc(doc(asUser(O1), 'task_series', 's1'), { title: 'Other', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'task_series', 's1'), stop))
+    await assertFails(updateDoc(doc(asUser(O1), 'task_series', 's2'), stop))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'task_series', 's2'), stop))
+  })
+
+  it('only the people on a repeating task CAN read it', async () => {
+    await seed((db) => setDoc(doc(db, 'task_series', 's1'), series(O1, O1)))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'task_series', 's1')))
+    await assertFails(getDoc(doc(asUser(U.mgrPlus), 'task_series', 's1')))
+    await assertSucceeds(getDocs(query(collection(asUser(O1), 'task_series'),
+      where('viewerUids', 'array-contains', O1), where('active', '==', true))))
+  })
+
+  // ── templates ──
+  it('a template is its owner\'s alone', async () => {
+    const tpl = (owner) => ({ ownerUid: owner, name: 'Launch post', title: 'Launch post', priority: 'high',
+      checklist: ['Draft', 'Photo'], createdAt: 1 })
+    await assertSucceeds(setDoc(doc(asUser(O1), 'task_templates', 'p1'), tpl(O1)))
+    await assertFails(setDoc(doc(asUser(O1), 'task_templates', 'p2'), tpl(O2)))
+    await assertFails(getDoc(doc(asUser(O2), 'task_templates', 'p1')))
+    await assertSucceeds(getDocs(query(collection(asUser(O1), 'task_templates'), where('ownerUid', '==', O1))))
+    await assertFails(updateDoc(doc(asUser(O1), 'task_templates', 'p1'), { name: 'x' }))
+    await assertFails(deleteDoc(doc(asUser(O2), 'task_templates', 'p1')))
+    await assertSucceeds(deleteDoc(doc(asUser(O1), 'task_templates', 'p1')))
+  })
+
   // ── closing and reopening ──
   const close = (by) => ({ status: 'closed', closedAt: 5, closedByUid: by, closedByName: by, updatedAt: 5 })
   const reopen = (count, note = 'The colours are off') => ({

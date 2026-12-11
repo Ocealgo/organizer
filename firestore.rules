@@ -898,7 +898,28 @@ service cloud.firestore {
             && d.targetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && d.targetDate >= d.date))
         // Time spent, in minutes, only ever on logged work.
         && (!('minutes' in d) || (d.get('logged', false) == true
-            && d.minutes is int && d.minutes > 0 && d.minutes <= 720));
+            && d.minutes is int && d.minutes > 0 && d.minutes <= 720))
+        && extrasOk(d);
+    }
+
+    // A checklist (up to 20 lines), an estimate (up to 100 hours) and the time
+    // put in so far. Each line's own shape is the app's to keep: rules cannot
+    // walk a list.
+    function extrasOk(d) {
+      return (!('checklist' in d) || (d.checklist is list && d.checklist.size() <= 20))
+        && (!('estimateMins' in d) || (d.estimateMins is int && d.estimateMins > 0 && d.estimateMins <= 6000))
+        && (!('spentMins' in d) || (d.spentMins is int && d.spentMins >= 0 && d.spentMins <= 100000));
+    }
+
+    // A task made by a repeating task: its id is the series and the day, so
+    // the same day can never be made twice, and the series must be one this
+    // person set up for the same assignee.
+    function seriesTaskOk(id, d) {
+      return !('seriesId' in d)
+        || (d.seriesId is string
+            && id == d.seriesId + '_' + d.date
+            && get(/databases/$(database)/documents/task_series/$(d.seriesId)).data.reporterUid == request.auth.uid
+            && get(/databases/$(database)/documents/task_series/$(d.seriesId)).data.assigneeUid == d.assigneeUid);
     }
 
     // "Log what I did": your own work, for yourself, already done.
@@ -1020,6 +1041,8 @@ service cloud.firestore {
         && workerStatus(request.resource.data.status)
         && !request.resource.data.keys().hasAny(['closedAt', 'closedByUid', 'closedByName', 'reopenCount', 'lastReopenNote'])
         && request.resource.data.commentCount == 0
+        && !('spentMins' in request.resource.data)
+        && seriesTaskOk(id, request.resource.data)
         && mayAssignTask(request.resource.data.assigneeUid)
         && viewersOk(request.resource.data)
         && ((request.resource.data.reporterUid == request.auth.uid
@@ -1045,7 +1068,7 @@ service cloud.firestore {
       allow update: if approved()
         && resource.data.reporterUid == request.auth.uid
         && resource.data.status != 'closed'
-        && onlyChanged(['title', 'date', 'targetDate', 'priority', 'notes', 'assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
+        && onlyChanged(['title', 'date', 'targetDate', 'priority', 'notes', 'estimateMins', 'checklist', 'assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
         && taskShapeOk(request.resource.data)
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);
@@ -1081,6 +1104,24 @@ service cloud.firestore {
         && onlyChanged(['assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);
+
+      // The checklist: ticked and added to by the person it is for, whoever
+      // set it, and whoever closes their work. Not once it is closed.
+      allow update: if approved()
+        && (resource.data.assigneeUid == request.auth.uid
+            || resource.data.reporterUid == request.auth.uid
+            || mayCloseTask(resource.data.assigneeUid))
+        && resource.data.status != 'closed'
+        && onlyChanged(['checklist', 'updatedAt'])
+        && extrasOk(request.resource.data);
+
+      // Time put in: logged by the person it is for, only ever added to.
+      allow update: if approved()
+        && resource.data.assigneeUid == request.auth.uid
+        && onlyChanged(['spentMins', 'updatedAt'])
+        && request.resource.data.spentMins is int
+        && request.resource.data.spentMins > resource.data.get('spentMins', 0)
+        && extrasOk(request.resource.data);
 
       // Anyone who can see it may bump the comment count when they comment.
       allow update: if seesTask(resource)
@@ -1145,6 +1186,58 @@ service cloud.firestore {
           && seesTask(getAfter(/databases/$(database)/documents/tasks/$(id)));
         allow update, delete: if false;
       }
+    }
+
+    // ── REPEATING TASKS ─────────────────────────────────────────────────────
+    // The pattern a task is made from each day it comes round. Set up like a
+    // task (same people may give it, same viewers); a scheduled function makes
+    // the days' tasks. Stopped, never edited: a different pattern is a new one.
+    match /task_series/{id} {
+      allow read: if isAdmin()
+        || (approved() && request.auth.uid in resource.data.viewerUids);
+
+      allow create: if approved()
+        && !isFieldRole(userData().role)
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.active == true
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 300
+        && request.resource.data.priority in ['low', 'medium', 'high', 'urgent']
+        && request.resource.data.repeat.every in ['workday', 'week', 'month']
+        && request.resource.data.startDate is string
+        && request.resource.data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && extrasOk(request.resource.data)
+        && mayAssignTask(request.resource.data.assigneeUid)
+        && viewersOk(request.resource.data);
+
+      // Stop it: whoever set it up, or whoever closes the assignee's work.
+      allow update: if approved()
+        && (resource.data.reporterUid == request.auth.uid || mayCloseTask(resource.data.assigneeUid))
+        && onlyChanged(['active', 'stoppedByName', 'updatedAt'])
+        && request.resource.data.active == false;
+
+      // An admin's housekeeping when people move, as for tasks.
+      allow update: if isAdmin()
+        && onlyChanged(['assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
+        && viewersOk(request.resource.data);
+
+      allow delete: if isAdmin();
+    }
+
+    // ── TASK TEMPLATES ──────────────────────────────────────────────────────
+    // A task saved to start new ones from. Personal: its owner alone reads,
+    // makes and deletes it.
+    match /task_templates/{id} {
+      allow read, delete: if approved() && resource.data.ownerUid == request.auth.uid;
+      allow create: if approved()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 300
+        && request.resource.data.priority in ['low', 'medium', 'high', 'urgent']
+        && extrasOk(request.resource.data);
+      allow update: if false;
     }
 
     // ── WHAT A MANAGER DID ──────────────────────────────────────────────────

@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasks, useOpenTasks, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask } from '../../data/tasks'
+import { useTasks, useOpenTasks, useRecentlyFinished, RECENT_DAYS, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask, checklistProgress, timeLabel, overEstimate } from '../../data/tasks'
+import { useActiveSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
+import { useConfirm } from '../../hooks/useConfirm'
 import TaskBoard from './TaskBoard'
 import { isOfficeStaff, isFieldStaff, isAdminRole } from '../../auth/permissions'
 import CustomSelect from '../../components/CustomSelect'
@@ -35,19 +37,15 @@ const dayLabel = (s: string, today: string) => {
 }
 
 /**
- * Office work over any stretch of time: a day, a week or a month you pick
- * (not only the current one), or a custom range. This week by default; today
- * alone is on the work screen. Managers get Mine and My team (direct
- * reports); admins also Everyone.
+ * Office work. Board (the default) and List show what is on people's plates
+ * now: every unfinished task, whatever day it was planned for, and what was
+ * finished in the last fortnight. There is no period to pick for them: a
+ * range only ever showed what fell inside it, so last week's unfinished work
+ * vanished from "this week". Dates are the Calendar's (what is due when) and
+ * the Closed view's (what got done over a period), which keeps the picker.
  *
- * List and Board go by the day a task is planned for; Closed goes by the day
- * it was closed; Calendar puts each task on the day it is due. The board
- * shows the columns this person ticked.
- *
- * Person narrows any of them to one member of the team in view. Overdue is
- * the one filter that ignores the period: unfinished work past its due day,
- * however long ago, because a range only ever showed what fell inside it and
- * old overdue work dropped out of every view.
+ * Managers get Mine and My team (direct reports); admins also Everyone.
+ * Person narrows any view to one member of the team in view.
  *
  * `focusUid` opens it on one person (from My team).
  */
@@ -118,9 +116,17 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
     const [y, m] = calMonth.split('-').map(Number)
     return { from: localDateStr(new Date(y, m - 1, 1 - 31)), to: localDateStr(new Date(y, m, 0)) }
   }, [calMonth])
-  const queryRange = view === 'calendar' ? calRange : range
-  const { tasks, loaded } = useTasks(appUser, queryRange.from, queryRange.to)
-  const { tasks: openTasks } = useOpenTasks(appUser)
+  // The calendar reads tasks by day; Board and List read what is open, plus
+  // what was finished lately.
+  const { tasks: calDayTasks } = useTasks(appUser, calRange.from, calRange.to)
+  const { tasks: openTasks, loaded: openLoaded } = useOpenTasks(appUser)
+  const { tasks: recent, loaded: recentLoaded } = useRecentlyFinished(appUser, addDays(today, -RECENT_DAYS))
+  const loaded = openLoaded && recentLoaded
+  const tasks = useMemo(() => [...new Map([...openTasks, ...recent].map(x => [x.id, x] as const)).values()],
+    [openTasks, recent])
+  const series = useActiveSeries(appUser)
+  const [showSeries, setShowSeries] = useState(false)
+  const { modal, showConfirm } = useConfirm()
 
   /** The people the scope covers who can have tasks, for the Person filter. */
   const scopeOk = useMemo(() => scopeTest(appUser, team, scope), [appUser, team, scope])
@@ -159,7 +165,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   }, [inScope, inScopeAll])
   const shown = statusShown === 'overdue' ? overdueList
     : (statusShown === 'all' ? inScope : inScope.filter(x => x.status === statusShown))
-      .slice().sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
+      .slice().sort((a, b) => dueOf(a).localeCompare(dueOf(b)) || a.createdAt - b.createdAt)
 
   if (!appUser) return null
   if (openId) return <TaskDetail id={openId} team={team} onBack={() => setOpenId(undefined)} />
@@ -168,7 +174,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
   const calMonthStart = `${calMonth}-01`
   /** The calendar's tasks: the month's, plus anything open from before it, once each. */
   const calTasks = view !== 'calendar' ? [] : [...new Map(
-    [...tasks, ...openTasks].filter(x => wanted(x.assigneeUid) && (showClosed || x.status !== 'closed')).map(x => [x.id, x] as const)).values()]
+    [...calDayTasks, ...openTasks].filter(x => wanted(x.assigneeUid) && (showClosed || x.status !== 'closed')).map(x => [x.id, x] as const)).values()]
   const overdue = (x: Task) => isOverdue(x, today)
   const periodLabel = period === 'day' ? dayLabel(day, today)
     : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
@@ -186,12 +192,15 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
       <span style={{ minWidth: 0 }}>
         <span style={{ display: 'block', fontSize: 14, color: isFinished(x) ? t.text3 : t.text,
           textDecoration: isFinished(x) ? 'line-through' : 'none' }}>{x.title}</span>
-        <span style={{ display: 'block', fontSize: 12, color: overdue(x) ? t.warn : t.text3, marginTop: 2 }}>
+        <span style={{ display: 'block', fontSize: 12, color: overdue(x) || (!isFinished(x) && overEstimate(x)) ? t.warn : t.text3, marginTop: 2 }}>
           {[
             scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
             x.targetDate && !isFinished(x) && !overdue(x) ? `target ${dayLabel(x.targetDate, today)}` : '',
             overdue(x) ? `${overdueLabel(x, today)}, due ${dayLabel(dueOf(x), today)}` : '',
+            checklistProgress(x) ? `☑ ${checklistProgress(x)}` : '',
+            timeLabel(x),
+            x.seriesId ? 'repeats' : '',
             x.commentCount > 0 ? `${x.commentCount} comment${x.commentCount === 1 ? '' : 's'}` : '',
             x.reopenCount ? `reopened ${x.reopenCount}×` : '',
           ].filter(Boolean).join(' · ') || ' '}
@@ -226,30 +235,58 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
     return null
   }
 
-  const byDay = shown.reduce<Record<string, Task[]>>((m, x) => { (m[x.date] ||= []).push(x); return m }, {})
+  /**
+   * The list's groups: overdue first, then unfinished work by the day it is
+   * due, then what was finished lately.
+   */
+  const groups: { key: string; label: string; warn?: boolean; tasks: Task[] }[] = (() => {
+    const late = shown.filter(x => overdue(x))
+    const open = shown.filter(x => !isFinished(x) && !overdue(x))
+    const fin = shown.filter(x => isFinished(x))
+      .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0))
+    const byDue = open.reduce<Record<string, Task[]>>((m, x) => { (m[dueOf(x)] ||= []).push(x); return m }, {})
+    return [
+      ...(late.length ? [{ key: 'overdue', label: `Overdue · ${late.length}`, warn: true, tasks: late }] : []),
+      ...Object.keys(byDue).sort().map(d => ({ key: d, label: `Due ${dayLabel(d, today)}`, tasks: byDue[d] })),
+      ...(fin.length ? [{ key: 'finished', label: `Finished in the last ${RECENT_DAYS} days · ${fin.length}`, tasks: fin }] : []),
+    ]
+  })()
+
+  /** Dropping on Done with steps unticked asks first, as the task screen does. */
+  const drop = async (x: Task, s: TaskStatus) => {
+    setMoveError('')
+    const left = (x.checklist ?? []).filter(i => !i.done).length
+    if (s === 'done' && left > 0
+      && !await showConfirm('Mark it done?', `${left} of ${x.checklist!.length} checklist steps are not ticked.`, 'Mark done')) return
+    try { await (s === 'closed' ? closeTask(appUser, x) : moveTask(appUser, x, s)) }
+    catch (e: any) { setMoveError(e?.message || 'Could not move it. Try again.') }
+  }
+  const mySeries = series.filter(x => wanted(x.assigneeUid))
 
   return (
     <div data-testid="tasks-tab" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow={focusName ? `Tasks · ${focusName}` : 'Tasks'}
         title={view === 'calendar'
           ? new Date(calMonthStart + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-          : status === 'overdue' && view === 'list' ? 'Overdue' : period === 'custom' ? 'Tasks' : periodLabel}
+          : view === 'closed' ? (period === 'custom' ? 'Closed work' : periodLabel)
+          : status === 'overdue' && view === 'list' ? 'Overdue' : 'Open work'}
         subtitle={view === 'closed' ? (office ? 'Your finished and closed work' : 'Closed work, by the day it was closed')
           : view === 'calendar' ? 'Each task on the day it is due'
           : status === 'overdue' && view === 'list' ? 'Unfinished and past its due day, from any date'
-          : `${inScope.filter(x => !isFinished(x)).length} open · ${counts.done ?? 0} done · ${counts.closed ?? 0} closed`}
+          : `${inScope.filter(x => !isFinished(x)).length} open, whatever day it was planned for · ${counts.done ?? 0} done and ${counts.closed ?? 0} closed in the last ${RECENT_DAYS} days`}
         onBack={onBack}
         right={<GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
 
       <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {adding && (
-          <TaskForm team={team} defaultDate={period === 'day' ? day : range.from <= today && today <= range.to ? today : range.from}
+          <TaskForm team={team} defaultDate={today}
             defaultAssignee={who !== 'all' ? who : undefined}
             onCancel={() => setAdding(false)}
             onDone={() => setAdding(false)} />
         )}
 
-        {view !== 'calendar' && !(view === 'list' && status === 'overdue') && (
+        {/* A period only means something for the Closed view: what got done when. */}
+        {view === 'closed' && (
         <div data-testid="task-period" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <ChipGroup value={period} onChange={setPeriod}
             options={[{ id: 'day', label: 'Day' }, { id: 'week', label: 'Week' }, { id: 'month', label: 'Month' }, { id: 'custom', label: 'Custom' }]} />
@@ -325,33 +362,56 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding 
             {shown.map(x => <Row key={x.id} x={x} />)}
           </div>
         ) : (view === 'list' ? shown : inScope).length === 0 ? (
-          <EmptyState title={period === 'day' ? 'Nothing on this day' : 'No tasks in this range'}
+          <EmptyState title="Nothing open"
             body={scope === 'mine'
-              ? 'Tasks you or your manager add, and any from an approved monthly plan, show up here on their day.'
-              : scope === 'team' ? 'Nobody who reports to you has tasks in this range.' : 'Nobody has tasks in this range.'} />
+              ? 'Tasks you or your manager add, and any from an approved monthly plan, show up here until they are done.'
+              : scope === 'team' ? 'Nobody who reports to you has open work.' : 'Nobody has open work.'} />
         ) : view === 'list' ? (
-          <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-            {Object.keys(byDay).sort().map(d => (
-              <div key={d}>
-                {period !== 'day' && (
-                  <div style={{ fontSize: 12, color: t.text3, padding: '14px 0 4px' }}>{dayLabel(d, today)}</div>
-                )}
-                {byDay[d].map(x => <Row key={x.id} x={x} />)}
+          <div data-testid="task-list" style={{ borderBottom: `0.5px solid ${t.border}` }}>
+            {groups.map(g => (
+              <div key={g.key} data-testid={`task-group-${g.key}`}>
+                <div style={{ fontSize: 12, color: g.warn ? t.warn : t.text3, padding: '14px 0 4px' }}>{g.label}</div>
+                {g.tasks.map(x => <Row key={x.id} x={x} />)}
               </div>
             ))}
           </div>
         ) : (
           <>
             <TaskBoard cols={cols} tasks={inScope} label={label} count={s => counts[s] ?? 0}
-              card={x => <Row x={x} status={false} />} whyNot={whyNot}
-              onDrop={(x, s) => {
-                setMoveError('')
-                const done = s === 'closed' ? closeTask(appUser, x) : moveTask(appUser, x, s)
-                done.catch(e => setMoveError(e?.message || 'Could not move it. Try again.'))
-              }} />
+              card={x => <Row x={x} status={false} />} whyNot={whyNot} onDrop={drop} />
             {moveError && <div role="alert" style={{ fontSize: 13, color: t.warn }}>{moveError}</div>}
           </>
         )}
+
+        {/* Repeating tasks: the patterns behind tasks that come round. */}
+        {view !== 'closed' && mySeries.length > 0 && (
+          <div data-testid="task-series-list">
+            <button type="button" className="oc-action" onClick={() => setShowSeries(v => !v)} aria-expanded={showSeries}
+              style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, color: t.text2, cursor: 'pointer', minHeight: 44 }}>
+              {showSeries ? '▾' : '▸'} Repeating · {mySeries.length}
+            </button>
+            {showSeries && mySeries.map(x => (
+              <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'space-between',
+                borderTop: `0.5px solid ${t.border}`, padding: '9px 0' }}>
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 14, color: t.text }}>{x.title}</span>
+                  <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                    {[repeatLabel(x.repeat), scope !== 'mine' || x.assigneeUid !== appUser.uid ? `for ${x.assigneeName}` : '',
+                      x.endDate ? `until ${dayLabel(x.endDate, today)}` : ''].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+                {(x.reporterUid === appUser.uid || mayClose(appUser, team.byUid.get(x.assigneeUid), x.assigneeUid)) && (
+                  <GhostButton onClick={async () => {
+                    if (await showConfirm('Stop repeating?', `No more “${x.title}” tasks are made. The ones already made stay.`, 'Stop repeating')) {
+                      await stopSeries(appUser, x)
+                    }
+                  }}>Stop</GhostButton>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {modal}
       </div>
     </div>
   )

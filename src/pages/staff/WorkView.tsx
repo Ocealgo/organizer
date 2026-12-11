@@ -14,7 +14,8 @@ import TasksTab from '../tasks/TasksTab'
 import { useTasks, useOpenTasks, moveTask, dueOf, overdueLabel, STATUS_LABEL, PRIORITY_LABEL } from '../../data/tasks'
 import { useTeam } from '../../data/team'
 import TaskForm from '../tasks/TaskForm'
-import { minutesLabel, isFinished, isOverdue } from '../../data/tasks'
+import { minutesLabel, isFinished, isOverdue, checklistProgress, timeLabel } from '../../data/tasks'
+import { useConfirm } from '../../hooks/useConfirm'
 import OfficeDay from './OfficeDay'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
@@ -37,6 +38,7 @@ export default function WorkView({ primary }: {
   const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
   const [adding, setAdding] = useState(false)
+  const { modal, showConfirm } = useConfirm()
   const team = useTeam()
   const today = localDateStr()
   const { tasks: todays } = useTasks(appUser, today, today)
@@ -134,7 +136,12 @@ export default function WorkView({ primary }: {
         {!isClosed ? (
           <button type="button" className="oc-action" aria-pressed={isDone}
             aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
-            onClick={() => moveTask(appUser, x, isDone ? 'todo' : 'done')}
+            onClick={async () => {
+              const left = (x.checklist ?? []).filter(i => !i.done).length
+              if (!isDone && left > 0 && !await showConfirm('Mark it done?',
+                `${left} of ${x.checklist!.length} checklist steps are not ticked.`, 'Mark done')) return
+              await moveTask(appUser, x, isDone ? 'todo' : 'done')
+            }}
             style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, cursor: 'pointer',
               border: `0.5px solid ${isDone ? t.text2 : t.border2}`, background: isDone ? t.text2 : 'transparent',
               color: t.bg, fontSize: 14, lineHeight: '24px', padding: 0 }}>
@@ -155,6 +162,8 @@ export default function WorkView({ primary }: {
           <span style={{ display: 'block', fontSize: 12, color: carried && isOverdue(x, today) ? t.warn : t.text3, marginTop: 2 }}>
             {[carried ? (isOverdue(x, today) ? overdueLabel(x, today) : `planned ${shortDay(x.date)}`) : '',
               x.logged ? `Logged${x.minutes ? ` · ${minutesLabel(x.minutes)}` : ''}` : '',
+              checklistProgress(x) ? `☑ ${checklistProgress(x)}` : '',
+              timeLabel(x),
               isClosed ? `Closed by ${x.closedByName ?? 'your manager'}` : '',
               x.targetDate && !isDone && !(carried && isOverdue(x, today)) ? `${isOverdue(x, today) ? 'overdue · ' : ''}target ${shortDay(x.targetDate)}` : '',
               x.reopenCount && !isDone ? `Reopened: ${x.lastReopenNote ?? ''}` : '',
@@ -170,11 +179,13 @@ export default function WorkView({ primary }: {
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
+      {modal}
       <PageHeader eyebrow="Your work" title={`Hello, ${appUser.name.split(' ')[0]}`} subtitle={who} />
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28 }}>
         <Section label="Today">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <OfficeDay tasksToday={{ done, total: mine.length }}
+              workedOn={[...mine.filter(x => !x.logged && x.status !== 'closed'), ...earlier]}
               todayLeave={leaves.find((l) => l.date === today
                 && (l.status === 'active' || l.status === 'unmark_requested' || l.status === 'pending_approval')) ?? null} />
 
