@@ -136,6 +136,10 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   const [showSeries, setShowSeries] = useState(false)
   // Requests: an admin's are the ones waiting on them; a manager's, all they asked.
   const requests = useRequests(appUser)
+  // Open tasks others brought this person onto with a mention.
+  const sharedWithMe = useMemo(() => appUser ? openAll.filter(x => x.addedUids?.includes(appUser.uid) && x.assigneeUid !== appUser.uid) : [],
+    [openAll, appUser])
+  const [showShared, setShowShared] = useState(false)
   const [showAsked, setShowAsked] = useState(false)
   const { modal, showConfirm } = useConfirm()
 
@@ -359,6 +363,30 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
                 <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
                   {[`from ${x.reporterName}`, x.neededBy ? `hoped for by ${dayLabel(x.neededBy, today)}` : '', 'accept or decline'].filter(Boolean).join(' · ')}
                 </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Tasks someone brought this person onto by mentioning them: not
+            theirs to do, so not on their board, but theirs to follow. */}
+        {view !== 'closed' && sharedWithMe.length > 0 && (
+          <div data-testid="task-shared">
+            <button type="button" className="oc-action" onClick={() => setShowShared(v => !v)} aria-expanded={showShared}
+              style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, color: t.text2, cursor: 'pointer', minHeight: 44 }}>
+              {showShared ? '▾' : '▸'} Shared with you · {sharedWithMe.length}
+            </button>
+            {showShared && sharedWithMe.map(x => (
+              <button key={x.id} type="button" className="oc-row" onClick={() => setOpenId(x.id)}
+                style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%', textAlign: 'left', background: 'none',
+                  border: 'none', borderTop: `0.5px solid ${t.border}`, padding: '9px 0', cursor: 'pointer' }}>
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 14, color: t.text }}>{x.title}</span>
+                  <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                    {`#${taskCode(x.id)} · for ${x.assigneeName} · set by ${x.reporterName}`}
+                  </span>
+                </span>
+                <span style={{ fontSize: 13, whiteSpace: 'nowrap', color: t.text2 }}>{label(x.status)}</span>
               </button>
             ))}
           </div>

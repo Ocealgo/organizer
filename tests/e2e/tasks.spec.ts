@@ -833,3 +833,22 @@ test('a meeting names only the people who report to the manager — not admins, 
     await expect(page.getByRole('checkbox', { name: other })).toHaveCount(0)
   }
 })
+
+test('mentioning someone not on a task adds them to it; they find it under Shared with you', async ({ page, loginAs, asAlso }) => {
+  await reportsTo('staff', 'manager')
+  await task('staff', 'manager', dayFromToday(0), 'Stall layout')
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
+  await page.locator('[data-testid^="card-"]').filter({ hasText: 'Stall layout' }).click()
+  await page.getByLabel('Comment').fill('Need your sign-off @Asha')
+  await page.getByTestId('mention-suggestions').getByRole('button', { name: /Asha Admin · not on it yet/ }).click()
+  await expect(page.getByTestId('mention-joining')).toContainText('Posting adds Asha Admin')
+  await page.getByRole('button', { name: 'Post' }).click()
+  await expect(page.getByTestId('task-added')).toContainText('Asha Admin')
+
+  const admin = await asAlso('admin')
+  await admin.getByRole('button', { name: /^Notifications/ }).click()
+  await expect(admin.getByText(/added you to "Stall layout"/)).toBeVisible()
+})

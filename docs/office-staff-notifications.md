@@ -113,7 +113,7 @@ phone shows, from `titleFor()` in [push.js](../functions/push.js).
 | `task_closed` | Task approved | *Manoj approved "Diwali poster"* | your manager or an admin moves it Done → Closed, one at a time or with *Close all shown* | that task |
 | `task_reopened` | Task sent back | *Manoj reopened "Diwali poster": the gold is too dark* | Done or Closed work is sent back to In progress, with a note | that task |
 | `task_comment` | New comment | *Manoj on "Diwali poster": use the gold palette* | someone else comments or adds a link on a task you are assigned to or set | that task |
-| `task_mention` | You were mentioned | *Manoj mentioned you on "Diwali poster": @Sana Staff the gold is off* | someone names you with @ in a comment on a task you are on | that task |
+| `task_mention` | You were mentioned | *Manoj mentioned you on "Diwali poster": @Sana Staff the gold is off* | someone names you with @ in a comment on a task. If you were not on it, the mention adds you (*Manoj added you to "Diwali poster": …*) and it shows under Shared with you | that task |
 | `task_deleted` | Task deleted | *Manoj Manager deleted the task "Diwali poster"* | whoever set a task of yours deleted it | your tasks |
 | `task_due` | Due tomorrow | *"Diwali poster" is due tomorrow* | 09:00, an unfinished task of yours has its target date tomorrow | that task |
 

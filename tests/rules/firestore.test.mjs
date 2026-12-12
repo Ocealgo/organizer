@@ -2561,3 +2561,77 @@ describe('a manager asking an admin: a request, not an order', () => {
     await assertFails(getDoc(doc(asUser(O1), 'tasks', 'pending')))
   })
 })
+
+describe('a mention in a comment brings someone onto a task', () => {
+  const O1 = 'office_b1'   // reports to manager_1
+  const O2 = 'office_b2'   // nobody's
+  const O3 = 'office_b3'   // reports to manager_2
+  const base = {
+    title: 'Poster', date: '2026-12-07', status: 'todo', priority: 'medium',
+    assigneeUid: O1, assigneeName: O1, reporterUid: U.mgr, reporterName: U.mgr,
+    viewerUids: [O1, U.mgr], commentCount: 2, createdAt: 1,
+  }
+  const bring = (by, id, added, viewers, count = 3) =>
+    updateDoc(doc(asUser(by), 'tasks', id), { commentCount: count, addedUids: added, viewerUids: viewers, updatedAt: 5 })
+  beforeEach(() => seed(async (db) => {
+    const u = (id, extra = {}) => setDoc(doc(db, 'users', id), {
+      email: `${id}@ocealgo.test`, name: id, role: 'staff', status: 'approved', createdAt: 1, ...extra })
+    await u(O1, { managerId: U.mgr, managerName: U.mgr })
+    await u(O2)
+    await u(O3, { managerId: U.mgrPlus, managerName: U.mgrPlus })
+    await setDoc(doc(db, 'tasks', 't'), base)
+    await setDoc(doc(db, 'tasks', 'shared'), { ...base, addedUids: [O2], viewerUids: [O1, U.mgr, O2] })
+    await setDoc(doc(db, 'tasks', 'm'), {
+      ...base, assigneeUid: U.mgr, viewerUids: [U.mgr], kind: 'meeting', withUids: [], withNames: [] })
+  }))
+
+  it('a manager CAN bring in an admin or someone with no manager, and they can then read it', async () => {
+    await assertSucceeds(bring(U.mgr, 't', [U.admin, O2], [O1, U.mgr, U.admin, O2]))
+    await assertSucceeds(getDoc(doc(asUser(O2), 'tasks', 't')))
+  })
+
+  it('a manager CANNOT bring in another manager, their people, or field staff', async () => {
+    await assertFails(bring(U.mgr, 't', [U.mgrPlus], [O1, U.mgr, U.mgrPlus]))
+    await assertFails(bring(U.mgr, 't', [O3], [O1, U.mgr, O3]))
+    await assertFails(bring(U.mgr, 't', [U.rep], [O1, U.mgr, U.rep]))
+  })
+
+  it('office staff on the task CAN bring someone in', async () => {
+    await assertSucceeds(bring(O1, 't', [O3], [O1, U.mgr, O3]))
+  })
+
+  it('the comment count goes up by one, and viewers match exactly', async () => {
+    await assertFails(bring(U.mgr, 't', [O2], [O1, U.mgr, O2], 2))
+    await assertFails(bring(U.mgr, 't', [O2], [O1, U.mgr]))
+    await assertFails(bring(U.mgr, 't', [O2], [O1, U.mgr, O2, O3]))
+  })
+
+  it('at most three at once; earlier ones stay; nobody already on it', async () => {
+    await assertFails(bring(O1, 't', [O2, O3, U.admin, U.admin2], [O1, U.mgr, O2, O3, U.admin, U.admin2]))
+    await assertSucceeds(bring(O1, 'shared', [O2, O3], [O1, U.mgr, O2, O3]))
+    await assertFails(bring(O1, 'shared', [O3], [O1, U.mgr, O3]))
+    await assertFails(bring(O1, 't', [U.mgr], [O1, U.mgr]))
+  })
+
+  it('someone not on the task CANNOT bring anyone in', async () => {
+    await assertFails(bring(O3, 't', [O2], [O1, U.mgr, O2]))
+  })
+
+  it('a meeting CANNOT take anyone in', async () => {
+    await assertFails(bring(U.mgr, 'm', [O2], [U.mgr, O2]))
+  })
+
+  it('a task CANNOT be born with people added', async () => {
+    await assertFails(setDoc(doc(asUser(U.mgr), 'tasks', 'n'), { ...base, commentCount: 0, addedUids: [O2], viewerUids: [O1, U.mgr, O2] }))
+  })
+
+  it('whoever set it still edits and reassigns it, keeping those added', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 'shared'), { title: 'Poster v2', updatedAt: 6 }))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 'shared'), { viewerUids: [O1, U.mgr], updatedAt: 6 }))
+  })
+
+  it('someone added CAN comment on it, and CANNOT move it', async () => {
+    await assertSucceeds(setDoc(doc(asUser(O2), 'tasks', 'shared', 'comments', 'c1'), { text: 'On it', byUid: O2, byName: O2, at: 1 }))
+    await assertFails(updateDoc(doc(asUser(O2), 'tasks', 'shared'), { status: 'in_progress', updatedAt: 6 }))
+  })
+})
