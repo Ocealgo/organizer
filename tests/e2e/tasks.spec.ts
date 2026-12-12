@@ -819,3 +819,17 @@ test('an admin declines a request with a reason, and the manager sees why', asyn
   await page.getByTestId('task-asked').getByText(/Asked of admins/).click()
   await expect(page.getByTestId('task-asked')).toContainText('Both vans are booked')
 })
+
+test('a meeting names only the people who report to the manager — not admins, not people with no manager', async ({ page, loginAs }) => {
+  await reportsTo('rep', 'manager')
+  await loginAs('manager')
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await page.getByRole('button', { name: 'New task' }).click()
+  await page.getByTestId('task-kind').getByRole('button', { name: 'Meeting' }).click()
+  await page.getByText('Choose people').click()
+  await expect(page.getByRole('checkbox', { name: /Ravi Rep/ })).toBeVisible()
+  for (const other of [/Priya Rep/, /Sana Staff/, /Asha Admin/, /Meena Manager/]) {
+    await expect(page.getByRole('checkbox', { name: other })).toHaveCount(0)
+  }
+})

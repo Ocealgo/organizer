@@ -140,12 +140,13 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   if (!appUser) return null
 
   /**
-   * Who can be named: for a day out, the field staff this manager can see; for
-   * a meeting, anyone on their team, field or office. Naming someone shows
-   * them nothing — the meeting stays the manager's.
+   * Who can be named: only the people who report to this manager — for a day
+   * out, their field staff; for a meeting, anyone of theirs, field or office.
+   * Not people with no manager set, other managers' people, or admins.
+   * Naming someone shows them nothing — the meeting stays the manager's.
    */
   const nameable = team.approved
-    .filter(u => u.uid !== appUser.uid && canSee(appUser, u)
+    .filter(u => u.uid !== appUser.uid && u.managerId === appUser.uid
       && (kind === 'joint_field' ? isFieldStaff(u) : u.role !== 'admin' && u.role !== 'super_admin'))
     .sort((a, b) => a.name.localeCompare(b.name))
 
@@ -322,7 +323,9 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
       {meeting && (
         <div data-testid="task-meeting" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <Field label={kind === 'joint_field' ? 'Who you are out with' : `Who is there (optional) · ${withUids.length}`}
-            note={kind === 'joint_field' ? 'The rep you are accompanying.' : `Up to ${MAX_MEETING_PEOPLE}. They are named on it; it is not shown to them.`}>
+            note={nameable.length === 0
+              ? (kind === 'joint_field' ? 'No field staff report to you yet. An admin sets who reports to whom.' : 'Nobody reports to you yet. An admin sets who reports to whom.')
+              : kind === 'joint_field' ? 'One of the reps who report to you.' : `Up to ${MAX_MEETING_PEOPLE}, from the people who report to you. They are named on it; it is not shown to them.`}>
             {kind === 'joint_field' ? (
               <CustomSelect value={withUids[0] ?? ''} onChange={(uid: string) => setWithUids(uid ? [uid] : [])}
                 placeholder="Pick a rep"
