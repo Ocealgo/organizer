@@ -56,6 +56,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
   const [linkLabel, setLinkLabel] = useState('')
   const [comment, setComment] = useState('')
   const [editing, setEditing] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const [draft, setDraft] = useState({ title: '', date: '', targetDate: '', priority: 'medium' as TaskPriority, notes: '', estimate: '' })
   const [step, setStep] = useState('')
   const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
@@ -574,16 +575,22 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
         </div>
 
         {modal}
+        </fieldset>
+        {/* History: folded away until asked for. Outside the fieldset, so it
+            still opens before the day is started. */}
         <div data-testid="task-history">
-          <div style={{ marginBottom: 10 }}><Eyebrow>History</Eyebrow></div>
-          {history.map(h => (
+          <button type="button" className="oc-action" onClick={() => setShowHistory(v => !v)} aria-expanded={showHistory}
+            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', minHeight: 44, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12, color: t.text3 }}>{showHistory ? '▾' : '▸'}</span>
+            <Eyebrow>{`History · ${history.length}`}</Eyebrow>
+          </button>
+          {showHistory && history.map(h => (
             <div key={h.id} style={{ fontSize: 13, color: t.text2, padding: '6px 0', borderTop: `0.5px solid ${t.border}` }}>
               <span style={{ color: t.text }}>{h.byName}</span> {describe(h)}
               <span style={{ color: t.text3 }}> · {when(h.at)}</span>
             </div>
           ))}
         </div>
-        </fieldset>
       </div>
     </div>
   )
