@@ -40,18 +40,25 @@ interface Props {
   onCancel: () => void
   /** The saved party, id included, so the caller can carry straight on. */
   onCreated: (party: Party) => void
+  /** What is already known, for a lead from a call becoming a shop. */
+  initial?: { name?: string; phone?: string; place?: string }
+  /**
+   * Where it is being added from, for the admins' notice. From a call nobody
+   * is standing at the shop, so it is saved without a pin unless one is placed.
+   */
+  source?: 'visit' | 'call'
 }
 
-export default function QuickAddParty({ parties, coordinates, onCancel, onCreated }: Props) {
+export default function QuickAddParty({ parties, coordinates, onCancel, onCreated, initial, source = 'visit' }: Props) {
   const { appUser } = useAuth()
   const { t } = useTheme()
 
   const [type, setType] = useState<PartyType>('retailer')
   const [outletType, setOutletType] = useState<OutletType>('general')
   const [category, setCategory] = useState<PartyCategory>('General Store')
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [place, setPlace] = useState('')
+  const [name, setName] = useState(initial?.name ?? '')
+  const [phone, setPhone] = useState(initial?.phone ?? '')
+  const [place, setPlace] = useState(initial?.place ?? '')
   const [address, setAddress] = useState('')
   const [underDistributorId, setUnderDistributorId] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -179,7 +186,7 @@ export default function QuickAddParty({ parties, coordinates, onCancel, onCreate
 
       await addDoc(collection(db, 'alerts'), {
         type: 'new_party',
-        message: `${appUser.name} added ${type}: ${data.name} during a field visit`,
+        message: `${appUser.name} added ${type}: ${data.name} ${source === 'call' ? 'from a call' : 'during a field visit'}`,
         relatedId: ref.id, toRole: 'admin_group', aboutUid: appUser.uid,
         read: false, createdAt: Date.now(),
       })

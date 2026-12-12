@@ -33,6 +33,7 @@ const OWNED: { col: string; field: string; label: string }[] = [
   { col: 'outlet_visits', field: 'uid', label: 'Visits' },
   { col: 'duty_sessions', field: 'uid', label: 'Duty days' },
   { col: 'remote_contacts', field: 'uid', label: 'Phone and WhatsApp contacts' },
+  { col: 'leads', field: 'ownerUid', label: 'Leads (numbers called, not shops yet)' },
   { col: 'revisit_logs', field: 'salesPersonId', label: 'Visit logs (old app)' },
   { col: 'visit_logs', field: 'salesPersonId', label: 'Check-in logs (old app)' },
   { col: 'expense_entries', field: 'userId', label: 'Expense claims' },

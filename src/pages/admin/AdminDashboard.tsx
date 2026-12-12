@@ -1051,9 +1051,9 @@ export default function AdminDashboard() {
             {
               id: 'field_work',
               label: 'Field work',
-              desc: 'Visits, punch in and out, odometer readings, phone and WhatsApp orders, shared visits, check-ins',
+              desc: 'Visits, punch in and out, odometer readings, calls and messages, leads, shared visits, check-ins',
               collections: [
-                'outlet_visits', 'duty_sessions', 'remote_contacts',
+                'outlet_visits', 'duty_sessions', 'remote_contacts', 'leads',
                 'revisit_logs', 'visit_logs', 'visit_share_requests', 'checkins',
               ],
             },

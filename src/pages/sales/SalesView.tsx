@@ -910,7 +910,7 @@ export default function SalesView({ name }: Props) {
                     ? 'Locked — you have punched out for the day'
                     : !isOnDuty
                       ? 'Locked until you start the day'
-                      : 'Orders and conversations from a desk. Never counted as a visit'}
+                      : 'Shops and new numbers, answered or not. Never counted as a visit'}
               disabled={isOnFullLeave || dutyLoading || !isOnDuty}
               onClick={() => setScreen('contact')}
             />

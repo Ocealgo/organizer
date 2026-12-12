@@ -849,3 +849,25 @@ export async function appealed(leaveId: string, reason = 'Phone battery died'): 
     status: 'unmark_requested', unmarkReason: reason,
   })
 }
+
+/** A lead somebody already made: a number called that is not a shop yet. */
+export async function lead(
+  owner: UserKey, phone: string, name: string,
+  over: Record<string, unknown> = {},
+): Promise<void> {
+  const u = USERS[owner]
+  const db = getFirestore(admin())
+  const a = (await db.doc(`users/${u.uid}`).get()).data() as { managerId?: string }
+  await db.doc(`leads/${phone}`).set({
+    name, phone, ownerUid: u.uid, ownerName: u.name,
+    viewerUids: a?.managerId ? [u.uid, a.managerId] : [u.uid],
+    status: 'open', createdAt: testNow(), updatedAt: testNow(),
+    ...over,
+  })
+}
+
+/** Every call logged against a lead, oldest first. */
+export async function callsTo(leadId: string): Promise<Record<string, unknown>[]> {
+  const snap = await getFirestore(admin()).collection('remote_contacts').where('leadId', '==', leadId).get()
+  return snap.docs.map(d => d.data()).sort((a, b) => (a.at as number) - (b.at as number))
+}

@@ -5,7 +5,7 @@ import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import {
   AppUser, DutySession, GeoPoint, LocationIssue, LOCATION_ISSUE_LABEL, OutletVisit, LeaveRecord,
-  RemoteContact, ORDER_CHANNEL_LABEL,
+  RemoteContact, ORDER_CHANNEL_LABEL, callOutcomeText, callResultOf, isReached,
   OUTLET_TYPE_LABEL, ODOMETER_STATUS_LABEL, VISIT_OUTCOME_LABEL,
 } from '../../types'
 import { useHolidays } from '../../data/useHolidays'
@@ -537,19 +537,18 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
                             {cs.map(c => (
                               <div key={c.id} style={{ borderTop: `0.5px solid ${t.border}`, padding: '11px 0' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'baseline' }}>
-                                  <span style={{ fontSize: 14, fontWeight: 500, color: t.text }}>{c.partyName}</span>
+                                  <span style={{ fontSize: 14, fontWeight: 500, color: t.text }}>{c.partyName}{c.leadId && !c.partyId ? ' · lead' : ''}</span>
                                   <span style={{ fontSize: 12, color: t.text3, whiteSpace: 'nowrap' }}>{hhmm(c.at)}</span>
                                 </div>
                                 <div style={{ fontSize: 12, color: t.text3, marginTop: 3 }}>
                                   {ORDER_CHANNEL_LABEL[c.channel]}
-                                  {c.contactPerson ? ` · spoke to ${c.contactPerson}` : ' · nobody named'}
+                                  {c.contactPerson ? ` · spoke to ${c.contactPerson}` : isReached(callResultOf(c)) ? ' · nobody named' : ''}
                                   {c.allocationIds?.length
                                     ? ` · ${c.allocationIds.length} ${c.allocationIds.length === 1 ? 'order' : 'orders'}`
                                     : ''}
                                 </div>
                                 <div style={{ fontSize: 13, color: t.text2, marginTop: 4 }}>
-                                  {VISIT_OUTCOME_LABEL[c.outcomeCategory]}
-                                  {c.outcomeReason ? ` — ${c.outcomeReason}` : ''}
+                                  {callOutcomeText(c)}
                                 </div>
                                 {c.remarks && (
                                   <div style={{ fontSize: 13, color: t.text, marginTop: 3, lineHeight: 1.6 }}>
