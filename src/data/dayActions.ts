@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { collectionGroup, getDoc, query, where, doc, setDoc, type DocumentReference } from 'firebase/firestore'
+import { collection, collectionGroup, getDoc, query, where, doc, setDoc, type DocumentReference } from 'firebase/firestore'
+import { localDateStr } from '../utils/date'
 import { db } from '../firebase'
 import { onSnapshot } from './live'
-import type { AppUser, TaskStatus } from '../types'
+import type { AppUser, TaskStatus, TaskKind } from '../types'
+import { TASK_KIND_LABEL } from '../types'
 import { STATUS_LABEL } from './tasks'
 
 /**
@@ -23,7 +25,11 @@ export interface DayAction {
   /** Who the task is for, or whose plan it is. */
   forName?: string
   forUid?: string
+  /** A meeting or a day out with a rep, rather than an ordinary task. */
+  taskKind?: TaskKind
   action: string
+  /** The local day it happened on, YYYY-MM-DD. */
+  date: string
   from?: string
   to?: string
   note?: string
@@ -39,6 +45,11 @@ const monthName = (m: string) =>
   new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long' })
 
 export function useDayActions(uid: string | undefined, date: string) {
+  return useActionsBetween(uid, date, date)
+}
+
+/** Every action by `uid` from the start of `from` to the end of `to`, each with its day. */
+export function useActionsBetween(uid: string | undefined, from: string, to: string) {
   const [actions, setActions] = useState<DayAction[]>([])
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -48,7 +59,8 @@ export function useDayActions(uid: string | undefined, date: string) {
   useEffect(() => {
     if (!uid) return
     setLoaded(false); setError(null)
-    const { start, end } = dayBounds(date)
+    const start = dayBounds(from).start
+    const end = dayBounds(to).end
     const q = query(collectionGroup(db, 'history'),
       where('by', '==', uid), where('at', '>=', start), where('at', '<=', end))
     let alive = true
@@ -75,7 +87,8 @@ export function useDayActions(uid: string | undefined, date: string) {
           id: d.id, kind, parentId: p.id, title,
           forName: kind === 'task' ? data?.assigneeName : data?.name,
           forUid: kind === 'task' ? data?.assigneeUid : data?.uid,
-          action: h.action, from: h.from, to: h.to, note: h.note, at: h.at,
+          ...(kind === 'task' && data?.kind ? { taskKind: data.kind as TaskKind } : {}),
+          action: h.action, date: localDateStr(new Date(h.at)), from: h.from, to: h.to, note: h.note, at: h.at,
         } as DayAction
       }))
       if (!alive) return
@@ -83,7 +96,7 @@ export function useDayActions(uid: string | undefined, date: string) {
       setLoaded(true)
     }, e => { if (alive) { setError(e.message); setLoaded(true) } })
     return () => { alive = false; unsub() }
-  }, [uid, date])
+  }, [uid, from, to])
 
   return { actions, loaded, error }
 }
@@ -119,7 +132,10 @@ export function summarise(actions: DayAction[], me: Pick<AppUser, 'uid'>): DayLi
       continue
     }
     switch (a.action) {
-      case 'created': add('created', 'Created', a, quoted(a) + forWhom(a)); break
+      case 'created':
+        if (a.taskKind) add('meeting', 'Meetings and days out', a, `${TASK_KIND_LABEL[a.taskKind]}: ${quoted(a)}`)
+        else add('created', 'Created', a, quoted(a) + forWhom(a))
+        break
       case 'status': {
         const to = a.to as TaskStatus
         add(`status_${to}`, to === 'done' ? 'Marked done' : `Moved to ${STATUS_LABEL[to] ?? to}`, a, quoted(a) + forWhom(a))
@@ -134,11 +150,16 @@ export function summarise(actions: DayAction[], me: Pick<AppUser, 'uid'>): DayLi
       case 'edited': add('edited', 'Edited', a, quoted(a)); break
       case 'linked': case 'attached': add('added', 'Added links or files to', a, quoted(a)); break
       case 'unlinked': case 'detached': add('removed', 'Removed links or files from', a, quoted(a)); break
+      case 'request': {
+        const what: Record<string, string> = { accepted: 'Accepted requests', declined: 'Declined requests', withdrawn: 'Withdrew requests' }
+        if (a.to && what[a.to]) add(`request_${a.to}`, what[a.to], a, quoted(a))
+        break
+      }
     }
   }
   // Most telling first: what was finished and closed, then started, then the rest.
-  const order = ['status_done', 'closed', 'reopened', 'created', 'status_in_progress', 'status_in_review', 'status_blocked',
-    'status_todo', 'time', 'assigned', 'commented', 'checklist', 'edited', 'added', 'removed']
+  const order = ['meeting', 'status_done', 'closed', 'reopened', 'created', 'status_in_progress', 'status_in_review', 'status_blocked',
+    'status_todo', 'request_accepted', 'request_declined', 'request_withdrawn', 'time', 'assigned', 'commented', 'checklist', 'edited', 'added', 'removed']
   const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? (k.startsWith('plan_') ? order.length + 1 : order.length) : i }
   return [...lines.values()].sort((a, b) => rank(a.key) - rank(b.key))
 }
@@ -162,3 +183,19 @@ export const saveDayNote = (me: AppUser, date: string, note: string) =>
   setDoc(doc(db, 'day_notes', `${me.uid}_${date}`), {
     uid: me.uid, name: me.name, date, note: note.trim().slice(0, DAY_NOTE_MAX), updatedAt: Date.now(),
   })
+
+/**
+ * Someone's day notes between two dates, by day. Their own only (the rules
+ * let a person read the notes with their uid). Index: (uid, date).
+ */
+export function useDayNotesBetween(uid: string | undefined, from: string, to: string) {
+  const [notes, setNotes] = useState<Map<string, string>>(new Map())
+  useEffect(() => {
+    if (!uid) return
+    return onSnapshot(query(collection(db, 'day_notes'), where('uid', '==', uid),
+      where('date', '>=', from), where('date', '<=', to)),
+    s => setNotes(new Map(s.docs.map(d => [String(d.data().date), String(d.data().note ?? '')] as [string, string])
+      .filter(([, n]) => n.trim()))), () => setNotes(new Map()))
+  }, [uid, from, to])
+  return notes
+}

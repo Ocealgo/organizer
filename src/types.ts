@@ -576,7 +576,8 @@ export interface Alert {
     | 'duty_auto_closed' | 'party_pin_moved' | 'duty_not_started'
     | 'expense_unfiled' | 'expense_verified'
     | 'team_changed'
-    | 'task_assigned' | 'task_status' | 'task_comment' | 'task_mention' | 'task_due'
+    | 'task_assigned' | 'task_status' | 'task_comment' | 'task_mention' | 'task_due' | 'task_deleted'
+    | 'task_request' | 'task_request_reply'
     | 'plan_submitted' | 'plan_returned' | 'plan_approved' | 'month_submitted' | 'month_closed'
   message: string; relatedId: string; read: boolean; createdAt: number
   /** Where tapping it lands, e.g. `/?go=expenses`. Relative paths only. */
@@ -2119,7 +2120,51 @@ export interface Task {
   spentMins?: number
   /** Made by a repeating task (task_series/{seriesId}), one per day it repeats on. */
   seriesId?: string
+  /**
+   * A manager's meeting or day out with a rep, kept as a task so it can be
+   * planned, prepared for and followed up. Absent on ordinary tasks. Always
+   * the manager's own (assignee and reporter), and seen only by them and by
+   * admins: viewerUids is just the manager.
+   */
+  kind?: TaskKind
+  /** Who was there, or the one rep being accompanied. Named, not shown it. */
+  withUids?: string[]
+  withNames?: string[]
+  /** A meeting at a distributor or retailer. */
+  partyId?: string
+  partyName?: string
+  /**
+   * A follow-up made from a meeting: that meeting's task id. Only the id, so
+   * whoever the follow-up is for learns nothing about the meeting; the
+   * manager and admins, who can read it, see which one it was.
+   */
+  followUpOf?: string
+  /**
+   * A manager asking an admin (or super admin) for something: a request, not
+   * an order. Pending until that admin accepts it, when it becomes their task;
+   * or they decline it (with a reason), or the manager withdraws it. Only an
+   * accepted one shows on boards. Absent on every other task.
+   */
+  request?: TaskRequestState
+  /** Why it was declined. */
+  requestNote?: string
+  /** When it was answered or withdrawn. */
+  requestAt?: number
+  /** The day the manager hopes for. A wish, not a deadline: never overdue. */
+  neededBy?: string
 }
+
+export type TaskRequestState = 'pending' | 'accepted' | 'declined' | 'withdrawn'
+
+export type TaskKind = 'meeting' | 'joint_field'
+
+export const TASK_KIND_LABEL: Record<TaskKind, string> = {
+  meeting: 'Meeting',
+  joint_field: 'Out with a rep',
+}
+
+/** The most people one meeting can name. Mirrored in firestore.rules. */
+export const MAX_MEETING_PEOPLE = 30
 
 /** One line of a task's checklist. */
 export interface TaskCheckItem {
@@ -2219,7 +2264,7 @@ export interface TaskFile {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request'
   from?: string
   to?: string
   by: string; byName: string

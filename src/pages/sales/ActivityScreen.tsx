@@ -2,8 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react'
 import { collection, query, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
-import DayActions, { DayNoteBox, DayNoteView } from '../../components/DayActions'
-import { MANAGER_BACKDATE_DAYS } from '../../types'
+import DayActions, { DayNoteBox, DayNoteView, DayLinesView } from '../../components/DayActions'
+import { useActionsBetween, useDayNotesBetween, summarise } from '../../data/dayActions'
+import { MANAGER_BACKDATE_DAYS, MANAGER_ACTIVITY_LABEL, type ManagerActivity } from '../../types'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import {
@@ -69,6 +70,87 @@ const PAY_LABEL: Record<string, string> = {
 const CAT_LABEL: Record<string, string> = {
   bus_fare: 'Bus fare', fuel: 'Fuel', food: 'Food',
   lodging: 'Lodging', printing: 'Printing', other: 'Other',
+}
+
+/** A date with an impossible day (a month's "-31") brought back to the month's last. */
+const realDay = (d: string) => {
+  const [y, m, dd] = d.split('-').map(Number)
+  const last = new Date(y, m, 0).getDate()
+  return dd > last ? `${d.slice(0, 8)}${String(last).padStart(2, '0')}` : d
+}
+
+/**
+ * A manager's days over a week, month or range: each day's work on tasks and
+ * their note on it, newest first, days with neither left out. Opening a day
+ * shows it alone, where the note can be changed.
+ */
+function ManagerDays({ uid, from, to, onOpenDay, onOpenTask }: {
+  uid: string; from: string; to: string
+  onOpenDay: (date: string) => void
+  onOpenTask?: (taskId: string) => void
+}) {
+  const { t } = useTheme()
+  const today = localDateStr()
+  const end = realDay(to) > today ? today : realDay(to)
+  const { actions, loaded } = useActionsBetween(uid, from, end)
+  const notes = useDayNotesBetween(uid, from, end)
+  if (!loaded) return null
+  const days = [...new Set([...actions.map(a => a.date), ...notes.keys()])]
+    .filter(d => d >= from && d <= end).sort((a, b) => b.localeCompare(a))
+  return (
+    <Section label="From your tasks, and your notes">
+      <div data-testid="activity-task-days" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {days.length === 0 && (
+          <div style={{ fontSize: 13, color: t.text3 }}>Nothing done on tasks, and no notes, in this period.</div>
+        )}
+        {days.map(d => (
+          <div key={d} data-testid={`activity-task-day-${d}`}>
+            <button type="button" className="oc-action" onClick={() => onOpenDay(d)}
+              style={{ background: 'none', border: 'none', padding: '0 0 6px', font: 'inherit', fontSize: 13,
+                fontWeight: 500, color: t.text, cursor: 'pointer' }}>
+              {dayFmt(d)} ›
+            </button>
+            <DayLinesView compact onOpenTask={onOpenTask} lines={summarise(actions.filter(a => a.date === d), { uid })} />
+            {notes.get(d) && (
+              <div style={{ fontSize: 13, color: t.text2, lineHeight: 1.6, whiteSpace: 'pre-wrap', marginTop: 4 }}>
+                <span style={{ color: t.text3 }}>Note · </span>{notes.get(d)}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+/**
+ * The manager log from before meetings and days out became tasks (Dec 2026):
+ * read-only history, shown for the day it covers. Nothing when the day has none.
+ */
+function OldLogEntries({ uid, date }: { uid: string; date: string }) {
+  const { t } = useTheme()
+  const [rows, setRows] = useState<ManagerActivity[]>([])
+  useEffect(() => onSnapshot(
+    query(collection(db, 'manager_activities'), where('uid', '==', uid), where('date', '==', date)),
+    s => setRows(s.docs.map(d => ({ id: d.id, ...d.data() } as ManagerActivity)).sort((a, b) => a.createdAt - b.createdAt)),
+    () => setRows([])), [uid, date])
+  if (!rows.length) return null
+  return (
+    <Section label="Logged that day (old log, read only)">
+      <div data-testid="old-log-entries">
+        {rows.map(e => (
+          <div key={e.id} style={{ borderTop: `0.5px solid ${t.border}`, padding: '9px 0', fontSize: 14, color: t.text }}>
+            {e.title}
+            <div style={{ fontSize: 12, color: t.text3, marginTop: 2 }}>
+              {[MANAGER_ACTIVITY_LABEL[e.kind], e.withNames?.length ? e.withNames.join(', ') : null, e.partyName,
+                e.minutes ? `${e.minutes} min` : null].filter(Boolean).join(' · ')}
+            </div>
+            {e.notes && <div style={{ fontSize: 12, color: t.text2, marginTop: 4, lineHeight: 1.55 }}>{e.notes}</div>}
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
 }
 
 /** Whole days from `date` to today. */
@@ -294,6 +376,7 @@ export default function ActivityScreen({ onBack, onViewAllocation, onViewPayment
             <Section label={`From your tasks · ${selectedDate === localDateStr() ? 'today' : dayFmt(selectedDate)}`}>
               <DayActions date={selectedDate} onOpenTask={onOpenTask} />
             </Section>
+            <OldLogEntries uid={appUser.uid} date={selectedDate} />
             <Section label="Additional note on the day (optional)">
               {daysAgo(selectedDate) <= MANAGER_BACKDATE_DAYS
                 ? <DayNoteBox date={selectedDate} />
@@ -301,12 +384,13 @@ export default function ActivityScreen({ onBack, onViewAllocation, onViewPayment
             </Section>
           </>
         ) : (
-          <div data-testid="activity-tasks-hint" style={{ fontSize: 13, color: t.text3 }}>
-            Pick A day to see that day's work on tasks and your note on it.
-          </div>
+          <ManagerDays uid={appUser.uid} from={rangeStart} to={rangeEnd} onOpenTask={onOpenTask}
+            onOpenDay={d => { setSelectedDate(d); setTimeFilter('day') }} />
         ))}
 
-        {sortedDays.length === 0 ? (
+        {/* A manager's task days above have their own empty line; this one is
+            only for the field work below, so it is not shown to them. */}
+        {sortedDays.length === 0 ? (appUser?.role === 'sales_manager' ? null :
           <EmptyState
             title="Nothing in this period"
             body="Pick another day or a wider range. Visits, orders, payments and expenses all show up here."

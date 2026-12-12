@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasks, useOpenTasks, useRecentlyFinished, RECENT_DAYS, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask, checklistProgress, timeLabel, overEstimate, taskCode, matchesSearch } from '../../data/tasks'
+import { useTasks, useOpenTasks, useRecentlyFinished, RECENT_DAYS, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask, checklistProgress, timeLabel, overEstimate, taskCode, matchesSearch, kindLabel, useRequests, REQUEST_LABEL } from '../../data/tasks'
 import { useActiveSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import TaskBoard from './TaskBoard'
@@ -14,7 +14,7 @@ import ScopePicker from '../../components/ScopePicker'
 import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
 import ClosedView from './ClosedView'
 import type { Task, TaskStatus } from '../../types'
-import { PageHeader, EmptyState, GhostButton, ChipGroup, Field, Note, inputStyle } from '../../components/ui'
+import { PageHeader, EmptyState, GhostButton, ChipGroup, Field, Note, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import DayPicker from '../../components/DayPicker'
 import WeekPicker from '../../components/WeekPicker'
@@ -134,6 +134,9 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
     .map(x => [x.id, x] as const)).values()], [openTasks, recent, search])
   const series = useActiveSeries(appUser)
   const [showSeries, setShowSeries] = useState(false)
+  // Requests: an admin's are the ones waiting on them; a manager's, all they asked.
+  const requests = useRequests(appUser)
+  const [showAsked, setShowAsked] = useState(false)
   const { modal, showConfirm } = useConfirm()
 
   /** The people the scope covers who can have tasks, for the Person filter. */
@@ -178,7 +181,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   if (!appUser) return null
   // A task opened from a list elsewhere (My activity) goes back there, not to
   // a board the person never saw.
-  if (openId) return <TaskDetail id={openId} team={team}
+  if (openId) return <TaskDetail key={openId} id={openId} team={team} onOpenTask={setOpenId}
     onBack={() => { if (backToCaller && openId === initialTaskId) onBack(); else setOpenId(undefined) }} />
 
   const focusName = who !== 'all' ? team.byUid.get(who)?.name : undefined
@@ -206,6 +209,8 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
         <span style={{ display: 'block', fontSize: 12, color: overdue(x) || (!isFinished(x) && overEstimate(x)) ? t.warn : t.text3, marginTop: 2 }}>
           {[
             `#${taskCode(x.id)}`,
+            kindLabel(x),
+            x.followUpOf && x.reporterUid === appUser.uid ? 'follow-up' : '',
             scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
             x.targetDate && !isFinished(x) && !overdue(x) ? `target ${dayLabel(x.targetDate, today)}` : '',
@@ -299,6 +304,9 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
             onDone={() => setAdding(false)} />
         )}
 
+        {/* While a task is being made, only the form: the board comes back on Add or Close. */}
+        {!(adding && !locked) && (<>
+
         {/* A period only means something for the Closed view: what got done when. */}
         {view === 'closed' && (
         <div data-testid="task-period" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -338,6 +346,49 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
             </div>
           )}
         </div>
+
+        {/* Requests waiting on this admin: not on the board until accepted. */}
+        {view !== 'closed' && appUser && isAdminRole(appUser) && requests.length > 0 && (
+          <div data-testid="task-requests" style={{ border: `1px solid ${t.border2}`, borderRadius: 10, padding: '12px 16px' }}>
+            <Eyebrow>{`Requests for you · ${requests.length}`}</Eyebrow>
+            {requests.map(x => (
+              <button key={x.id} type="button" className="oc-row" onClick={() => setOpenId(x.id)}
+                style={{ display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 'none',
+                  borderTop: `0.5px solid ${t.border}`, padding: '10px 0', cursor: 'pointer', marginTop: 8 }}>
+                <span style={{ display: 'block', fontSize: 14, color: t.text }}>{x.title}</span>
+                <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                  {[`from ${x.reporterName}`, x.neededBy ? `hoped for by ${dayLabel(x.neededBy, today)}` : '', 'accept or decline'].filter(Boolean).join(' · ')}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* What this manager asked of admins, in every state. */}
+        {view !== 'closed' && appUser?.role === 'sales_manager' && requests.length > 0 && (
+          <div data-testid="task-asked">
+            <button type="button" className="oc-action" onClick={() => setShowAsked(v => !v)} aria-expanded={showAsked}
+              style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, color: t.text2, cursor: 'pointer', minHeight: 44 }}>
+              {showAsked ? '▾' : '▸'} Asked of admins · {requests.filter(x => x.request === 'pending').length} waiting
+            </button>
+            {showAsked && requests.map(x => (
+              <button key={x.id} type="button" className="oc-row" onClick={() => setOpenId(x.id)}
+                style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%', textAlign: 'left', background: 'none',
+                  border: 'none', borderTop: `0.5px solid ${t.border}`, padding: '9px 0', cursor: 'pointer' }}>
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 14, color: t.text }}>{x.title}</span>
+                  <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+                    {[`to ${x.assigneeName}`, x.request === 'accepted' ? label(x.status) : '',
+                      x.request === 'declined' && x.requestNote ? `“${x.requestNote}”` : ''].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+                <span style={{ fontSize: 13, whiteSpace: 'nowrap', color: x.request === 'declined' ? t.warn : t.text2 }}>
+                  {REQUEST_LABEL[x.request!]}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {view !== 'closed' && (
           <input data-testid="task-search" type="search" value={search} onChange={e => setSearch(e.target.value)}
@@ -431,6 +482,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
             ))}
           </div>
         )}
+        </>)}
         {modal}
       </div>
     </div>

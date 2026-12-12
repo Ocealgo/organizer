@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField } from 'firebase/firestore'
+import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField, deleteDoc } from 'firebase/firestore'
 import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../firebase'
 import { onSnapshot } from './live'
 import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
-import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem } from '../types'
+import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem, TaskKind } from '../types'
+import { TASK_KIND_LABEL, MAX_MEETING_PEOPLE } from '../types'
 import { localDateStr } from '../utils/date'
 
 /**
@@ -55,7 +56,11 @@ export function statusLabelFor(_viewer: { role: AppUser['role'] } | null | undef
 export const dueOf = (t: Pick<Task, 'date' | 'targetDate'>) => t.targetDate || t.date
 
 /** Not finished, and its due day has gone. */
-export const isOverdue = (t: Task, today: string) => !isFinished(t) && dueOf(t) < today
+// A request's day is a wish, never a deadline: it is not overdue.
+export const isOverdue = (t: Task, today: string) => !t.request && !isFinished(t) && dueOf(t) < today
+
+/** On boards and lists: every task but a request nobody has accepted (pending, declined, withdrawn). */
+export const isLive = (t: Pick<Task, 'request'>) => !t.request || t.request === 'accepted'
 
 /** Where a task came from, for the Closed view. */
 export type TaskSource = 'assigned' | 'self' | 'plan' | 'logged'
@@ -125,6 +130,16 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   /** For a repeating task's first day: a fixed id, so the nightly run cannot make it twice. */
   id?: string
   seriesId?: string
+  /** A meeting or a day out with a rep: the manager's own, seen by them and admins only. */
+  kind?: TaskKind
+  withPeople?: { uid: string; name: string }[]
+  party?: { id: string; name: string }
+  /** Already happened: made straight as done. */
+  done?: boolean
+  /** A follow-up from this meeting. */
+  followUpOf?: Pick<Task, 'id' | 'title'>
+  /** Asking an admin: a pending request, with the day hoped for. */
+  ask?: { neededBy?: string }
 }): Promise<string> {
   const ref = f.id ? doc(db, 'tasks', f.id) : doc(collection(db, 'tasks'))
   const now = Date.now()
@@ -137,14 +152,28 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
     ...(checklist.length ? { checklist } : {}),
     ...(f.estimateMins && f.estimateMins > 0 ? { estimateMins: Math.min(MAX_ESTIMATE_MINS, Math.round(f.estimateMins)) } : {}),
     ...(f.seriesId ? { seriesId: f.seriesId } : {}),
+    ...(f.kind ? {
+      kind: f.kind,
+      withUids: (f.withPeople ?? []).map(p => p.uid).slice(0, MAX_MEETING_PEOPLE),
+      withNames: (f.withPeople ?? []).map(p => p.name).slice(0, MAX_MEETING_PEOPLE),
+      ...(f.party ? { partyId: f.party.id, partyName: f.party.name } : {}),
+    } : {}),
+    // Only the id: the person a follow-up is for does not learn the meeting's name.
+    ...(f.followUpOf?.id ? { followUpOf: f.followUpOf.id } : {}),
+    ...(f.done ? { status: 'done' as const, completedAt: now } : {}),
+    ...(f.ask ? { request: 'pending' as const, ...(f.ask.neededBy ? { neededBy: f.ask.neededBy } : {}) } : {}),
     assigneeUid: assignee.uid, assigneeName: assignee.name,
     reporterUid: by.uid, reporterName: by.name,
-    viewerUids: viewersFor(assignee, by.uid),
+    // A meeting is the manager's alone: not their own manager's to see.
+    viewerUids: f.kind ? [by.uid] : viewersFor(assignee, by.uid),
     commentCount: 0, createdAt: now,
   }
   batch.set(ref, task)
   historyLine(batch, ref.id, { action: 'created', to: assignee.name, by: by.uid, byName: by.name, at: now })
-  if (assignee.uid !== by.uid) {
+  if (f.ask) {
+    const when = f.ask.neededBy ? `, hoped for by ${f.ask.neededBy}` : ''
+    alertTo(batch, assignee.uid, 'task_request', `${by.name} asks: ${task.title}${when}. Accept or decline it.`, ref.id)
+  } else if (assignee.uid !== by.uid) {
     const withFiles = f.files ? ` · ${f.files} file${f.files === 1 ? '' : 's'}` : ''
     alertTo(batch, assignee.uid, 'task_assigned', `${by.name} gave you a task for ${f.date}: ${task.title}${withFiles}`, ref.id)
   }
@@ -416,7 +445,7 @@ export function useTasks(viewer: AppUser | null | undefined, from: string, to: s
       ? query(base, where('date', '>=', from), where('date', '<=', to))
       : query(base, where('viewerUids', 'array-contains', viewer.uid), where('date', '>=', from), where('date', '<=', to))
     return onSnapshot(q, snap => {
-      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)))
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(isLive))
       setLoaded(true)
     })
   }, [viewer?.uid, admin, from, to])
@@ -452,7 +481,7 @@ export function useOpenTasks(viewer: AppUser | null | undefined) {
       ? query(base, where('status', 'in', OPEN_STATUSES))
       : query(base, where('viewerUids', 'array-contains', viewer.uid), where('status', 'in', OPEN_STATUSES))
     return onSnapshot(q, snap => {
-      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)))
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(isLive))
       setLoaded(true)
     })
   }, [viewer?.uid, admin])
@@ -481,7 +510,7 @@ export function useTasksWithStatus(viewer: AppUser | null | undefined, status: T
       ? query(base, where('status', '==', status))
       : query(base, where('viewerUids', 'array-contains', viewer.uid), where('status', '==', status))
     return onSnapshot(q, snap => {
-      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)))
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(isLive))
       setLoaded(true)
     })
   }, [viewer?.uid, admin, status])
@@ -502,9 +531,10 @@ export function taskCode(id = ''): string {
 }
 
 /** Whether a task matches what was typed in the search box: its name or its code. */
-export function matchesSearch(x: { id?: string; title: string }, q: string): boolean {
+export function matchesSearch(x: { id?: string; title: string; withNames?: string[] }, q: string): boolean {
   const s = q.trim().toLowerCase().replace(/^#/, '')
   return !s || x.title.toLowerCase().includes(s) || taskCode(x.id).toLowerCase().startsWith(s)
+    || (x.withNames ?? []).some(n => n.toLowerCase().includes(s))
 }
 
 export const RECENT_DAYS = 14
@@ -528,7 +558,7 @@ export function useRecentlyFinished(viewer: AppUser | null | undefined, since: s
       ? query(base, where('completedAt', '>=', start))
       : query(base, where('viewerUids', 'array-contains', viewer.uid), where('completedAt', '>=', start))
     return onSnapshot(q, snap => {
-      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => isFinished(x)))
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => isLive(x) && isFinished(x)))
       setLoaded(true)
     })
   }, [viewer?.uid, admin, since])
@@ -555,7 +585,7 @@ export function useClosedTasks(viewer: AppUser | null | undefined, from: string,
           where('closedAt', '>=', start), where('closedAt', '<=', end), orderBy('closedAt'))
     return onSnapshot(q, snap => {
       // closedAt is cleared on reopen, so anything here is closed now.
-      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => x.status === 'closed'))
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(x => isLive(x) && x.status === 'closed'))
       setLoaded(true)
     })
   }, [viewer?.uid, admin, from, to])
@@ -570,7 +600,8 @@ export function useClosedTasks(viewer: AppUser | null | undefined, from: string,
  */
 export async function refreshTaskViewers(person: Pick<AppUser, 'uid' | 'managerId'>) {
   const snap = await getDocs(query(collection(db, 'tasks'), where('assigneeUid', '==', person.uid)))
-  const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Task))
+  // A meeting stays the manager's alone whoever manages them.
+  const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).filter(t => !t.kind)
   for (let i = 0; i < docs.length; i += 400) {
     const batch = writeBatch(db)
     docs.slice(i, i + 400).forEach(t =>
@@ -686,6 +717,16 @@ function safeName(name: string): string {
  * `notify` is off when the files come with a new task, whose own alert already
  * says how many there are.
  */
+/** Why an upload failed, in words a person can act on, with the code for whoever looks into it. */
+function uploadProblem(e: unknown): string {
+  const code = String((e as { code?: string })?.code ?? '')
+  if (code === 'storage/unauthorized') return 'not allowed — the task may have changed hands, or the files list is full'
+  if (code === 'storage/canceled') return 'cancelled'
+  if (code === 'storage/retry-limit-exceeded' || !navigator.onLine) return 'the connection dropped'
+  if (code === 'storage/quota-exceeded') return 'storage is full'
+  return code ? `storage said ${code.replace('storage/', '')}` : 'unknown error'
+}
+
 export async function attachFiles(
   by: AppUser,
   t: Pick<Task, 'id' | 'title' | 'assigneeUid' | 'reporterUid'>,
@@ -707,7 +748,7 @@ export async function attachFiles(
       } })
     } catch (e) {
       console.error('[tasks] upload failed', file.name, e)
-      failed.push(file.name)
+      failed.push(`${file.name} (${uploadProblem(e)})`)
     }
   }
   if (done.length) {
@@ -753,4 +794,129 @@ export function useTaskFiles(taskId: string) {
       .catch(() => { /* gone, or not ours to read: the row stays without a link */ }))
   }), [taskId])
   return files
+}
+
+/** "Meeting · with Ravi, Priya · at Sri Traders", or '' for an ordinary task. */
+export function kindLabel(t: Pick<Task, 'kind' | 'withNames' | 'partyName'>): string {
+  if (!t.kind) return ''
+  const names = t.withNames ?? []
+  const firsts = names.map(n => n.split(' ')[0])
+  return [
+    TASK_KIND_LABEL[t.kind],
+    firsts.length ? `with ${firsts.length > 3 ? `${firsts.slice(0, 3).join(', ')} +${firsts.length - 3}` : firsts.join(', ')}` : '',
+    t.partyName ? `at ${t.partyName}` : '',
+  ].filter(Boolean).join(' · ')
+}
+
+/**
+ * The follow-ups made from a meeting. A manager asks for the ones they can
+ * see (they set every one, so they are a viewer); an admin asks for all.
+ * Index: (followUpOf, viewerUids CONTAINS).
+ */
+export function useFollowUps(viewer: AppUser | null | undefined, meetingId: string | undefined) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  useEffect(() => {
+    if (!viewer || !meetingId) return
+    const base = collection(db, 'tasks')
+    const q = isAdminRole(viewer)
+      ? query(base, where('followUpOf', '==', meetingId))
+      : query(base, where('followUpOf', '==', meetingId), where('viewerUids', 'array-contains', viewer.uid))
+    return onSnapshot(q, s => setTasks(s.docs.map(d => ({ id: d.id, ...d.data() } as Task))
+      .sort((a, b) => a.createdAt - b.createdAt)), () => setTasks([]))
+  }, [viewer, meetingId])
+  return tasks
+}
+
+/** Every manager's meetings and days out between two dates, for an admin. Index: (kind, date). */
+export function useMeetingTasks(enabled: boolean, from: string, to: string) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  useEffect(() => {
+    if (!enabled) { setTasks([]); return }
+    return onSnapshot(query(collection(db, 'tasks'), where('kind', 'in', ['meeting', 'joint_field']),
+      where('date', '>=', from), where('date', '<=', to)),
+    s => setTasks(s.docs.map(d => ({ id: d.id, ...d.data() } as Task))), () => setTasks([]))
+  }, [enabled, from, to])
+  return tasks
+}
+
+/** Whether this person may delete the task: whoever set it, until it is closed (never a request: it is withdrawn); an admin, always. */
+export const mayDelete = (viewer: AppUser, t: Pick<Task, 'reporterUid' | 'status' | 'request'>) =>
+  isAdminRole(viewer) || (t.reporterUid === viewer.uid && t.status !== 'closed' && !t.request)
+
+/**
+ * Delete a task for good. Its files go first, from Storage and from the list,
+ * while the task still exists for the rules to check against; then the task.
+ * Comments, links and history stay behind unread — every read of them goes
+ * through the task. The person it was for is told, unless that is you.
+ */
+export async function deleteTask(by: AppUser, t: Task) {
+  const files = await getDocs(collection(db, 'tasks', t.id!, 'files'))
+  for (const f of files.docs) {
+    await deleteObject(storageRef(storage, String(f.data().path))).catch(() => {})
+    await deleteDoc(f.ref).catch(() => {})
+  }
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'tasks', t.id!))
+  if (t.assigneeUid !== by.uid) {
+    batch.set(doc(collection(db, 'alerts')), {
+      type: 'task_deleted', message: `${by.name} deleted the task “${t.title}”`, relatedId: t.id,
+      toUid: t.assigneeUid, url: '/?go=tasks', read: false, createdAt: Date.now(),
+    })
+  }
+  await batch.commit()
+}
+
+/** The admins and super admins a manager may ask. */
+export function askableAdmins(viewer: AppUser | null | undefined, people: AppUser[]): AppUser[] {
+  if (viewer?.role !== 'sales_manager') return []
+  return people.filter(u => u.status === 'approved' && (u.role === 'admin' || u.role === 'super_admin'))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export const REQUEST_NOTE_MAX = 500
+
+/** The admin asked accepts (it becomes their task) or declines (with a reason). The manager is told. */
+export async function answerRequest(by: AppUser, t: Task, answer: 'accepted' | 'declined', note?: string) {
+  const now = Date.now()
+  const batch = writeBatch(db)
+  const reason = (note ?? '').trim().slice(0, REQUEST_NOTE_MAX)
+  batch.update(doc(db, 'tasks', t.id!), {
+    request: answer, requestAt: now, updatedAt: now, ...(answer === 'declined' ? { requestNote: reason } : {}),
+  })
+  historyLine(batch, t.id!, { action: 'request', to: answer, ...(reason ? { from: reason } : {}), by: by.uid, byName: by.name, at: now })
+  alertTo(batch, t.reporterUid, 'task_request_reply', answer === 'accepted'
+    ? `${by.name} accepted your request: ${t.title}`
+    : `${by.name} declined your request: ${t.title} — ${reason}`, t.id!)
+  await batch.commit()
+}
+
+/** The manager takes back a request nobody has answered yet. The admin is told. */
+export async function withdrawRequest(by: AppUser, t: Task) {
+  const now = Date.now()
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'tasks', t.id!), { request: 'withdrawn', requestAt: now, updatedAt: now })
+  historyLine(batch, t.id!, { action: 'request', to: 'withdrawn', by: by.uid, byName: by.name, at: now })
+  alertTo(batch, t.assigneeUid, 'task_request', `${by.name} withdrew the request: ${t.title}`, t.id!)
+  await batch.commit()
+}
+
+/**
+ * Requests: for an admin, the ones waiting on them; for a manager, every one
+ * they made, in any state. Index: (viewerUids CONTAINS, request).
+ */
+export function useRequests(viewer: AppUser | null | undefined) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  useEffect(() => {
+    if (!viewer || !(viewer.role === 'sales_manager' || isAdminRole(viewer))) { setTasks([]); return }
+    const q = query(collection(db, 'tasks'), where('viewerUids', 'array-contains', viewer.uid),
+      where('request', 'in', ['pending', 'accepted', 'declined', 'withdrawn']))
+    return onSnapshot(q, s => setTasks(s.docs.map(d => ({ id: d.id, ...d.data() } as Task))
+      .filter(x => isAdminRole(viewer) ? x.assigneeUid === viewer.uid && x.request === 'pending' : x.reporterUid === viewer.uid)
+      .sort((a, b) => b.createdAt - a.createdAt)), () => setTasks([]))
+  }, [viewer])
+  return tasks
+}
+
+export const REQUEST_LABEL: Record<NonNullable<Task['request']>, string> = {
+  pending: 'Waiting for an answer', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn',
 }

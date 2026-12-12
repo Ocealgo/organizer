@@ -17,7 +17,7 @@ import LeaveHistory from './LeaveHistory'
 import EodExpenses from '../../components/EodExpenses'
 import {
   Party, DailyVisitLog, LeaveRecord, Holiday, SalesTarget,
-  WorkPlan, SalesRoute, workPlanId, ManagerActivity, MANAGER_ACTIVITY_LABEL,
+  WorkPlan, SalesRoute, workPlanId,
   salesTargetId, packetsOrdered, packetsOrderedOn, dailyTargetFor, productDailyTargets,
   ExpenseReport,
 } from '../../types'
@@ -31,7 +31,6 @@ import DutyScreen from './DutyScreen'
 import OutletVisitScreen from './OutletVisitScreen'
 import RemoteContactScreen from './RemoteContactScreen'
 import OpportunitiesScreen from '../reports/OpportunitiesScreen'
-import ManagerLog from '../planner/ManagerLog'
 import TasksTab from '../tasks/TasksTab'
 import { useOpenTasks, isOverdue } from '../../data/tasks'
 
@@ -40,7 +39,7 @@ interface Props { name: string }
 const todayStr = () => localDateStr()
 const currentMonth = () => localMonthStr()
 
-type SubScreen = 'home' | 'duty' | 'outlet' | 'contact' | 'opportunities' | 'visits' | 'parties' | 'stock' | 'expenses' | 'credits' | 'allocations' | 'history' | 'leaves' | 'managerLog' | 'tasks'
+type SubScreen = 'home' | 'duty' | 'outlet' | 'contact' | 'opportunities' | 'visits' | 'parties' | 'stock' | 'expenses' | 'credits' | 'allocations' | 'history' | 'leaves' | 'tasks'
 
 export default function SalesView({ name }: Props) {
   const { appUser } = useAuth()
@@ -131,8 +130,6 @@ export default function SalesView({ name }: Props) {
   const [halfDayResumeAt, setHalfDayResumeAt] = useState('13:00')
   /** Ticks every minute so a time-based block lifts without a reload. */
   const [now, setNow] = useState(localTimeStr())
-  /** Meetings a manager put this person in today. Read-only from here. */
-  const [myMeetings, setMyMeetings] = useState<ManagerActivity[]>([])
   const { modal: leaveModal, showConfirm: showLeaveConfirm } = useConfirm()
   // Spec §2.3 — the outlet list stays locked until the day is punched in.
   //
@@ -159,30 +156,6 @@ export default function SalesView({ name }: Props) {
     return () => clearInterval(id)
   }, [])
 
-  /**
-   * Meetings somebody put this person in today.
-   *
-   * A rep who spent the morning in a team review has less of the day left for
-   * shops, and nothing anywhere said so — their visit count simply read low
-   * with no explanation. This is the explanation, on their own screen, without
-   * them having to type it.
-   *
-   * `array-contains` on withUids is not only the filter but the reason the read
-   * is allowed at all: it is what lets the rules verify the membership check
-   * for every document the query could return.
-   */
-  useEffect(() => {
-    if (!appUser) return
-    const q = query(
-      collection(db, 'manager_activities'),
-      where('withUids', 'array-contains', appUser.uid),
-      where('date', '==', todayStr()),
-    )
-    return onSnapshot(q,
-      s => setMyMeetings(s.docs.map(d => ({ id: d.id, ...d.data() } as ManagerActivity))),
-      () => setMyMeetings([]),
-    )
-  }, [appUser])
 
   useEffect(() => onSnapshot(doc(db, 'config', 'settings'), snap => {
     const at = (snap.data() as any)?.attendance?.halfDayResumeAt
@@ -541,11 +514,6 @@ export default function SalesView({ name }: Props) {
   if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} onBack={() => setScreen('home')} />
   if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen} backToCaller
     onBack={() => { setScreen(taskToOpen ? 'history' : 'home'); setTaskToOpen(undefined) }} />
-  // A sales manager working a field day logs their meetings and desk time on
-  // the same screen they punch in on. A rep never reaches it — the row that
-  // leads here is theirs only.
-  if (screen === 'managerLog') return <ManagerLog onBack={() => setScreen('home')} />
-
   // Online Sales — not built yet
   if (isOnline) return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, padding: '30px 20px' }}>
@@ -871,43 +839,6 @@ export default function SalesView({ name }: Props) {
           </div>
         )}
 
-        {/* Time somebody else put in this person's day.
-            Read-only: a rep did not arrange it and cannot change it, and a card
-            they can edit would invite them to explain away a thin day. It is
-            here so a low visit count has its reason on the same screen. */}
-        {myMeetings.length > 0 && (
-          <div>
-            <div style={{ marginBottom: 12 }}><Eyebrow>Also today</Eyebrow></div>
-            <div style={{ background: t.tint, borderRadius: 6, padding: 16 }}>
-              {myMeetings
-                .sort((a, b) => a.createdAt - b.createdAt)
-                .map((m, i) => (
-                  <div key={m.id} style={{
-                    paddingTop: i === 0 ? 0 : 11,
-                    marginTop: i === 0 ? 0 : 11,
-                    borderTop: i === 0 ? 'none' : `0.5px solid ${t.border}`,
-                  }}>
-                    <div style={{ fontSize: 14, color: t.text }}>{m.title}</div>
-                    <div style={{ fontSize: 12, color: t.text3, marginTop: 3, lineHeight: 1.6 }}>
-                      {[
-                        MANAGER_ACTIVITY_LABEL[m.kind],
-                        `with ${m.name}`,
-                        m.minutes ? `${m.minutes} min` : null,
-                      ].filter(Boolean).join(' · ')}
-                    </div>
-                    {m.notes && (
-                      <div style={{ fontSize: 12, color: t.text2, marginTop: 4, lineHeight: 1.55 }}>
-                        {m.notes}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              <div style={{ fontSize: 12, color: t.text3, marginTop: 12, lineHeight: 1.6 }}>
-                Recorded by your manager. It counts as your day — you do not need to log it.
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Today's work */}
         <div>
@@ -983,16 +914,6 @@ export default function SalesView({ name }: Props) {
               disabled={isOnFullLeave || dutyLoading || !isOnDuty}
               onClick={() => setScreen('contact')}
             />
-            {/* A manager's meetings and days out with a rep (their task work
-                and day note are in My activity). Not gated on a duty session, so a
-                day that got away can still be logged. A rep never sees it. */}
-            {appUser?.role === 'sales_manager' && (
-              <ListRow
-                title="What I did"
-                desc="Meetings and days out with a rep — today, or a recent day you missed"
-                onClick={() => setScreen('managerLog')}
-              />
-            )}
             {/* A manager's own tasks: they hold work of their own, team or no
                 team. Opens on the board of their own work, New task at the top. */}
             {holdsTasks && (() => {

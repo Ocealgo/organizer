@@ -57,7 +57,7 @@ import PlanReview from "../plans/PlanReview";
 import OfficeMonitor from "../reports/OfficeMonitor";
 import OfficeReport from "../reports/OfficeReport";
 import { usePendingPlans } from "../../data/plans";
-import { useTasks, useTasksWithStatus, useOpenTasks, isFinished, isOverdue } from "../../data/tasks";
+import { useTasks, useTasksWithStatus, useOpenTasks, isFinished, isOverdue, useMeetingTasks, useRequests } from "../../data/tasks";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -287,6 +287,17 @@ export default function AdminDashboard() {
    * for only by the people it is drawn for, it is a query the rules can prove.
    */
   const seesManagerLogs = isAdminRole(appUser);
+  // Requests managers made of this admin, waiting for an answer.
+  const requestsForMe = useRequests(seesManagerLogs ? appUser : null);
+  // Meetings and days out with a rep are tasks now; today's read like log entries.
+  const meetingTasksToday = useMeetingTasks(seesManagerLogs, localDateStr(), localDateStr());
+  const logsToday = useMemo(() => [
+    ...managerLogsToday,
+    ...meetingTasksToday.map((x) => ({
+      id: `task_${x.id}`, name: x.assigneeName, title: x.title, kind: x.kind,
+      withNames: x.withNames, partyName: x.partyName, minutes: x.spentMins, createdAt: x.createdAt,
+    })),
+  ], [managerLogsToday, meetingTasksToday]);
   useEffect(() => {
     if (!seesManagerLogs) { setManagerLogsToday([]); return; }
     return onSnapshot(
@@ -1621,8 +1632,9 @@ export default function AdminDashboard() {
           : `${myOpenTasks} open today`,
         overdueMine + (hasOfficeTeam ? overdueTeam : 0) > 0
           ? `${overdueMine + (hasOfficeTeam ? overdueTeam : 0)} overdue` : "",
+        requestsForMe.length > 0 ? `${requestsForMe.length} request${requestsForMe.length === 1 ? "" : "s"} to answer` : "",
       ].filter(Boolean).join(" · "),
-      warn: overdueMine + (hasOfficeTeam ? overdueTeam : 0) > 0,
+      warn: overdueMine + (hasOfficeTeam ? overdueTeam : 0) > 0 || requestsForMe.length > 0,
     },
     // Done work on their team, waiting for them to close. A count, not a
     // notification per task: Done already counts as finished everywhere.
@@ -1667,7 +1679,7 @@ export default function AdminDashboard() {
           group: "team" as ModuleGroup,
           desc: "What your managers logged, day by day",
           screen: "managerLog" as SubScreen,
-          value: managerLogsToday.length > 0 ? `${managerLogsToday.length} logged today` : "Nothing logged today",
+          value: logsToday.length > 0 ? `${logsToday.length} logged today` : "Nothing logged today",
         }]
       : []),
     // Job titles are an admin's to define, like Settings below: no
@@ -2016,7 +2028,7 @@ export default function AdminDashboard() {
                 Admins only. A manager reads their own back from their day
                 screen; this is the other side of it, and reps have no business
                 here at all. */}
-            {isAdminRole(appUser) && managerLogsToday.length > 0 && (
+            {isAdminRole(appUser) && logsToday.length > 0 && (
               <div>
                 <div style={{
                   fontSize: 11, letterSpacing: "0.09em", textTransform: "uppercase",
@@ -2025,7 +2037,7 @@ export default function AdminDashboard() {
                   Logs today
                 </div>
                 <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-                  {managerLogsToday
+                  {logsToday
                     .slice()
                     .sort((a: any, b: any) =>
                       String(a.name).localeCompare(String(b.name)) || a.createdAt - b.createdAt)

@@ -1494,8 +1494,9 @@ describe('manager log change history', () => {
     ...over,
   })
 
-  it('a manager CAN write a line about their own log', async () => {
-    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'manager_activity_audit', 'a1'), line()))
+  // The log is read-only history since Dec 2026, so no new lines are written.
+  it('a manager CANNOT write a line about their own log any more', async () => {
+    await assertFails(setDoc(doc(asUser(U.mgr), 'manager_activity_audit', 'a1'), line()))
   })
 
   it('a manager CANNOT write a line about another manager’s log', async () => {
@@ -1513,8 +1514,8 @@ describe('manager log change history', () => {
       line({ uid: U.rep, by: U.rep })))
   })
 
-  it('an admin CAN write a line about a manager’s log', async () => {
-    await assertSucceeds(setDoc(doc(asUser(U.admin), 'manager_activity_audit', 'a1'),
+  it('an admin CANNOT write a line about a manager’s log any more', async () => {
+    await assertFails(setDoc(doc(asUser(U.admin), 'manager_activity_audit', 'a1'),
       line({ by: U.admin, byName: 'admin_1', action: 'deleted' })))
   })
 
@@ -2342,26 +2343,221 @@ describe('task ownership and links', () => {
   })
 })
 
-describe('manager log: no new desk days', () => {
+describe('manager log: read-only history', () => {
   const entry = (kind, over = {}) => ({
-    uid: U.mgr, name: 'Manoj', date: '2026-12-07', kind, title: 'x', withUids: [], createdAt: 1, ...over,
+    uid: U.mgr, name: 'Manoj', date: '2026-12-07', kind, title: 'x', withUids: [U.rep], createdAt: 1, ...over,
+  })
+  beforeEach(() => seed((db) => setDoc(doc(db, 'manager_activities', 'm1'), entry('meeting'))))
+
+  it('nobody CAN add, edit or delete an entry any more, admins included', async () => {
+    await assertFails(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a1'), entry('meeting')))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'manager_activities', 'm1'), { title: 'y', updatedAt: 2 }))
+    await assertFails(deleteDoc(doc(asUser(U.mgr), 'manager_activities', 'm1')))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'manager_activities', 'm1'), { title: 'y' }))
+    await assertFails(setDoc(doc(asUser(U.mgr), 'manager_activity_audit', 'x'), { by: U.mgr, uid: U.mgr, date: '2026-12-07', at: 1 }))
   })
 
-  it('a manager CAN log a meeting or a day out with a rep, and CANNOT log a desk day', async () => {
-    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a1'), entry('meeting')))
-    await assertSucceeds(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a2'), entry('joint_field', { withUids: [U.rep] })))
-    await assertFails(setDoc(doc(asUser(U.mgr), 'manager_activities', 'a3'), entry('office')))
+  it('the manager and admins CAN read it; a rep named in it CANNOT', async () => {
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'manager_activities', 'm1')))
+    await assertSucceeds(getDoc(doc(asUser(U.admin), 'manager_activities', 'm1')))
+    await assertFails(getDoc(doc(asUser(U.rep), 'manager_activities', 'm1')))
   })
+})
 
-  it('an old desk day CAN still be edited and deleted, but a meeting CANNOT be turned into one', async () => {
-    await seed(async (db) => {
-      await setDoc(doc(db, 'manager_activities', 'old'), entry('office'))
-      await setDoc(doc(db, 'manager_activities', 'm1'), entry('meeting'))
+describe('meetings and days out with a rep, as tasks', () => {
+  const O1 = 'office_m1' // reports to manager_1
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'users', O1), {
+      email: 'om1@ocealgo.test', name: O1, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr, managerName: U.mgr,
     })
-    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'manager_activities', 'old'), { title: 'Depot', updatedAt: 2 }))
-    await assertFails(updateDoc(doc(asUser(U.mgr), 'manager_activities', 'm1'), { kind: 'office' }))
-    await assertSucceeds(deleteDoc(doc(asUser(U.mgr), 'manager_activities', 'old')))
-    // An admin is not held to it.
-    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'manager_activities', 'm1'), { kind: 'office' }))
+  }))
+  const meeting = (over = {}) => ({
+    title: 'Team review', date: '2026-12-07', status: 'todo', priority: 'medium',
+    assigneeUid: U.mgr, assigneeName: 'Manoj', reporterUid: U.mgr, reporterName: 'Manoj',
+    viewerUids: [U.mgr], commentCount: 0, createdAt: 1,
+    kind: 'meeting', withUids: [U.rep, O1], withNames: ['Ravi', 'Office'], ...over,
+  })
+  const put = (by, id, data) => setDoc(doc(asUser(by), 'tasks', id), data)
+
+  it('a manager CAN plan a meeting or record one as done, naming people and a party', async () => {
+    await assertSucceeds(put(U.mgr, 'm1', meeting()))
+    await assertSucceeds(put(U.mgr, 'm2', meeting({ status: 'done', completedAt: 2, partyId: 'p1', partyName: 'Sri Traders' })))
+  })
+
+  it('a day out names exactly one rep', async () => {
+    await assertSucceeds(put(U.mgr, 'j1', meeting({ kind: 'joint_field', withUids: [U.rep], withNames: ['Ravi'] })))
+    await assertFails(put(U.mgr, 'j2', meeting({ kind: 'joint_field', withUids: [], withNames: [] })))
+    await assertFails(put(U.mgr, 'j3', meeting({ kind: 'joint_field' })))
+    await assertFails(put(U.mgr, 'j4', meeting({ kind: 'joint_field', withUids: [U.rep], withNames: ['Ravi'], partyId: 'p', partyName: 'x' })))
+  })
+
+  it('a meeting is seen by its manager alone: viewers CANNOT include anyone else', async () => {
+    await assertFails(put(U.mgr, 'm1', meeting({ viewerUids: [U.mgr, U.rep] })))
+    await assertFails(put(U.mgr, 'm1', meeting({ viewerUids: [U.mgr, U.admin] })))
+  })
+
+  it('only a sales manager CAN make one, and only for themselves', async () => {
+    await assertFails(put(O1, 'm1', meeting({ assigneeUid: O1, reporterUid: O1, viewerUids: [O1] })))
+    await assertFails(put(U.mgr, 'm1', meeting({ assigneeUid: O1, viewerUids: [O1] })))
+    await assertFails(put(U.mgr, 'm1', meeting({ kind: 'office' })))
+  })
+
+  it('an ordinary task CANNOT carry meeting fields', async () => {
+    const { kind, ...plain } = meeting({ viewerUids: [U.mgr] })
+    await assertFails(put(U.mgr, 't1', plain))
+  })
+
+  it('the people named, and the manager\'s colleagues, CANNOT read it; admins CAN', async () => {
+    await seed((db) => setDoc(doc(db, 'tasks', 'm1'), meeting()))
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'tasks', 'm1')))
+    await assertSucceeds(getDoc(doc(asUser(U.admin), 'tasks', 'm1')))
+    await assertFails(getDoc(doc(asUser(O1), 'tasks', 'm1')))
+    await assertFails(getDoc(doc(asUser(U.rep), 'tasks', 'm1')))
+    await assertFails(getDoc(doc(asUser(U.mgrPlus), 'tasks', 'm1')))
+  })
+
+  it('its manager CAN edit and finish it; an admin CANNOT hand it to someone else', async () => {
+    await seed((db) => setDoc(doc(db, 'tasks', 'm1'), meeting()))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 'm1'), { title: 'Team review (moved)', updatedAt: 2 }))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 'm1'), { status: 'done', completedAt: 3, updatedAt: 3 }))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'tasks', 'm1'),
+      { assigneeUid: O1, assigneeName: O1, viewerUids: [O1], updatedAt: 4 }))
+  })
+
+  it('a follow-up CAN be made from a meeting by its manager, for their team; not from an ordinary task, and not by others', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'tasks', 'm1'), meeting())
+      await setDoc(doc(db, 'tasks', 'plain'), {
+        title: 'x', date: '2026-12-07', status: 'todo', priority: 'medium', assigneeUid: U.mgr, assigneeName: 'M',
+        reporterUid: U.mgr, reporterName: 'M', viewerUids: [U.mgr], commentCount: 0, createdAt: 1,
+      })
+    })
+    const follow = (over = {}) => ({
+      title: 'Send the price list', date: '2026-12-08', status: 'todo', priority: 'medium',
+      assigneeUid: O1, assigneeName: O1, reporterUid: U.mgr, reporterName: 'Manoj',
+      viewerUids: [O1, U.mgr], commentCount: 0, createdAt: 1, followUpOf: 'm1', ...over,
+    })
+    await assertSucceeds(put(U.mgr, 'f1', follow()))
+    await assertFails(put(U.mgr, 'f2', follow({ followUpOf: 'plain' })))
+    await assertFails(put(O1, 'f3', follow({ assigneeUid: O1, reporterUid: O1, viewerUids: [O1, U.mgr] })))
+  })
+})
+
+describe('deleting a task', () => {
+  const O1 = 'office_d1' // reports to manager_1
+  const t = (over = {}) => ({
+    title: 'Poster', date: '2026-12-07', status: 'todo', priority: 'medium',
+    assigneeUid: O1, assigneeName: O1, reporterUid: U.mgr, reporterName: U.mgr,
+    viewerUids: [O1, U.mgr], commentCount: 0, createdAt: 1, ...over,
+  })
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'users', O1), {
+      email: 'od1@ocealgo.test', name: O1, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr, managerName: U.mgr,
+    })
+    await setDoc(doc(db, 'tasks', 'open'), t())
+    await setDoc(doc(db, 'tasks', 'done'), t({ status: 'done', completedAt: 2 }))
+    await setDoc(doc(db, 'tasks', 'closed'), t({ status: 'closed', completedAt: 2, closedAt: 3, closedByUid: U.mgr, closedByName: U.mgr }))
+  }))
+
+  it('whoever set it CAN delete it, open or done', async () => {
+    await assertSucceeds(deleteDoc(doc(asUser(U.mgr), 'tasks', 'open')))
+    await assertSucceeds(deleteDoc(doc(asUser(U.mgr), 'tasks', 'done')))
+  })
+
+  it('whoever set it CANNOT delete it once closed; an admin CAN', async () => {
+    await assertFails(deleteDoc(doc(asUser(U.mgr), 'tasks', 'closed')))
+    await assertSucceeds(deleteDoc(doc(asUser(U.admin), 'tasks', 'closed')))
+  })
+
+  it('the person it is for CANNOT delete it, nor can another manager', async () => {
+    await assertFails(deleteDoc(doc(asUser(O1), 'tasks', 'open')))
+    await assertFails(deleteDoc(doc(asUser(U.mgrPlus), 'tasks', 'open')))
+  })
+})
+
+describe('a manager asking an admin: a request, not an order', () => {
+  const O1 = 'office_r1' // reports to manager_1
+  const ask = (over = {}) => ({
+    title: 'Approve the new rate card', date: '2026-12-07', status: 'todo', priority: 'medium',
+    assigneeUid: U.admin, assigneeName: 'Admin', reporterUid: U.mgr, reporterName: 'Manoj',
+    viewerUids: [U.admin, U.mgr], commentCount: 0, createdAt: 1, request: 'pending', ...over,
+  })
+  const put = (by, id, data) => setDoc(doc(asUser(by), 'tasks', id), data)
+  const upd = (by, id, data) => updateDoc(doc(asUser(by), 'tasks', id), data)
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'users', O1), {
+      email: 'or1@ocealgo.test', name: O1, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr, managerName: U.mgr,
+    })
+    await setDoc(doc(db, 'tasks', 'pending'), ask())
+    await setDoc(doc(db, 'tasks', 'accepted'), ask({ request: 'accepted', requestAt: 2 }))
+    await setDoc(doc(db, 'tasks', 'declined'), ask({ request: 'declined', requestAt: 2, requestNote: 'Not this month' }))
+  }))
+
+  it('a manager CAN ask an admin or a super admin, with an optional needed-by day', async () => {
+    await assertSucceeds(put(U.mgr, 'r1', ask()))
+    await assertSucceeds(put(U.mgr, 'r2', ask({ neededBy: '2026-12-10' })))
+    await assertSucceeds(put(U.mgr, 'r3', ask({ assigneeUid: U.sa, assigneeName: 'Super', viewerUids: [U.sa, U.mgr] })))
+  })
+
+  it('a manager CANNOT ask staff or a rep, nor send it already answered, nor with a target date', async () => {
+    await assertFails(put(U.mgr, 'r1', ask({ assigneeUid: O1, assigneeName: O1, viewerUids: [O1, U.mgr] })))
+    await assertFails(put(U.mgr, 'r2', ask({ request: 'accepted' })))
+    await assertFails(put(U.mgr, 'r3', ask({ targetDate: '2026-12-09' })))
+    await assertFails(put(U.mgr, 'r4', ask({ neededBy: 'soon' })))
+    await assertFails(put(U.mgr, 'r5', ask({ status: 'in_progress' })))
+  })
+
+  it('only a sales manager CAN ask; staff and admins CANNOT', async () => {
+    await assertFails(put(O1, 'r1', ask({ reporterUid: O1, reporterName: O1, viewerUids: [U.admin, O1] })))
+    await assertFails(put(U.admin2, 'r2', ask({ reporterUid: U.admin2, viewerUids: [U.admin, U.admin2] })))
+  })
+
+  it('a plain task CANNOT carry request fields', async () => {
+    const { request, ...plain } = ask({ assigneeUid: O1, assigneeName: O1, viewerUids: [O1, U.mgr] })
+    await assertSucceeds(put(U.mgr, 'p1', plain))
+    await assertFails(put(U.mgr, 'p2', { ...plain, neededBy: '2026-12-10' }))
+  })
+
+  it('the admin asked CAN accept, or decline with a reason; a reason is needed', async () => {
+    await assertSucceeds(upd(U.admin, 'pending', { request: 'accepted', requestAt: 3, updatedAt: 3 }))
+  })
+  it('declining needs a reason', async () => {
+    await assertFails(upd(U.admin, 'pending', { request: 'declined', requestAt: 3, updatedAt: 3 }))
+    await assertFails(upd(U.admin, 'pending', { request: 'declined', requestNote: '', requestAt: 3, updatedAt: 3 }))
+    await assertSucceeds(upd(U.admin, 'pending', { request: 'declined', requestNote: 'Not this month', requestAt: 3, updatedAt: 3 }))
+  })
+
+  it('another admin CANNOT answer it; the manager CANNOT accept it for them', async () => {
+    await assertFails(upd(U.admin2, 'pending', { request: 'accepted', requestAt: 3, updatedAt: 3 }))
+    await assertFails(upd(U.mgr, 'pending', { request: 'accepted', requestAt: 3, updatedAt: 3 }))
+  })
+
+  it('the manager CAN withdraw it while pending, not after an answer', async () => {
+    await assertSucceeds(upd(U.mgr, 'pending', { request: 'withdrawn', requestAt: 3, updatedAt: 3 }))
+    await assertFails(upd(U.mgr, 'accepted', { request: 'withdrawn', requestAt: 3, updatedAt: 3 }))
+    await assertFails(upd(U.admin, 'declined', { request: 'accepted', requestAt: 3, updatedAt: 3 }))
+  })
+
+  it('the manager CANNOT edit or delete it', async () => {
+    await assertFails(upd(U.mgr, 'pending', { title: 'Changed', updatedAt: 3 }))
+    await assertFails(upd(U.mgr, 'accepted', { priority: 'urgent', updatedAt: 3 }))
+    await assertFails(deleteDoc(doc(asUser(U.mgr), 'tasks', 'pending')))
+  })
+
+  it('the admin CANNOT work on a pending or declined request', async () => {
+    await assertFails(upd(U.admin, 'pending', { status: 'in_progress', updatedAt: 3 }))
+    await assertFails(upd(U.admin, 'declined', { status: 'in_progress', updatedAt: 3 }))
+    await assertFails(upd(U.admin, 'pending', { spentMins: 30, updatedAt: 3 }))
+  })
+
+  it('once accepted, the admin CAN move it and edit it', async () => {
+    await assertSucceeds(upd(U.admin, 'accepted', { status: 'in_progress', updatedAt: 3 }))
+    await assertSucceeds(upd(U.admin, 'accepted', { title: 'Rate card v2', targetDate: '2026-12-12', updatedAt: 4 }))
+  })
+
+  it('both sides CAN read it', async () => {
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'tasks', 'pending')))
+    await assertSucceeds(getDoc(doc(asUser(U.admin), 'tasks', 'pending')))
+    await assertFails(getDoc(doc(asUser(O1), 'tasks', 'pending')))
   })
 })

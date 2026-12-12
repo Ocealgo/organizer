@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
-import { useDayActions, summarise, useDayNote, saveDayNote, DAY_NOTE_MAX } from '../data/dayActions'
+import { useDayActions, summarise, useDayNote, saveDayNote, DAY_NOTE_MAX, type DayLine } from '../data/dayActions'
 import { GhostButton, inputStyle } from './ui'
 
 /**
@@ -22,20 +22,27 @@ export default function DayActions({ date, onOpenTask, compact, uid }: {
   const { t } = useTheme()
   const who = uid ?? appUser?.uid
   const { actions, loaded, error } = useDayActions(who, date)
-  const [open, setOpen] = useState<Set<string>>(new Set())
   if (!appUser || !loaded) return null
-
-  const lines = summarise(actions, { uid: who! })
-  const size = compact ? 13 : 14
-
   if (error) return <div style={{ fontSize: 13, color: t.text3 }}>Could not read the day's tasks.</div>
+  return <DayLinesView lines={summarise(actions, { uid: who! })} onOpenTask={onOpenTask} compact={compact}
+    empty={uid ? 'Nothing done on tasks this day.'
+      : 'Nothing done on tasks this day yet. Whatever you create, move, finish, close or comment on shows here by itself.'} />
+}
+
+/** A day's summary lines, as DayActions draws them; `empty` when there are none (nothing if not given). */
+export function DayLinesView({ lines, onOpenTask, compact, empty }: {
+  lines: DayLine[]
+  onOpenTask?: (taskId: string) => void
+  compact?: boolean
+  empty?: string
+}) {
+  const { t } = useTheme()
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const size = compact ? 13 : 14
   if (!lines.length) {
-    return (
-      <div data-testid="day-actions" style={{ fontSize: 13, color: t.text3, lineHeight: 1.6 }}>
-        {uid ? 'Nothing done on tasks this day.'
-          : 'Nothing done on tasks this day yet. Whatever you create, move, finish, close or comment on shows here by itself.'}
-      </div>
-    )
+    return empty ? (
+      <div data-testid="day-actions" style={{ fontSize: 13, color: t.text3, lineHeight: 1.6 }}>{empty}</div>
+    ) : null
   }
   return (
     <div data-testid="day-actions" style={{ display: 'flex', flexDirection: 'column' }}>
