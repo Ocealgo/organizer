@@ -70,6 +70,7 @@ test('a manager attaches a PDF and a picture to a new task; the worker is told a
   expect(res.ok()).toBe(true)
   expect((await res.body()).subarray(0, 5).toString()).toBe('%PDF-')
   await expect(files.getByRole('link', { name: 'Open reference.png' }).locator('img')).toBeVisible()
+  await sana.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
   await expect(sana.getByTestId('task-history')).toContainText('attached brief.pdf')
   // Sana did not add them and did not set the task: they are not hers to remove.
   await expect(files.getByRole('button', { name: /^Remove file/ })).toHaveCount(0)
@@ -97,6 +98,7 @@ test('the worker adds a file later; whoever set it is told; it can be removed by
 
   await files.getByRole('button', { name: 'Remove file prices.xlsx' }).click()
   await expect(files).toContainText('Files · 0')
+  await page.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
   await expect(page.getByTestId('task-history')).toContainText('removed the file prices.xlsx')
 })
 

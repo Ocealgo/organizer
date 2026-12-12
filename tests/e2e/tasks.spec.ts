@@ -112,6 +112,7 @@ test('the person a task is for moves it, whoever set it, and whoever set it hear
   // Closed is never hers to pick.
   await expect(move.getByRole('button', { name: 'Closed', exact: true })).toHaveCount(0)
   await move.getByRole('button', { name: 'In review', exact: true }).click()
+  await page.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
   await expect(page.getByTestId('task-history')).toContainText('Sana Staff moved it from To do to In review')
 
   const mgr = await asAlso('manager')
@@ -158,6 +159,7 @@ test('only whoever set it edits it; the person it is for moves it and adds links
   await links.getByLabel('Link name').fill('Draft slides')
   await links.getByRole('button', { name: 'Add link' }).click()
   await expect(links.getByRole('link', { name: 'Draft slides' })).toHaveAttribute('href', 'https://drive.google.com/drive/folders/abc')
+  await detail.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
   await expect(detail.getByTestId('task-history')).toContainText('added a link: Draft slides')
 
   // Manoj, the owner, can edit it and sees the link.
@@ -222,6 +224,7 @@ test('a closer reopens work with a note; the note is required, counted, and reac
   await box.getByLabel('Why is it going back').fill('The logo is the old one')
   await send.click()
   await expect(page.getByTestId('task-closing')).toContainText('Reopened 1 time')
+  await page.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
   await expect(page.getByTestId('task-history')).toContainText('Manoj Manager reopened it: “The logo is the old one”')
 
   const sana = await asAlso('staff')
