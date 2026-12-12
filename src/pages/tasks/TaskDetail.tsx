@@ -10,7 +10,7 @@ import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
-  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX } from '../../data/tasks'
+  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
@@ -117,16 +117,27 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
   const mentionable = task.viewerUids.filter(u => u !== appUser.uid)
     .map(uid => ({ uid, name: team.byUid.get(uid)?.name ?? (uid === task.assigneeUid ? task.assigneeName : uid === task.reporterUid ? task.reporterName : '') }))
     .filter(p => p.name)
+  /**
+   * People not on the task whom this writer may bring in by naming them: it
+   * adds them to the task. Never on a meeting or a day out.
+   */
+  const outsiders = task.kind ? [] : team.approved
+    .filter(u => !task.viewerUids.includes(u.uid) && mayBringIn(appUser, u))
+    .map(u => ({ uid: u.uid, name: u.name }))
+  const outsiderIds = new Set(outsiders.map(p => p.uid))
+  /** Who posting this draft would add to the task. */
+  const joining = mentionsIn(comment, outsiders)
+  const addedNames = (task.addedUids ?? []).map(uid => team.byUid.get(uid)?.name).filter(Boolean)
   /** The half-typed "@Sa" at the end of the comment, if any, and who it could be. */
   const atMatch = /(^|\s)@([^@\n]{0,30})$/.exec(comment)
   const suggestions = atMatch
-    ? mentionable.filter(p => p.name.toLowerCase().startsWith(atMatch[2].toLowerCase()) && p.name.toLowerCase() !== atMatch[2].toLowerCase())
+    ? [...mentionable, ...outsiders].filter(p => p.name.toLowerCase().startsWith(atMatch[2].toLowerCase()) && p.name.toLowerCase() !== atMatch[2].toLowerCase())
     : []
   const pickMention = (name: string) =>
     setComment(c => c.replace(/@([^@\n]{0,30})$/, `@${name} `))
   /** A comment's text with each @Name of someone on the task picked out. */
   const withMentions = (text: string) => {
-    const names = [...mentionable.map(p => p.name), appUser.name].sort((a, b) => b.length - a.length)
+    const names = [...mentionable.map(p => p.name), ...outsiders.map(p => p.name), appUser.name].sort((a, b) => b.length - a.length)
     if (!names.length) return text
     const esc = names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     const parts = text.split(new RegExp(`(@(?:${esc.join('|')}))`, 'gi'))
@@ -155,6 +166,8 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
       case 'reopened': return `reopened it: “${h.to}”`
       case 'checklist': return h.to ?? 'changed the checklist'
       case 'time': return `logged ${h.to}`
+      case 'request': return h.to === 'withdrawn' ? 'withdrew the request' : `${h.to} the request${h.from ? `: “${h.from}”` : ''}`
+      case 'shared': return `added ${h.to} to it`
     }
   }
 
@@ -520,6 +533,11 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
 
         <div data-testid="task-comments">
           <div style={{ marginBottom: 10 }}><Eyebrow>Comments · {comments.length}</Eyebrow></div>
+          {addedNames.length > 0 && (
+            <div data-testid="task-added" style={{ fontSize: 13, color: t.text2, marginBottom: 10 }}>
+              Also on it, by a mention: {addedNames.join(', ')}
+            </div>
+          )}
           {comments.map(c => (
             <div key={c.id} style={{ borderTop: `0.5px solid ${t.border}`, padding: '10px 0' }}>
               <div style={{ fontSize: 12, color: t.text3 }}>{c.byName} · {when(c.at)}</div>
@@ -530,16 +548,27 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
             <div data-testid="mention-suggestions" role="listbox" aria-label="People on this task"
               style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
               {suggestions.map(p => (
-                <GhostButton key={p.uid} onClick={() => pickMention(p.name)}>@{p.name}</GhostButton>
+                <GhostButton key={p.uid} onClick={() => pickMention(p.name)}>
+                  {`@${p.name}${outsiderIds.has(p.uid) ? ' · not on it yet' : ''}`}
+                </GhostButton>
               ))}
+            </div>
+          )}
+          {joining.length > 0 && (
+            <div data-testid="mention-joining" style={{ marginTop: 10 }}>
+              <Note tone={joining.length > MAX_BRING_IN ? 'warn' : 'plain'}>
+                {joining.length > MAX_BRING_IN
+                  ? `You can add at most ${MAX_BRING_IN} new people in one comment.`
+                  : `Posting adds ${joining.map(uid => outsiders.find(p => p.uid === uid)?.name).join(', ')} to this task: they can open it, read it and comment, and are told.`}
+              </Note>
             </div>
           )}
           <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'flex-start' }}>
             <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} aria-label="Comment"
-              placeholder={mentionable.length ? 'Write a comment — type @ to mention someone on this task' : 'Write a comment'}
+              placeholder={mentionable.length || outsiders.length ? 'Write a comment — type @ to mention someone' : 'Write a comment'}
               style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit', flex: 1 }} />
-            <GhostButton disabled={busy || !comment.trim()} onClick={() => run(async () => {
-              await addComment(appUser, task, comment, mentionable); setComment('')
+            <GhostButton disabled={busy || !comment.trim() || joining.length > MAX_BRING_IN} onClick={() => run(async () => {
+              await addComment(appUser, task, comment, mentionable, outsiders); setComment('')
             })}>Post</GhostButton>
           </div>
         </div>

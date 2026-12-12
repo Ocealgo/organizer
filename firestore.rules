@@ -889,13 +889,45 @@ service cloud.firestore {
       return ('kind' in d) ? d.viewerUids == [d.assigneeUid] : viewersOkPlain(d);
     }
 
+    // Who sees a task: the person it is for, whoever set it, the first one's
+    // manager, and anyone brought in by a mention (addedUids) — nobody else.
     function viewersOkPlain(d) {
       return d.viewerUids is list
+        && d.get('addedUids', []) is list && d.get('addedUids', []).size() <= 20
         && d.viewerUids.hasAll([d.assigneeUid, d.reporterUid])
+        && d.viewerUids.hasAll(d.get('addedUids', []))
         && (managerOf(d.assigneeUid) == null
-              ? d.viewerUids.hasOnly([d.assigneeUid, d.reporterUid])
+              ? d.viewerUids.hasOnly([d.assigneeUid, d.reporterUid].concat(d.get('addedUids', [])))
               : (d.viewerUids.hasAll([managerOf(d.assigneeUid)])
-                 && d.viewerUids.hasOnly([d.assigneeUid, d.reporterUid, managerOf(d.assigneeUid)])));
+                 && d.viewerUids.hasOnly([d.assigneeUid, d.reporterUid, managerOf(d.assigneeUid)].concat(d.get('addedUids', [])))));
+    }
+
+    // Whom a comment may bring in by mentioning them: an approved person who
+    // is not field staff. A sales manager brings in only an admin or someone
+    // of their own (or with no manager) — never another manager's people.
+    function mayBringIn(uid) {
+      return uid != request.auth.uid
+        && userDoc(uid).status == 'approved'
+        && !isFieldRole(roleOf(uid))
+        && (!isSalesManager()
+            || roleOf(uid) in ['admin', 'super_admin']
+            || (roleOf(uid) != 'sales_manager' && managerOf(uid) in [request.auth.uid, null]));
+    }
+
+    // A comment adding people: one to three new ones on top of those already
+    // added (who all stay), none already on the task, each one the commenter
+    // may bring in.
+    function bringsIn(o, n) {
+      let before = o.get('addedUids', []);
+      let fresh = n.addedUids.removeAll(before);
+      return n.addedUids is list
+        && n.addedUids.hasAll(before)
+        && fresh.size() >= 1 && fresh.size() <= 3
+        && n.addedUids.size() == before.size() + fresh.size()
+        && !o.viewerUids.hasAny(fresh)
+        && mayBringIn(fresh[0])
+        && (fresh.size() < 2 || mayBringIn(fresh[1]))
+        && (fresh.size() < 3 || mayBringIn(fresh[2]));
     }
 
     function taskShapeOk(d) {
@@ -926,7 +958,7 @@ service cloud.firestore {
            && d.withNames is list && d.withNames.size() == d.withUids.size()
            && (d.kind == 'meeting' || d.withUids.size() == 1)
            && (!('partyId' in d) || (d.kind == 'meeting' && d.partyId is string && d.partyName is string))
-           && !('followUpOf' in d) && !('seriesId' in d));
+           && !('followUpOf' in d) && !('seriesId' in d) && !('addedUids' in d));
     }
 
     // A manager asking an admin: a request, not an order. Made pending, by a
@@ -1097,6 +1129,8 @@ service cloud.firestore {
         && workerStatus(request.resource.data.status)
         && !request.resource.data.keys().hasAny(['closedAt', 'closedByUid', 'closedByName', 'reopenCount', 'lastReopenNote'])
         && request.resource.data.commentCount == 0
+        // Nobody is brought in at birth: that is what a mention in a comment does.
+        && !('addedUids' in request.resource.data)
         && !('spentMins' in request.resource.data)
         && seriesTaskOk(id, request.resource.data)
         && followUpOk(request.resource.data)
@@ -1109,6 +1143,17 @@ service cloud.firestore {
              && !request.resource.data.keys().hasAny(['planId', 'planLineKey']))
             || (planTaskOk(request.resource.data)
                 && request.resource.data.reporterUid == request.resource.data.assigneeUid));
+
+      // First, being the costliest to reach: rules stop at 1000 expressions.
+      // A comment that mentions someone not yet on the task brings them in:
+      // they are added to who sees it (never on a meeting or a day out).
+      allow update: if request.resource.data.get('addedUids', []).size() > resource.data.get('addedUids', []).size()
+        && seesTask(resource)
+        && !('kind' in resource.data)
+        && onlyChanged(['commentCount', 'addedUids', 'viewerUids', 'updatedAt'])
+        && request.resource.data.commentCount == resource.data.get('commentCount', 0) + 1
+        && bringsIn(resource.data, request.resource.data)
+        && viewersOk(request.resource.data);
 
       // The person it is for moves it between To do, In progress, In review,
       // Blocked and Done, whoever set it. Done carries the moment it was done;

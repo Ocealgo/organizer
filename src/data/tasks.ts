@@ -85,8 +85,24 @@ export const PRIORITY_LABEL: Record<TaskPriority, string> = {
 export const hasTasks = (u?: AppUser | null) => !!u && u.status === 'approved' && !isFieldStaff(u)
 
 /** [assignee, reporter, assignee's manager]: exactly what the rules expect. */
-export function viewersFor(assignee: Pick<AppUser, 'uid' | 'managerId'>, reporterUid: string): string[] {
-  return [...new Set([assignee.uid, reporterUid, ...(assignee.managerId ? [assignee.managerId] : [])])]
+export function viewersFor(assignee: Pick<AppUser, 'uid' | 'managerId'>, reporterUid: string, added: string[] = []): string[] {
+  return [...new Set([assignee.uid, reporterUid, ...(assignee.managerId ? [assignee.managerId] : []), ...added])]
+}
+
+/** At most this many people brought in by one comment (firestore.rules bringsIn). */
+export const MAX_BRING_IN = 3
+
+/**
+ * Whom `viewer` may bring onto a task by mentioning them in a comment. Mirrors
+ * mayBringIn in firestore.rules: approved, not field staff, not themselves; a
+ * sales manager brings in only an admin or someone of their own (or with no
+ * manager), never another manager or another manager's people.
+ */
+export function mayBringIn(viewer: AppUser, u: AppUser): boolean {
+  if (u.uid === viewer.uid || u.status !== 'approved' || isFieldStaff(u)) return false
+  if (viewer.role !== 'sales_manager') return true
+  if (u.role === 'admin' || u.role === 'super_admin') return true
+  return u.role !== 'sales_manager' && (!u.managerId || u.managerId === viewer.uid)
 }
 
 const url = (id: string) => `/?go=tasks&task=${id}`
@@ -315,7 +331,7 @@ export async function reassignTask(by: AppUser, t: Task, to: AppUser) {
   const batch = writeBatch(db)
   batch.update(doc(db, 'tasks', t.id!), {
     assigneeUid: to.uid, assigneeName: to.name,
-    viewerUids: viewersFor(to, t.reporterUid), updatedAt: now,
+    viewerUids: viewersFor(to, t.reporterUid, t.addedUids), updatedAt: now,
   })
   historyLine(batch, t.id!, { action: 'assigned', from: t.assigneeName, to: to.name, by: by.uid, byName: by.name, at: now })
   if (to.uid !== by.uid) {
@@ -342,21 +358,36 @@ export function mentionsIn(text: string, people: { uid: string; name: string }[]
 /**
  * A comment. Whoever was named with @ is told they were mentioned; the
  * assignee and reporter, if not named, hear about the comment as before.
- * `people` is who may be named: the task's viewers.
+ * `people` is who may be named: the task's viewers, and `outsiders` whom the
+ * writer may bring in — naming one of those adds them to the task (not on a
+ * meeting), up to MAX_BRING_IN a comment.
  */
-export async function addComment(by: AppUser, t: Task, text: string, people: { uid: string; name: string }[] = []) {
+export async function addComment(by: AppUser, t: Task, text: string, people: { uid: string; name: string }[] = [],
+  outsiders: { uid: string; name: string }[] = []) {
   const body = text.trim()
   if (!body) return
   const now = Date.now()
   const batch = writeBatch(db)
-  const mentions = mentionsIn(body, people.filter(p => t.viewerUids.includes(p.uid))).filter(uid => uid !== by.uid)
+  const pool = [...people.filter(p => t.viewerUids.includes(p.uid)), ...(t.kind ? [] : outsiders.filter(p => !t.viewerUids.includes(p.uid)))]
+  const mentions = mentionsIn(body, pool).filter(uid => uid !== by.uid)
+  const newcomers = mentions.filter(uid => !t.viewerUids.includes(uid))
+  if (newcomers.length > MAX_BRING_IN) throw new Error(`Bring in at most ${MAX_BRING_IN} new people in one comment.`)
   batch.set(doc(collection(db, 'tasks', t.id!, 'comments')), {
     text: body, byUid: by.uid, byName: by.name, at: now, ...(mentions.length ? { mentions } : {}),
   })
-  batch.update(doc(db, 'tasks', t.id!), { commentCount: increment(1), updatedAt: now })
+  batch.update(doc(db, 'tasks', t.id!), {
+    commentCount: increment(1), updatedAt: now,
+    ...(newcomers.length ? { addedUids: [...(t.addedUids ?? []), ...newcomers], viewerUids: [...t.viewerUids, ...newcomers] } : {}),
+  })
   historyLine(batch, t.id!, { action: 'commented', by: by.uid, byName: by.name, at: now })
+  if (newcomers.length) {
+    const names = newcomers.map(uid => pool.find(p => p.uid === uid)?.name ?? uid).join(', ')
+    historyLine(batch, t.id!, { action: 'shared', to: names, by: by.uid, byName: by.name, at: now })
+  }
   for (const uid of mentions) {
-    alertTo(batch, uid, 'task_mention', `${by.name} mentioned you on "${t.title}": ${body.slice(0, 120)}`, t.id!)
+    alertTo(batch, uid, 'task_mention', newcomers.includes(uid)
+      ? `${by.name} added you to "${t.title}": ${body.slice(0, 120)}`
+      : `${by.name} mentioned you on "${t.title}": ${body.slice(0, 120)}`, t.id!)
   }
   for (const uid of new Set([t.assigneeUid, t.reporterUid])) {
     if (uid !== by.uid && !mentions.includes(uid)) {
@@ -605,7 +636,7 @@ export async function refreshTaskViewers(person: Pick<AppUser, 'uid' | 'managerI
   for (let i = 0; i < docs.length; i += 400) {
     const batch = writeBatch(db)
     docs.slice(i, i + 400).forEach(t =>
-      batch.update(doc(db, 'tasks', t.id!), { viewerUids: viewersFor(person, t.reporterUid) }))
+      batch.update(doc(db, 'tasks', t.id!), { viewerUids: viewersFor(person, t.reporterUid, t.addedUids) }))
     await batch.commit()
   }
   // Repeating tasks carry the same list, for the tasks they will make.

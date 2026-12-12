@@ -2139,6 +2139,8 @@ export interface Task {
    * manager and admins, who can read it, see which one it was.
    */
   followUpOf?: string
+  /** People brought in by a mention in a comment; also in viewerUids. Never on a meeting. */
+  addedUids?: string[]
   /**
    * A manager asking an admin (or super admin) for something: a request, not
    * an order. Pending until that admin accepts it, when it becomes their task;
@@ -2264,7 +2266,7 @@ export interface TaskFile {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared'
   from?: string
   to?: string
   by: string; byName: string
