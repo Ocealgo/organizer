@@ -304,6 +304,9 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
             onDone={() => setAdding(false)} />
         )}
 
+        {/* While a task is being made, only the form: the board comes back on Add or Close. */}
+        {!(adding && !locked) && (<>
+
         {/* A period only means something for the Closed view: what got done when. */}
         {view === 'closed' && (
         <div data-testid="task-period" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -479,6 +482,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
             ))}
           </div>
         )}
+        </>)}
         {modal}
       </div>
     </div>

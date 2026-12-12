@@ -388,7 +388,9 @@ export default function ActivityScreen({ onBack, onViewAllocation, onViewPayment
             onOpenDay={d => { setSelectedDate(d); setTimeFilter('day') }} />
         ))}
 
-        {sortedDays.length === 0 ? (
+        {/* A manager's task days above have their own empty line; this one is
+            only for the field work below, so it is not shown to them. */}
+        {sortedDays.length === 0 ? (appUser?.role === 'sales_manager' ? null :
           <EmptyState
             title="Nothing in this period"
             body="Pick another day or a wider range. Visits, orders, payments and expenses all show up here."

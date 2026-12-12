@@ -474,7 +474,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
                 if ((Number(draft.estimate) || 0) !== (task.estimateMins ?? 0)) patch.estimateMins = Number(draft.estimate) || null
                 if (Object.keys(patch).length) await editTask(appUser, task, patch)
                 setEditing(false)
-              })}>Save</PrimaryButton>
+              })}>Update</PrimaryButton>
               <GhostButton onClick={() => setEditing(false)}>Cancel</GhostButton>
             </div>
           </div>

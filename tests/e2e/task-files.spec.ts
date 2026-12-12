@@ -84,6 +84,10 @@ test('the worker adds a file later; whoever set it is told; it can be removed by
   await files.getByTestId('task-file-input').setInputFiles([
     { name: 'prices.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('PK\x03\x04 sheet') },
   ])
+  // Picked files wait for Update; nothing is uploaded until then.
+  await expect(files.getByTestId('task-files-staged')).toContainText('prices.xlsx')
+  await expect(files).toContainText('Files · 0')
+  await files.getByRole('button', { name: 'Update' }).click()
   await expect(files).toContainText('Files · 1')
   await expect(files.getByRole('link', { name: 'prices.xlsx' })).toBeVisible()
 
