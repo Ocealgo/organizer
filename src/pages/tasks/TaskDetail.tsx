@@ -10,7 +10,7 @@ import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
-  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask } from '../../data/tasks'
+  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
@@ -37,6 +37,8 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
   const [missing, setMissing] = useState(false)
   const followUps = useFollowUps(appUser, task?.kind ? task.id : undefined)
   const [addingFollowUp, setAddingFollowUp] = useState(false)
+  const [declining, setDeclining] = useState(false)
+  const [declineNote, setDeclineNote] = useState('')
   /** The meeting a follow-up came from, for those who may read it (its manager, admins). */
   const [meetingOf, setMeetingOf] = useState<{ id: string; title: string } | null>(null)
   const meetingId = task?.followUpOf && appUser && (task.reporterUid === appUser.uid || isAdminRole(appUser))
@@ -88,14 +90,19 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
   // Closed is read-only apart from comments, links, files and reopening.
   const isOwner = task.reporterUid === appUser.uid
   const closed = task.status === 'closed'
-  const canEdit = isOwner && !closed
-  const canMove = task.assigneeUid === appUser.uid && !closed
+  // A request: the manager who asked never edits it; once accepted it is the
+  // admin's, who edits and moves it like their own. Pending, declined or
+  // withdrawn, nobody works it.
+  const live = isLive(task)
+  const isAssignee = task.assigneeUid === appUser.uid
+  const canEdit = !closed && (task.request ? task.request === 'accepted' && isAssignee : isOwner)
+  const canMove = isAssignee && !closed && live
   const closer = mayClose(appUser, team.byUid.get(task.assigneeUid), task.assigneeUid)
   const canClose = closer && task.status === 'done'
   const canReopen = closer && isFinished(task)
   // The checklist: ticked and added to by the person it is for, whoever set
   // it, and whoever closes their work (firestore.rules says the same).
-  const canCheck = !closed && (task.assigneeUid === appUser.uid || isOwner || closer)
+  const canCheck = !closed && live && (isAssignee || (isOwner && !task.request) || closer)
   const items = task.checklist ?? []
   const openItems = items.filter(i => !i.done).length
   const canStopSeries = !!series?.active && (series.reporterUid === appUser.uid || closer)
@@ -160,7 +167,11 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
   return (
     <div data-testid="task-detail" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow={`Task #${taskCode(task.id)} · ${label(task.status)}`} title={task.title}
-        subtitle={task.kind ? [task.date, kindLabel(task)].join(' · ') : [
+        subtitle={task.kind ? [task.date, kindLabel(task)].join(' · ') : task.request ? [
+          `request from ${task.reporterName} to ${task.assigneeName}`,
+          task.neededBy ? `hoped for by ${short(task.neededBy)}` : '',
+          REQUEST_LABEL[task.request].toLowerCase(),
+        ].filter(Boolean).join(' · ') : [
           task.date + (task.targetDate ? ` · target ${short(task.targetDate)}` : '') + (overdue ? ' · overdue' : ''),
           PRIORITY_LABEL[task.priority],
           `for ${task.assigneeName}`,
@@ -262,7 +273,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
           </div>
         )}
 
-        {(task.estimateMins || task.spentMins || task.assigneeUid === appUser.uid) && !task.logged ? (
+        {(task.estimateMins || task.spentMins || (isAssignee && live)) && !task.logged ? (
           <div data-testid="task-time">
             <div style={{ marginBottom: 8 }}><Eyebrow>Time</Eyebrow></div>
             <div style={{ fontSize: 14, color: overEstimate(task) ? t.warn : t.text2 }}>
@@ -283,6 +294,46 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
             )}
           </div>
         ) : null}
+
+        {task.request && (
+          <div data-testid="task-request" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <Note tone={task.request === 'declined' ? 'warn' : 'plain'}>
+              {task.request === 'pending'
+                ? (isAssignee
+                  ? `${task.reporterName} is asking you for this. Accept it and it becomes your task; decline it and say why.`
+                  : `Waiting for ${task.assigneeName} to accept or decline it.`)
+                : task.request === 'accepted' ? isAssignee ? `You accepted it${task.requestAt ? ` on ${when(task.requestAt)}` : ''}. It is your task now.` : `${task.assigneeName} accepted it${task.requestAt ? ` on ${when(task.requestAt)}` : ''}. It is their task now.`
+                : task.request === 'declined' ? `${task.assigneeName} declined it: ${task.requestNote ?? ''}`
+                : task.reporterUid === appUser.uid ? 'You withdrew it.' : `${task.reporterName} withdrew it.`}
+            </Note>
+            {task.request === 'pending' && isAssignee && (declining ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <textarea rows={2} value={declineNote} maxLength={REQUEST_NOTE_MAX} aria-label="Why you are declining"
+                  onChange={e => setDeclineNote(e.target.value)} placeholder="Why you are declining — the manager sees this"
+                  style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit' }} />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <PrimaryButton disabled={busy || !declineNote.trim()} onClick={() => run(async () => {
+                    await answerRequest(appUser, task, 'declined', declineNote); setDeclining(false); setDeclineNote('')
+                  })}>Decline</PrimaryButton>
+                  <GhostButton onClick={() => { setDeclining(false); setDeclineNote('') }}>Cancel</GhostButton>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <PrimaryButton disabled={busy} onClick={() => run(() => answerRequest(appUser, task, 'accepted'))}>Accept</PrimaryButton>
+                <GhostButton disabled={busy} onClick={() => setDeclining(true)}>Decline</GhostButton>
+              </div>
+            ))}
+            {task.request === 'pending' && isOwner && (
+              <div>
+                <GhostButton disabled={busy} onClick={async () => {
+                  if (await showConfirm('Withdraw this request?', `${task.assigneeName} is told you no longer need it.`, 'Withdraw'))
+                    await run(() => withdrawRequest(appUser, task))
+                }}>Withdraw</GhostButton>
+              </div>
+            )}
+          </div>
+        )}
 
         {meetingOf && (
           <div data-testid="task-meeting-of" style={{ fontSize: 13, color: t.text2 }}>

@@ -150,11 +150,16 @@ export function summarise(actions: DayAction[], me: Pick<AppUser, 'uid'>): DayLi
       case 'edited': add('edited', 'Edited', a, quoted(a)); break
       case 'linked': case 'attached': add('added', 'Added links or files to', a, quoted(a)); break
       case 'unlinked': case 'detached': add('removed', 'Removed links or files from', a, quoted(a)); break
+      case 'request': {
+        const what: Record<string, string> = { accepted: 'Accepted requests', declined: 'Declined requests', withdrawn: 'Withdrew requests' }
+        if (a.to && what[a.to]) add(`request_${a.to}`, what[a.to], a, quoted(a))
+        break
+      }
     }
   }
   // Most telling first: what was finished and closed, then started, then the rest.
   const order = ['meeting', 'status_done', 'closed', 'reopened', 'created', 'status_in_progress', 'status_in_review', 'status_blocked',
-    'status_todo', 'time', 'assigned', 'commented', 'checklist', 'edited', 'added', 'removed']
+    'status_todo', 'request_accepted', 'request_declined', 'request_withdrawn', 'time', 'assigned', 'commented', 'checklist', 'edited', 'added', 'removed']
   const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? (k.startsWith('plan_') ? order.length + 1 : order.length) : i }
   return [...lines.values()].sort((a, b) => rank(a.key) - rank(b.key))
 }

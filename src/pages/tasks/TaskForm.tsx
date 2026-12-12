@@ -6,7 +6,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { isAdminRole, isFieldStaff, ROLE_LABELS_PLAIN } from '../../auth/permissions'
 import { canSee, type Team } from '../../data/team'
-import { createTask, attachFiles, checkFiles, sizeLabel, FILE_ACCEPT, MAX_FILES, PRIORITY_LABEL, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, daysBetween } from '../../data/tasks'
+import { createTask, attachFiles, checkFiles, sizeLabel, FILE_ACCEPT, MAX_FILES, PRIORITY_LABEL, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, daysBetween, askableAdmins } from '../../data/tasks'
 import { createSeries, repeatLabel, weekdayOf, WEEKDAYS_SHORT } from '../../data/taskSeries'
 import { useTemplates, saveTemplate, deleteTemplate } from '../../data/taskTemplates'
 import type { AppUser, Party, Task, TaskKind, TaskPriority, TaskRepeat } from '../../types'
@@ -78,7 +78,7 @@ export function ChecklistLines({ lines, onChange, disabled }: {
 }
 
 type RepeatKind = 'none' | 'workday' | 'week' | 'month'
-type FormKind = 'task' | TaskKind
+type FormKind = 'task' | TaskKind | 'ask'
 
 /** The parties, read only while a meeting form needs them. */
 function useParties(on: boolean) {
@@ -131,7 +131,11 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   const [partyId, setPartyId] = useState('')
   const [happened, setHappened] = useState(false)
   const offersKinds = appUser?.role === 'sales_manager' && !followUpOf
-  const meeting = offersKinds && kind !== 'task'
+  const meeting = offersKinds && (kind === 'meeting' || kind === 'joint_field')
+  /** Asking an admin: a request they accept or decline, not a task given to them. */
+  const asking = offersKinds && kind === 'ask'
+  const [askOf, setAskOf] = useState('')
+  const [neededBy, setNeededBy] = useState('')
   const parties = useParties(meeting && kind === 'meeting')
   if (!appUser) return null
 
@@ -168,8 +172,33 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
     : null
 
   const people = [appUser, ...assignableFor(appUser, team)]
+  const admins = askableAdmins(appUser, team.approved)
   const save = async () => {
     setError('')
+    if (asking) {
+      if (!title.trim()) return setError('Say what you are asking for.')
+      const admin = admins.find(a => a.uid === askOf)
+      if (!admin) return setError('Pick the admin you are asking.')
+      setSaving(true)
+      try {
+        const id = await createTask(appUser, admin, {
+          title, date: localDateStr(), priority: 'medium', notes, checklist, files: files.length,
+          ask: { neededBy: neededBy || undefined },
+        })
+        if (files.length) {
+          const { failed } = await attachFiles(appUser,
+            { id, title: title.trim(), assigneeUid: admin.uid, reporterUid: appUser.uid }, files, { notify: false })
+          if (failed.length) {
+            setSavedWithGaps(`Sent, but ${failed.join(', ')} did not upload. Open it and attach ${failed.length === 1 ? 'it' : 'them'} again.`)
+            return
+          }
+        }
+        onDone(id)
+      } catch {
+        setError('Could not send it. Try again.')
+      } finally { setSaving(false) }
+      return
+    }
     if (!title.trim()) return setError(meeting ? 'Say what it was.' : 'Say what the task is.')
     if (meeting) {
       const named = withUids.map(uid => nameable.find(u => u.uid === uid)).filter((u): u is AppUser => !!u)
@@ -239,12 +268,16 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
     } finally { setSaving(false) }
   }
 
-  const repeating = !meeting && repeat !== 'none'
-  const rule = meeting ? null : repeatRule()
+  /** Neither a meeting nor a request: the fields of an ordinary task. */
+  const plain = !meeting && !asking
+  const repeating = plain && repeat !== 'none'
+  const rule = plain ? repeatRule() : null
 
   return (
-    <FormBox title={followUpOf ? `Follow-up to “${followUpOf.title}”` : meeting ? `New ${TASK_KIND_LABEL[kind as TaskKind].toLowerCase()}` : 'New task'}
-      sub={meeting ? 'Yours: seen by you and the admins only, not by the people you name.'
+    <FormBox title={followUpOf ? `Follow-up to “${followUpOf.title}”` : asking ? 'Ask an admin'
+      : meeting ? `New ${TASK_KIND_LABEL[kind as TaskKind].toLowerCase()}` : 'New task'}
+      sub={asking ? 'A request, not an order: the admin you ask accepts it, and it becomes their task, or declines it with a reason.'
+        : meeting ? 'Yours: seen by you and the admins only, not by the people you name.'
         : people.length > 1 ? 'For you or someone on your team. It shows up on the day you pick.' : 'It shows up on the day you pick.'}>
     <div data-testid="task-form" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {offersKinds && (
@@ -252,11 +285,12 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
           <div data-testid="task-kind">
             <ChipGroup value={kind} onChange={(k: FormKind) => { setKind(k); setWithUids([]); setPartyId(''); setError('') }}
               options={[{ id: 'task' as const, label: 'Task' }, { id: 'meeting' as const, label: TASK_KIND_LABEL.meeting },
-                { id: 'joint_field' as const, label: TASK_KIND_LABEL.joint_field }]} />
+                { id: 'joint_field' as const, label: TASK_KIND_LABEL.joint_field },
+                ...(admins.length ? [{ id: 'ask' as const, label: 'Ask an admin' }] : [])]} />
           </div>
         </Field>
       )}
-      {!meeting && templates.length > 0 && (
+      {plain && templates.length > 0 && (
         <Field label="Start from a template (optional)">
           <div data-testid="task-template" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <div style={{ flex: '1 1 240px' }}>
@@ -272,7 +306,15 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
           </div>
         </Field>
       )}
-      <Field label={meeting ? 'What is it' : 'Task'}>
+      {asking && (
+        <Field label="Who you are asking">
+          <div data-testid="task-ask-of">
+            <CustomSelect value={askOf} onChange={setAskOf} placeholder="Pick an admin"
+              options={admins.map(a => ({ value: a.uid, label: a.name, sub: ROLE_LABELS_PLAIN[a.role] }))} />
+          </div>
+        </Field>
+      )}
+      <Field label={asking ? 'What you need' : meeting ? 'What is it' : 'Task'}>
         <input value={title} onChange={e => setTitle(e.target.value)} autoFocus
           placeholder={kind === 'meeting' && meeting ? 'e.g. Team review' : kind === 'joint_field' && meeting ? 'e.g. Beach Road beat' : 'e.g. Design the Diwali poster'}
           style={inputStyle(t)} />
@@ -307,15 +349,21 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         </div>
       )}
       <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', alignItems: 'start' }}>
+        {asking ? (
+          <Field label="Needed by (optional)" note="What you hope for. The admin is not held to it.">
+            <DateInput type="date" value={neededBy} onChange={setNeededBy} min={localDateStr()} ariaLabel="Needed by" />
+          </Field>
+        ) : (
         <Field label={repeating ? 'Starts' : 'Day'}>
           <DateInput type="date" value={date} onChange={setDate} />
         </Field>
-        {!meeting && (
+        )}
+        {plain && (
         <Field label="Target date (optional)" note={repeating ? 'For the first one; each later one keeps the same gap.' : 'When it has to be finished by.'}>
           <DateInput type="date" value={targetDate} onChange={setTargetDate} min={date} ariaLabel="Target date" />
         </Field>
         )}
-        {!meeting && people.length > 1 && (
+        {plain && people.length > 1 && (
           <Field label="For">
             <CustomSelect value={assignee} onChange={setAssignee}
               options={people.map(p => ({
@@ -325,7 +373,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
               }))} />
           </Field>
         )}
-        {!meeting && (
+        {plain && (
         <Field label="Estimate (optional)" note="How long you expect it to take.">
           <div data-testid="task-estimate">
             <CustomSelect value={estimate} onChange={setEstimate} options={ESTIMATE_OPTIONS} />
@@ -333,7 +381,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         </Field>
         )}
       </div>
-      {!meeting && !followUpOf && (
+      {plain && !followUpOf && (
       <Field label="Repeat">
         <div data-testid="task-repeat" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <ChipGroup value={repeat} onChange={setRepeat}
@@ -370,7 +418,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         </div>
       </Field>
       )}
-      {!meeting && (
+      {plain && (
       <Field label="Priority">
         <ChipGroup value={priority} onChange={setPriority}
           options={(['low', 'medium', 'high', 'urgent'] as TaskPriority[]).map(p => ({ id: p, label: PRIORITY_LABEL[p] }))} />
@@ -406,7 +454,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         </div>
       </Field>
       )}
-      {!meeting && (
+      {plain && (
       <div data-testid="save-as-template" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: t.text2, cursor: 'pointer', minHeight: 32 }}>
           <input type="checkbox" checked={asTemplate} onChange={e => setAsTemplate(e.target.checked)}
@@ -430,7 +478,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         <div style={{ display: 'flex', gap: 8 }}>
           <PrimaryButton onClick={save} disabled={saving}>
             {saving ? (files.length ? 'Saving and uploading' : 'Saving') : repeating ? 'Start repeating'
-              : meeting ? `Add ${TASK_KIND_LABEL[kind as TaskKind].toLowerCase()}` : followUpOf ? 'Add follow-up' : 'Add task'}
+              : asking ? 'Send request' : meeting ? `Add ${TASK_KIND_LABEL[kind as TaskKind].toLowerCase()}` : followUpOf ? 'Add follow-up' : 'Add task'}
           </PrimaryButton>
           <GhostButton onClick={onCancel}>Cancel</GhostButton>
         </div>

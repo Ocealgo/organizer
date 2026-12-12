@@ -57,7 +57,7 @@ import PlanReview from "../plans/PlanReview";
 import OfficeMonitor from "../reports/OfficeMonitor";
 import OfficeReport from "../reports/OfficeReport";
 import { usePendingPlans } from "../../data/plans";
-import { useTasks, useTasksWithStatus, useOpenTasks, isFinished, isOverdue, useMeetingTasks } from "../../data/tasks";
+import { useTasks, useTasksWithStatus, useOpenTasks, isFinished, isOverdue, useMeetingTasks, useRequests } from "../../data/tasks";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -287,6 +287,8 @@ export default function AdminDashboard() {
    * for only by the people it is drawn for, it is a query the rules can prove.
    */
   const seesManagerLogs = isAdminRole(appUser);
+  // Requests managers made of this admin, waiting for an answer.
+  const requestsForMe = useRequests(seesManagerLogs ? appUser : null);
   // Meetings and days out with a rep are tasks now; today's read like log entries.
   const meetingTasksToday = useMeetingTasks(seesManagerLogs, localDateStr(), localDateStr());
   const logsToday = useMemo(() => [
@@ -1630,8 +1632,9 @@ export default function AdminDashboard() {
           : `${myOpenTasks} open today`,
         overdueMine + (hasOfficeTeam ? overdueTeam : 0) > 0
           ? `${overdueMine + (hasOfficeTeam ? overdueTeam : 0)} overdue` : "",
+        requestsForMe.length > 0 ? `${requestsForMe.length} request${requestsForMe.length === 1 ? "" : "s"} to answer` : "",
       ].filter(Boolean).join(" · "),
-      warn: overdueMine + (hasOfficeTeam ? overdueTeam : 0) > 0,
+      warn: overdueMine + (hasOfficeTeam ? overdueTeam : 0) > 0 || requestsForMe.length > 0,
     },
     // Done work on their team, waiting for them to close. A count, not a
     // notification per task: Done already counts as finished everywhere.

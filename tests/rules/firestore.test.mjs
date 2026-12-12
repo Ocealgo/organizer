@@ -2474,3 +2474,90 @@ describe('deleting a task', () => {
     await assertFails(deleteDoc(doc(asUser(U.mgrPlus), 'tasks', 'open')))
   })
 })
+
+describe('a manager asking an admin: a request, not an order', () => {
+  const O1 = 'office_r1' // reports to manager_1
+  const ask = (over = {}) => ({
+    title: 'Approve the new rate card', date: '2026-12-07', status: 'todo', priority: 'medium',
+    assigneeUid: U.admin, assigneeName: 'Admin', reporterUid: U.mgr, reporterName: 'Manoj',
+    viewerUids: [U.admin, U.mgr], commentCount: 0, createdAt: 1, request: 'pending', ...over,
+  })
+  const put = (by, id, data) => setDoc(doc(asUser(by), 'tasks', id), data)
+  const upd = (by, id, data) => updateDoc(doc(asUser(by), 'tasks', id), data)
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'users', O1), {
+      email: 'or1@ocealgo.test', name: O1, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr, managerName: U.mgr,
+    })
+    await setDoc(doc(db, 'tasks', 'pending'), ask())
+    await setDoc(doc(db, 'tasks', 'accepted'), ask({ request: 'accepted', requestAt: 2 }))
+    await setDoc(doc(db, 'tasks', 'declined'), ask({ request: 'declined', requestAt: 2, requestNote: 'Not this month' }))
+  }))
+
+  it('a manager CAN ask an admin or a super admin, with an optional needed-by day', async () => {
+    await assertSucceeds(put(U.mgr, 'r1', ask()))
+    await assertSucceeds(put(U.mgr, 'r2', ask({ neededBy: '2026-12-10' })))
+    await assertSucceeds(put(U.mgr, 'r3', ask({ assigneeUid: U.sa, assigneeName: 'Super', viewerUids: [U.sa, U.mgr] })))
+  })
+
+  it('a manager CANNOT ask staff or a rep, nor send it already answered, nor with a target date', async () => {
+    await assertFails(put(U.mgr, 'r1', ask({ assigneeUid: O1, assigneeName: O1, viewerUids: [O1, U.mgr] })))
+    await assertFails(put(U.mgr, 'r2', ask({ request: 'accepted' })))
+    await assertFails(put(U.mgr, 'r3', ask({ targetDate: '2026-12-09' })))
+    await assertFails(put(U.mgr, 'r4', ask({ neededBy: 'soon' })))
+    await assertFails(put(U.mgr, 'r5', ask({ status: 'in_progress' })))
+  })
+
+  it('only a sales manager CAN ask; staff and admins CANNOT', async () => {
+    await assertFails(put(O1, 'r1', ask({ reporterUid: O1, reporterName: O1, viewerUids: [U.admin, O1] })))
+    await assertFails(put(U.admin2, 'r2', ask({ reporterUid: U.admin2, viewerUids: [U.admin, U.admin2] })))
+  })
+
+  it('a plain task CANNOT carry request fields', async () => {
+    const { request, ...plain } = ask({ assigneeUid: O1, assigneeName: O1, viewerUids: [O1, U.mgr] })
+    await assertSucceeds(put(U.mgr, 'p1', plain))
+    await assertFails(put(U.mgr, 'p2', { ...plain, neededBy: '2026-12-10' }))
+  })
+
+  it('the admin asked CAN accept, or decline with a reason; a reason is needed', async () => {
+    await assertSucceeds(upd(U.admin, 'pending', { request: 'accepted', requestAt: 3, updatedAt: 3 }))
+  })
+  it('declining needs a reason', async () => {
+    await assertFails(upd(U.admin, 'pending', { request: 'declined', requestAt: 3, updatedAt: 3 }))
+    await assertFails(upd(U.admin, 'pending', { request: 'declined', requestNote: '', requestAt: 3, updatedAt: 3 }))
+    await assertSucceeds(upd(U.admin, 'pending', { request: 'declined', requestNote: 'Not this month', requestAt: 3, updatedAt: 3 }))
+  })
+
+  it('another admin CANNOT answer it; the manager CANNOT accept it for them', async () => {
+    await assertFails(upd(U.admin2, 'pending', { request: 'accepted', requestAt: 3, updatedAt: 3 }))
+    await assertFails(upd(U.mgr, 'pending', { request: 'accepted', requestAt: 3, updatedAt: 3 }))
+  })
+
+  it('the manager CAN withdraw it while pending, not after an answer', async () => {
+    await assertSucceeds(upd(U.mgr, 'pending', { request: 'withdrawn', requestAt: 3, updatedAt: 3 }))
+    await assertFails(upd(U.mgr, 'accepted', { request: 'withdrawn', requestAt: 3, updatedAt: 3 }))
+    await assertFails(upd(U.admin, 'declined', { request: 'accepted', requestAt: 3, updatedAt: 3 }))
+  })
+
+  it('the manager CANNOT edit or delete it', async () => {
+    await assertFails(upd(U.mgr, 'pending', { title: 'Changed', updatedAt: 3 }))
+    await assertFails(upd(U.mgr, 'accepted', { priority: 'urgent', updatedAt: 3 }))
+    await assertFails(deleteDoc(doc(asUser(U.mgr), 'tasks', 'pending')))
+  })
+
+  it('the admin CANNOT work on a pending or declined request', async () => {
+    await assertFails(upd(U.admin, 'pending', { status: 'in_progress', updatedAt: 3 }))
+    await assertFails(upd(U.admin, 'declined', { status: 'in_progress', updatedAt: 3 }))
+    await assertFails(upd(U.admin, 'pending', { spentMins: 30, updatedAt: 3 }))
+  })
+
+  it('once accepted, the admin CAN move it and edit it', async () => {
+    await assertSucceeds(upd(U.admin, 'accepted', { status: 'in_progress', updatedAt: 3 }))
+    await assertSucceeds(upd(U.admin, 'accepted', { title: 'Rate card v2', targetDate: '2026-12-12', updatedAt: 4 }))
+  })
+
+  it('both sides CAN read it', async () => {
+    await assertSucceeds(getDoc(doc(asUser(U.mgr), 'tasks', 'pending')))
+    await assertSucceeds(getDoc(doc(asUser(U.admin), 'tasks', 'pending')))
+    await assertFails(getDoc(doc(asUser(O1), 'tasks', 'pending')))
+  })
+})

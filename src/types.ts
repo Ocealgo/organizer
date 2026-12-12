@@ -577,6 +577,7 @@ export interface Alert {
     | 'expense_unfiled' | 'expense_verified'
     | 'team_changed'
     | 'task_assigned' | 'task_status' | 'task_comment' | 'task_mention' | 'task_due' | 'task_deleted'
+    | 'task_request' | 'task_request_reply'
     | 'plan_submitted' | 'plan_returned' | 'plan_approved' | 'month_submitted' | 'month_closed'
   message: string; relatedId: string; read: boolean; createdAt: number
   /** Where tapping it lands, e.g. `/?go=expenses`. Relative paths only. */
@@ -2138,7 +2139,22 @@ export interface Task {
    * manager and admins, who can read it, see which one it was.
    */
   followUpOf?: string
+  /**
+   * A manager asking an admin (or super admin) for something: a request, not
+   * an order. Pending until that admin accepts it, when it becomes their task;
+   * or they decline it (with a reason), or the manager withdraws it. Only an
+   * accepted one shows on boards. Absent on every other task.
+   */
+  request?: TaskRequestState
+  /** Why it was declined. */
+  requestNote?: string
+  /** When it was answered or withdrawn. */
+  requestAt?: number
+  /** The day the manager hopes for. A wish, not a deadline: never overdue. */
+  neededBy?: string
 }
+
+export type TaskRequestState = 'pending' | 'accepted' | 'declined' | 'withdrawn'
 
 export type TaskKind = 'meeting' | 'joint_field'
 
@@ -2248,7 +2264,7 @@ export interface TaskFile {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request'
   from?: string
   to?: string
   by: string; byName: string

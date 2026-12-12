@@ -929,6 +929,25 @@ service cloud.firestore {
            && !('followUpOf' in d) && !('seriesId' in d));
     }
 
+    // A manager asking an admin: a request, not an order. Made pending, by a
+    // sales manager, of an approved admin or super admin, as an ordinary task
+    // (no meeting, series, follow-up or target date; neededBy is only a wish).
+    function newRequestOk(d) {
+      return d.request == 'pending'
+        && isSalesManager()
+        && d.reporterUid == request.auth.uid
+        && userDoc(d.assigneeUid).status == 'approved'
+        && roleOf(d.assigneeUid) in ['admin', 'super_admin']
+        && d.status == 'todo'
+        && !d.keys().hasAny(['kind', 'seriesId', 'followUpOf', 'targetDate', 'logged', 'planId', 'requestNote', 'requestAt'])
+        && (!('neededBy' in d) || (d.neededBy is string && d.neededBy.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    // Anything but a request still waiting on (or refused by) its admin.
+    function liveTask(d) {
+      return d.get('request', 'accepted') == 'accepted';
+    }
+
     // A follow-up names the meeting it came from, which has to be a meeting
     // set by whoever is making the follow-up.
     function followUpOk(d) {
@@ -1081,7 +1100,10 @@ service cloud.firestore {
         && !('spentMins' in request.resource.data)
         && seriesTaskOk(id, request.resource.data)
         && followUpOk(request.resource.data)
-        && mayAssignTask(request.resource.data.assigneeUid)
+        && ('request' in request.resource.data
+            ? newRequestOk(request.resource.data)
+            : (mayAssignTask(request.resource.data.assigneeUid)
+               && !request.resource.data.keys().hasAny(['neededBy', 'requestNote', 'requestAt'])))
         && viewersOk(request.resource.data)
         && ((request.resource.data.reporterUid == request.auth.uid
              && !request.resource.data.keys().hasAny(['planId', 'planLineKey']))
@@ -1093,6 +1115,7 @@ service cloud.firestore {
       // anything else carries none.
       allow update: if approved()
         && resource.data.assigneeUid == request.auth.uid
+        && liveTask(resource.data)
         && workerStatus(resource.data.status)
         && workerStatus(request.resource.data.status)
         && onlyChanged(['status', 'completedAt', 'updatedAt'])
@@ -1105,11 +1128,36 @@ service cloud.firestore {
       // like a new assignment.
       allow update: if approved()
         && resource.data.reporterUid == request.auth.uid
+        && !('request' in resource.data)
         && resource.data.status != 'closed'
         && onlyChanged(['title', 'date', 'targetDate', 'priority', 'notes', 'estimateMins', 'checklist', 'assigneeUid', 'assigneeName', 'viewerUids', 'updatedAt'])
         && taskShapeOk(request.resource.data)
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);
+
+      // A request: the admin asked accepts it (it becomes theirs) or declines
+      // it with a reason; the manager may withdraw it. Only while pending.
+      allow update: if approved()
+        && resource.data.get('request', '') == 'pending'
+        && onlyChanged(['request', 'requestNote', 'requestAt', 'updatedAt'])
+        && request.resource.data.requestAt is int
+        && ((resource.data.assigneeUid == request.auth.uid
+             && (request.resource.data.request == 'accepted'
+                 || (request.resource.data.request == 'declined'
+                     && request.resource.data.requestNote is string
+                     && request.resource.data.requestNote.size() > 0
+                     && request.resource.data.requestNote.size() <= 500)))
+            || (resource.data.reporterUid == request.auth.uid
+                && request.resource.data.request == 'withdrawn'));
+
+      // An accepted request is the admin's own work: they edit it. The
+      // manager who asked does not (they comment and add files).
+      allow update: if approved()
+        && resource.data.get('request', '') == 'accepted'
+        && resource.data.assigneeUid == request.auth.uid
+        && resource.data.status != 'closed'
+        && onlyChanged(['title', 'date', 'targetDate', 'priority', 'notes', 'estimateMins', 'checklist', 'updatedAt'])
+        && taskShapeOk(request.resource.data);
 
       // Close: Done to Closed, stamped with who and when.
       allow update: if mayCloseTask(resource.data.assigneeUid)
@@ -1148,8 +1196,9 @@ service cloud.firestore {
       // The checklist: ticked and added to by the person it is for, whoever
       // set it, and whoever closes their work. Not once it is closed.
       allow update: if approved()
+        && liveTask(resource.data)
         && (resource.data.assigneeUid == request.auth.uid
-            || resource.data.reporterUid == request.auth.uid
+            || (resource.data.reporterUid == request.auth.uid && !('request' in resource.data))
             || mayCloseTask(resource.data.assigneeUid))
         && resource.data.status != 'closed'
         && onlyChanged(['checklist', 'updatedAt'])
@@ -1158,6 +1207,7 @@ service cloud.firestore {
       // Time put in: logged by the person it is for, only ever added to.
       allow update: if approved()
         && resource.data.assigneeUid == request.auth.uid
+        && liveTask(resource.data)
         && onlyChanged(['spentMins', 'updatedAt'])
         && request.resource.data.spentMins is int
         && request.resource.data.spentMins > resource.data.get('spentMins', 0)
@@ -1170,7 +1220,8 @@ service cloud.firestore {
       // Whoever set it may delete it until it is closed (closed work is on the
       // record); an admin, any time.
       allow delete: if isAdmin()
-        || (approved() && resource.data.reporterUid == request.auth.uid && resource.data.status != 'closed');
+        || (approved() && resource.data.reporterUid == request.auth.uid && resource.data.status != 'closed'
+            && !('request' in resource.data));
 
       match /comments/{c} {
         allow read: if seesTask(get(/databases/$(database)/documents/tasks/$(id)));

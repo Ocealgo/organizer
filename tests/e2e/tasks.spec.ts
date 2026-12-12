@@ -770,3 +770,52 @@ test('whoever set a task deletes it after confirming, and the person it was for 
   await staff.getByText(/Notifications/).first().click()
   await expect(staff.getByText(/deleted the task “Throwaway brief”/)).toBeVisible()
 })
+
+/** The manager asks Asha Admin from My tasks. */
+async function askAdmin(page: import('@playwright/test').Page, what: string) {
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await page.getByRole('button', { name: 'New task' }).click()
+  await page.getByTestId('task-kind').getByRole('button', { name: 'Ask an admin' }).click()
+  await page.getByTestId('task-ask-of').getByText('Pick an admin').click()
+  await page.getByRole('option', { name: /Asha Admin/ }).click()
+  await page.getByTestId('task-form').getByPlaceholder('e.g. Design the Diwali poster').fill(what)
+  await page.getByTestId('task-form').getByRole('button', { name: 'Send request' }).click()
+  await expect(page.getByTestId('task-asked')).toContainText('1 waiting')
+}
+
+test('a manager asks an admin; the admin accepts and it becomes their task', async ({ page, loginAs, asAlso }) => {
+  await loginAs('manager')
+  await askAdmin(page, 'Approve the new rate card')
+
+  const admin = await asAlso('admin')
+  await expect(admin.getByRole('button', { name: /^Tasks/ }).first()).toContainText('1 request to answer')
+  await admin.getByRole('button', { name: /^Tasks/ }).first().click()
+  await admin.getByTestId('task-requests').getByText('Approve the new rate card').click()
+  await admin.getByTestId('task-request').getByRole('button', { name: 'Accept' }).click()
+  await expect(admin.getByTestId('task-request')).toContainText('It is your task now.')
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await expect(page.getByTestId('task-asked')).toContainText('0 waiting')
+})
+
+test('an admin declines a request with a reason, and the manager sees why', async ({ page, loginAs, asAlso }) => {
+  await loginAs('manager')
+  await askAdmin(page, 'Extra van for Saturday')
+
+  const admin = await asAlso('admin')
+  await admin.getByRole('button', { name: /^Tasks/ }).first().click()
+  await admin.getByTestId('task-requests').getByText('Extra van for Saturday').click()
+  await admin.getByTestId('task-request').getByRole('button', { name: 'Decline' }).click()
+  await admin.getByLabel('Why you are declining').fill('Both vans are booked')
+  await admin.getByTestId('task-request').getByRole('button', { name: /Decline/ }).last().click()
+  await expect(admin.getByTestId('task-request')).toContainText('Both vans are booked')
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: /^My tasks/ }).click()
+  await page.getByTestId('task-asked').getByText(/Asked of admins/).click()
+  await expect(page.getByTestId('task-asked')).toContainText('Both vans are booked')
+})
