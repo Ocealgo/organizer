@@ -486,8 +486,9 @@ export default function ManagerLog({ onBack }: Props) {
                         </div>
                       )}
                       {/* What their tasks show for the day, and their note on it. */}
-                      <div data-testid="manager-day-tasks" style={{ marginTop: 8, paddingLeft: 12, borderLeft: `0.5px solid ${t.border}`,
-                        display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div data-testid="manager-day-tasks" style={{ marginTop: 10, background: t.tint, borderRadius: 6,
+                        padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <Eyebrow>Task updates</Eyebrow>
                         <DayActions uid={p.uid} date={date} compact />
                         <DayNoteView uid={p.uid} date={date} />
                       </div>
