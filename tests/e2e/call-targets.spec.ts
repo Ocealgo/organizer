@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures/app'
 import type { Page } from '@playwright/test'
-import { todayLocal, dayFromToday, loggedCall, reportsTo, storedField } from './fixtures/seed'
+import { todayLocal, dayFromToday, loggedCall, reportsTo, storedField, callTarget, openDay } from './fixtures/seed'
 
 /**
  * The Calls report: the funnel from calls made to orders, per person, against
@@ -80,4 +80,23 @@ test('an admin sets a manager’s call target', async ({ page, loginAs }) => {
   await row.getByRole('button', { name: 'Set target' }).click()
   await expect.poll(() => storedField(`call_targets/e2e_manager_${month()}`, 'calls')).toBe(150)
   await expect(row.getByTestId('calls-figures')).toContainText('Calls 0 / 150')
+})
+
+test('Monitor managers shows a manager’s call target on their card, and nothing for one without', async ({ page, loginAs }) => {
+  await openDay('manager', todayLocal())
+  await openDay('managerPlus', todayLocal())
+  await callTarget('manager', 160, 15)
+  await loggedCall('manager', { result: 'ordered', outcomeCategory: 'order_booked' })
+  await loggedCall('manager', { result: 'no_answer' })
+
+  await loginAs('admin')
+  await page.getByRole('button', { name: /^Reports/ }).first().click()
+  await page.getByRole('button', { name: /^Monitor managers/ }).click()
+
+  const manoj = page.getByTestId('manager-day').filter({ hasText: 'Manoj Manager' }).first()
+  await expect(manoj.getByTestId('manager-day-calls')).toContainText('2 / 160 calls · 1 / 15 orders')
+  await expect(manoj.getByTestId('manager-day-calls')).toContainText('2 calls on the day')
+  const meena = page.getByTestId('manager-day').filter({ hasText: 'Meena Manager' }).first()
+  await expect(meena).toBeVisible()
+  await expect(meena.getByTestId('manager-day-calls')).toHaveCount(0)
 })
