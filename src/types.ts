@@ -2216,6 +2216,19 @@ export interface ManagerActivityAudit {
 export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'closed'
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
 
+/** Who to call back, and whose call it came from. */
+export interface TaskCallBack {
+  leadId?: string
+  partyId?: string
+  name: string
+  phone?: string
+  area?: string
+  fromUid: string
+  fromName: string
+  /** The call that set it (remote_contacts), or the last one that moved it. */
+  contactId: string
+}
+
 export interface Task {
   id?: string
   title: string
@@ -2277,6 +2290,14 @@ export interface Task {
    * admins: viewerUids is just the manager.
    */
   kind?: TaskKind
+  /**
+   * A call-back, made by the server from a call that ended "interested"
+   * (functions/callBacks.js). A rep's goes to their manager; anyone else's to
+   * themselves. The next call to the same lead or shop moves or closes it.
+   */
+  callBack?: TaskCallBack
+  /** `lead_<id>` or `party_<id>`: how the next call finds the open call-back. */
+  callBackKey?: string
   /** Who was there, or the one rep being accompanied. Named, not shown it. */
   withUids?: string[]
   withNames?: string[]

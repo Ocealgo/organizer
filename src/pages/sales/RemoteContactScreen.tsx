@@ -26,6 +26,8 @@ interface Props {
   appUser: AppUser
   session: DutySession
   onBack: () => void
+  /** Open straight on this lead or shop: the call a call-back task asks for. */
+  start?: { leadId?: string; partyId?: string }
 }
 
 /** Every way of reaching a shop except going to it. */
@@ -54,7 +56,7 @@ type Outcome = 'ordered' | 'interested' | 'not_interested' | 'not_a_fit'
  * A lead that orders is added to Network on the spot, as a prospect like any
  * shop added in the field, and the order is booked against it.
  */
-export default function RemoteContactScreen({ appUser, session, onBack }: Props) {
+export default function RemoteContactScreen({ appUser, session, onBack, start }: Props) {
   const { t } = useTheme()
 
   const [parties, setParties] = useState<Party[]>([])
@@ -126,6 +128,25 @@ export default function RemoteContactScreen({ appUser, session, onBack }: Props)
     return onSnapshot(q, snap =>
       setAllocations(snap.docs.map(d => ({ id: d.id, ...d.data() } as UnifiedAllocation))))
   }, [party?.id])
+
+  // Opened from a call-back task: go straight to that lead or shop, once the
+  // shops are in (a lead that became a shop is called as the shop).
+  const [started, setStarted] = useState(false)
+  useEffect(() => {
+    if (started || !start || parties.length === 0) return
+    setStarted(true)
+    if (start.partyId) {
+      const p = parties.find(x => x.id === start.partyId)
+      if (p) pickParty(p)
+      return
+    }
+    if (start.leadId) {
+      findLead(start.leadId)
+        .then(l => { if (l) pickLead(l) })
+        .catch(e => console.error('[RemoteContact] could not open the lead', e))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [start, parties, started])
 
   // The new-number form looks the number up as soon as it is a whole one:
   // a shop with that number, or a lead somebody already made for it.

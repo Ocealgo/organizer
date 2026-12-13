@@ -212,3 +212,6 @@ Object.assign(exports, require('./attendance'))
 const taskJobs = require('./taskJobs')
 exports.makeRepeatingTasks = taskJobs.makeRepeatingTasks
 exports.remindDueTomorrow = taskJobs.remindDueTomorrow
+
+// Call-back tasks from logged calls. Only the trigger is exported.
+exports.callBackTasks = require('./callBacks').callBackTasks

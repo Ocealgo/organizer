@@ -871,3 +871,9 @@ export async function callsTo(leadId: string): Promise<Record<string, unknown>[]
   const snap = await getFirestore(admin()).collection('remote_contacts').where('leadId', '==', leadId).get()
   return snap.docs.map(d => d.data()).sort((a, b) => (a.at as number) - (b.at as number))
 }
+
+/** The call-back tasks a lead or shop has had (`lead_<phone>` or `party_<id>`). */
+export async function callBackTasks(key: string): Promise<Record<string, unknown>[]> {
+  const snap = await getFirestore(admin()).collection('tasks').where('callBackKey', '==', key).get()
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }))
+}

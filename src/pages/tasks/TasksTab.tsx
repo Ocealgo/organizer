@@ -13,7 +13,7 @@ import TaskCalendar from './TaskCalendar'
 import ScopePicker from '../../components/ScopePicker'
 import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
 import ClosedView from './ClosedView'
-import type { Task, TaskStatus } from '../../types'
+import type { Task, TaskStatus, TaskCallBack } from '../../types'
 import { PageHeader, EmptyState, GhostButton, ChipGroup, Field, Note, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import DayPicker from '../../components/DayPicker'
@@ -50,8 +50,10 @@ const dayLabel = (s: string, today: string) => {
  *
  * `focusUid` opens it on one person (from My team).
  */
-export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding, backToCaller }: {
+export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding, backToCaller, onLogCall }: {
   onBack: () => void
+  /** Log the call a call-back task asks for. Only where calls can be logged (Your day). */
+  onLogCall?: (c: TaskCallBack) => void
   /** Open with the new-task form already out (Your day → Add my task). */
   startAdding?: boolean
   /** Back from the task given in initialTaskId leaves Tasks altogether. */
@@ -185,7 +187,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   if (!appUser) return null
   // A task opened from a list elsewhere (My activity) goes back there, not to
   // a board the person never saw.
-  if (openId) return <TaskDetail key={openId} id={openId} team={team} onOpenTask={setOpenId}
+  if (openId) return <TaskDetail key={openId} id={openId} team={team} onOpenTask={setOpenId} onLogCall={onLogCall}
     onBack={() => { if (backToCaller && openId === initialTaskId) onBack(); else setOpenId(undefined) }} />
 
   const focusName = who !== 'all' ? team.byUid.get(who)?.name : undefined
@@ -215,6 +217,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
             `#${taskCode(x.id)}`,
             kindLabel(x),
             x.followUpOf && x.reporterUid === appUser.uid ? 'follow-up' : '',
+            x.callBack ? `call back · from ${x.callBack.fromUid === appUser.uid ? 'your call' : `${x.callBack.fromName.split(' ')[0]}’s call`}` : '',
             scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
             x.targetDate && !isFinished(x) && !overdue(x) ? `target ${dayLabel(x.targetDate, today)}` : '',
