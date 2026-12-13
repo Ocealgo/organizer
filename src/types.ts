@@ -1837,17 +1837,24 @@ export interface SalesTarget {
  * admin for managers (or anyone); nobody sets their own. Kept apart from the
  * packet target: a different thing measured, set by a different rule.
  *
- * Shown only in the Calls report. A rep's home does not show it.
+ * Set in Planner → Targets, read in the Calls report and Monitor managers.
+ * A rep's home does not show it.
  */
 export interface CallTarget {
   id?: string
   uid: string
   name: string
-  /** YYYY-MM */
+  /** YYYY-MM: the month this target applies in. */
   month: string
-  /** Calls and messages to make, answered or not. Zero means none set. */
+  /**
+   * What the two numbers are per: each working day, each week (Monday to
+   * Sunday), or the whole month. Absent on targets set before periods
+   * existed, which were all monthly; read it through callTargetPeriod.
+   */
+  period?: CallPeriod
+  /** Calls and messages to make per period, answered or not. Zero means none set. */
   calls: number
-  /** Calls that should end in an order. Zero means none set. */
+  /** Calls per period that should end in an order. Zero means none set. */
   orders: number
   setByUid: string
   setByName: string
@@ -1855,6 +1862,15 @@ export interface CallTarget {
 }
 
 export const callTargetId = (uid: string, month: string) => `${uid}_${month}`
+
+export type CallPeriod = 'day' | 'week' | 'month'
+
+export const CALL_PERIOD_LABEL: Record<CallPeriod, string> = { day: 'Daily', week: 'Weekly', month: 'Monthly' }
+
+/** "a day", "a week", "a month": for "10 calls a day". */
+export const CALL_PERIOD_PER: Record<CallPeriod, string> = { day: 'a day', week: 'a week', month: 'a month' }
+
+export const callTargetPeriod = (t: Pick<CallTarget, 'period'>): CallPeriod => t.period ?? 'month'
 
 /** One target per person per month, enforced by the key rather than by hope. */
 export function salesTargetId(uid: string, month: string): string {

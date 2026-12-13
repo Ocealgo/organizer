@@ -897,10 +897,12 @@ export async function loggedCall(
 }
 
 /** A call target for this month, set by `by`. */
-export async function callTarget(who: UserKey, calls: number, orders: number, by: UserKey = 'admin'): Promise<void> {
+export async function callTarget(
+  who: UserKey, calls: number, orders: number, by: UserKey = 'admin', period: 'day' | 'week' | 'month' = 'month',
+): Promise<void> {
   const u = USERS[who], b = USERS[by]
   const month = todayLocal().slice(0, 7)
   await getFirestore(admin()).doc(`call_targets/${u.uid}_${month}`).set({
-    uid: u.uid, name: u.name, month, calls, orders, setByUid: b.uid, setByName: b.name, updatedAt: testNow(),
+    uid: u.uid, name: u.name, month, period, calls, orders, setByUid: b.uid, setByName: b.name, updatedAt: testNow(),
   })
 }

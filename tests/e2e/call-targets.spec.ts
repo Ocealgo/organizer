@@ -42,44 +42,77 @@ test('the funnel counts every call, answered or not, and the call-backs still ow
   await expect(figures).toContainText('ordered 0')
 })
 
-test('a manager sets a call target for their own rep, and not for themselves', async ({ page, loginAs }) => {
+async function openPlannerTargets(page: Page) {
+  await page.getByRole('button', { name: /^The week/ }).first().click()
+  await expect(page.getByRole('heading', { name: 'The week' })).toBeVisible()
+  await page.getByRole('button', { name: 'Targets', exact: true }).click()
+}
+
+test('a manager sets a daily call target for their own rep on Planner → Targets, and the report reads it', async ({ page, loginAs }) => {
   await reportsTo('rep', 'manager')
   await loggedCall('rep', { result: 'ordered', outcomeCategory: 'order_booked' })
+  await loggedCall('rep', { result: 'no_answer' })
 
   await loginAs('manager')
-  await openCallsReport(page)
+  await openPlannerTargets(page)
 
-  const row = page.getByTestId('calls-row-e2e_rep')
-  await row.getByRole('button', { name: /calls and target/i }).click()
-  await row.getByLabel('Calls to make').fill('300')
-  await row.getByLabel('Orders from calls').fill('20')
-  await row.getByRole('button', { name: 'Set target' }).click()
+  const box = page.getByTestId('call-target-e2e_rep')
+  await expect(box.getByTestId('call-target-status')).toHaveText('No call target')
+  await box.getByRole('button', { name: 'Daily', exact: true }).click()
+  await expect(box.getByText('Give a number of calls, orders, or both.')).toBeVisible()
+  await box.getByLabel('Calls a day').fill('10')
+  await box.getByLabel('Orders a day').fill('1')
+  await box.getByRole('button', { name: 'Save calls' }).click()
 
   const id = `call_targets/e2e_rep_${month()}`
-  await expect.poll(() => storedField(id, 'calls')).toBe(300)
-  expect(await storedField(id, 'orders')).toBe(20)
+  await expect.poll(() => storedField(id, 'period')).toBe('day')
+  expect(await storedField(id, 'calls')).toBe(10)
+  expect(await storedField(id, 'orders')).toBe(1)
   expect(await storedField(id, 'setByUid')).toBe('e2e_manager')
-  await expect(row.getByTestId('calls-figures')).toContainText('Calls 1 / 300')
-  await expect(row.getByTestId('calls-figures')).toContainText('ordered 1 / 20')
-  await expect(row).toContainText('Target set by Manoj Manager')
+  await expect(box.getByTestId('call-target-status')).toContainText('10 calls and 1 order a day · today 2 / 10 calls · 1 / 1 orders')
 
-  // Their own row is in the My team view only through Mine; it offers no target.
-  await page.getByTestId('scope').getByRole('button', { name: 'Mine' }).click()
-  const own = page.getByTestId('calls-row-e2e_manager')
-  await own.getByRole('button', { name: /calls/i }).click()
-  await expect(own.getByTestId('call-target-form')).toHaveCount(0)
+  // The report reads it, and offers nothing to change.
+  await page.goto('/')
+  await openCallsReport(page)
+  const row = page.getByTestId('calls-row-e2e_rep')
+  await expect(row.getByTestId('calls-target')).toContainText('Target 10 calls and 1 order a day · today 2 / 10 calls · 1 / 1 orders')
+  await expect(page.getByLabel('Calls to make')).toHaveCount(0)
+  await expect(page.getByText('Call targets are set in Planner → Targets.')).toBeVisible()
 })
 
-test('an admin sets a manager’s call target', async ({ page, loginAs }) => {
-  await loginAs('admin')
-  await openCallsReport(page)
+test('No target takes a call target away', async ({ page, loginAs }) => {
+  await reportsTo('rep', 'manager')
+  await callTarget('rep', 50, 5, 'manager', 'week')
 
-  const row = page.getByTestId('calls-row-e2e_manager')
-  await row.getByRole('button', { name: /calls and target/i }).click()
-  await row.getByLabel('Calls to make').fill('150')
-  await row.getByRole('button', { name: 'Set target' }).click()
+  await loginAs('manager')
+  await openPlannerTargets(page)
+  const box = page.getByTestId('call-target-e2e_rep')
+  await expect(box.getByTestId('call-target-status')).toContainText('50 calls and 5 orders a week')
+  await box.getByRole('button', { name: 'No target' }).click()
+  await box.getByRole('button', { name: 'Save calls' }).click()
+  await expect.poll(() => storedField(`call_targets/e2e_rep_${month()}`, 'calls')).toBeUndefined()
+  await expect(box.getByTestId('call-target-status')).toHaveText('No call target')
+})
+
+test('a manager cannot set the call target of a rep who does not report to them, nor any manager’s', async ({ page, loginAs }) => {
+  await loginAs('manager')
+  await openPlannerTargets(page)
+  // Priya has no manager: her packet target is the manager's to set, her call target is not.
+  const priya = page.getByTestId('call-target-e2e_rep2')
+  await expect(priya).toContainText('Only an admin sets this: Priya does not report to you.')
+  await expect(priya.getByRole('button', { name: 'Save calls' })).toHaveCount(0)
+  await expect(page.getByTestId('manager-call-targets')).toHaveCount(0)
+})
+
+test('an admin sets a manager’s call target on Planner → Targets', async ({ page, loginAs }) => {
+  await loginAs('admin')
+  await openPlannerTargets(page)
+  const manoj = page.getByTestId('manager-call-targets').getByTestId('call-target-e2e_manager')
+  await manoj.getByRole('button', { name: 'Monthly', exact: true }).click()
+  await manoj.getByLabel('Calls a month').fill('150')
+  await manoj.getByRole('button', { name: 'Save calls' }).click()
   await expect.poll(() => storedField(`call_targets/e2e_manager_${month()}`, 'calls')).toBe(150)
-  await expect(row.getByTestId('calls-figures')).toContainText('Calls 0 / 150')
+  expect(await storedField(`call_targets/e2e_manager_${month()}`, 'period')).toBe('month')
 })
 
 test('Monitor managers shows a manager’s call target on their card, and nothing for one without', async ({ page, loginAs }) => {

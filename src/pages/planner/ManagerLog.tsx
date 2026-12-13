@@ -25,7 +25,7 @@ import { useMeetingTasks, STATUS_LABEL } from '../../data/tasks'
 import { localDateStr } from '../../utils/date'
 import DayActions, { DayNoteView } from '../../components/DayActions'
 import type { CallTarget, RemoteContact } from '../../types'
-import { callResultOf } from '../../types'
+import { hasTarget, progressOn, progressText, targetText, weekStartOf } from '../../data/callFunnel'
 
 interface Props {
   onBack: () => void
@@ -255,22 +255,26 @@ export default function ManagerLog({ onBack }: Props) {
       () => setCallTargets([]),
     )
     const u2 = onSnapshot(
-      query(collection(db, 'remote_contacts'), where('date', '>=', `${months[0]}-01`), where('date', '<=', to)),
+      // From the Monday before the first month, where a weekly target's first week starts.
+      query(collection(db, 'remote_contacts'), where('date', '>=', weekStartOf(`${months[0]}-01`)), where('date', '<=', to)),
       s => setMgrCalls(s.docs.map(d => d.data() as RemoteContact).filter(c => c.role === 'sales_manager')),
       () => setMgrCalls([]),
     )
     return () => { u1(); u2() }
   }, [isAdmin, months, to])
 
-  /** "Calls 42 / 160 · orders 3 / 15 this month", up to and including `date`; null with no target. */
+  /**
+   * A manager's call target as it stood on `date`: that day for a daily one,
+   * the week to that day for a weekly one, the month to that day for a
+   * monthly one. Null with no target that month.
+   */
   const callLine = (uid: string, date: string) => {
-    const month = date.slice(0, 7)
-    const tg = callTargets.find(x => x.uid === uid && x.month === month)
-    if (!tg || (tg.calls <= 0 && tg.orders <= 0)) return null
-    const mine = mgrCalls.filter(c => c.uid === uid && c.date >= `${month}-01` && c.date <= date)
-    const ordered = mine.filter(c => callResultOf(c) === 'ordered').length
-    const thatDay = mine.filter(c => c.date === date).length
-    return { calls: mine.length, ordered, thatDay, target: tg }
+    const tg = callTargets.find(x => x.uid === uid && x.month === date.slice(0, 7))
+    if (!hasTarget(tg)) return null
+    return {
+      progress: progressOn(tg, mgrCalls, date, today),
+      thatDay: mgrCalls.filter(c => c.uid === uid && c.date === date).length,
+    }
   }
 
   const changes = useMemo(
@@ -473,11 +477,12 @@ export default function ManagerLog({ onBack }: Props) {
                       {/* Their call target for the month, if one is set: made so far against it. */}
                       {calls && (
                         <div data-testid="manager-day-calls" style={{ fontSize: 12, color: t.text2, marginTop: 6 }}>
-                          <span style={{ color: t.text3 }}>Call target · </span>
-                          {calls.target.calls > 0 && `${calls.calls} / ${calls.target.calls} calls`}
-                          {calls.target.calls > 0 && calls.target.orders > 0 && ' · '}
-                          {calls.target.orders > 0 && `${calls.ordered} / ${calls.target.orders} orders`}
-                          {` this month by this day · ${calls.thatDay} ${calls.thatDay === 1 ? 'call' : 'calls'} on the day`}
+                          <span style={{ color: t.text3 }}>Call target {targetText(calls.progress.target)} · </span>
+                          <span style={{ color: calls.progress.met ? t.good : undefined }}>
+                            {progressText({ ...calls.progress, span: calls.progress.period === 'day' ? 'on the day'
+                              : calls.progress.period === 'week' ? 'the week to this day' : 'the month to this day' })}
+                          </span>
+                          {calls.progress.period !== 'day' && ` · ${calls.thatDay} ${calls.thatDay === 1 ? 'call' : 'calls'} on the day`}
                         </div>
                       )}
                       {/* What their tasks show for the day, and their note on it. */}

@@ -12,7 +12,10 @@ import {
   divideByProductAcrossDays, dayTotalsFromProducts,
 } from '../../types'
 import { useAuth } from '../../context/AuthContext'
-import { mayActFor, isFieldStaff } from '../../auth/permissions'
+import { mayActFor, isFieldStaff, isAdminRole } from '../../auth/permissions'
+import CallTargetEditor from '../../components/CallTargetEditor'
+import { useCallTargets, maySetCallTarget } from '../../data/callTargets'
+import { hasTarget, progressOn, monthRecord } from '../../data/callFunnel'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
 import CustomSelect from '../../components/CustomSelect'
@@ -71,6 +74,8 @@ export default function Planner({ onBack }: Props) {
   const [tab, setTab] = useState<Tab>('assign')
   const [weekStart, setWeekStart] = useState(mondayOf(localDateStr()))
   const [reps, setReps] = useState<AppUser[]>([])
+  /** Sales managers, for the call targets an admin sets them on the Targets tab. */
+  const [managers, setManagers] = useState<AppUser[]>([])
   const [routes, setRoutes] = useState<SalesRoute[]>([])
   const [plans, setPlans] = useState<WorkPlan[]>([])
   const [holidays, setHolidays] = useState<Holiday[]>([])
@@ -128,6 +133,22 @@ export default function Planner({ onBack }: Props) {
   const [noteFor, setNoteFor] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
 
+  // Call targets for the month on the Targets tab, and what progress on them reads.
+  const callTargets = useCallTargets(targetMonth, tab === 'targets')
+  const todayStr = localDateStr()
+  /** The Calls part of a card: the editor, remounted whenever the stored target changes. */
+  const callEditor = (person: AppUser) => {
+    const tg = callTargets.targetOf(person.uid)
+    const live = hasTarget(tg) ? tg : undefined
+    return (
+      <CallTargetEditor key={`${person.uid}_${targetMonth}_${tg?.updatedAt ?? 'none'}`}
+        person={person} month={targetMonth} viewer={appUser!} target={live}
+        progress={live && targetMonth === todayStr.slice(0, 7) ? progressOn(live, callTargets.calls, todayStr, todayStr) : null}
+        record={live && targetMonth <= todayStr.slice(0, 7) ? monthRecord(live, callTargets.calls, targetMonth, todayStr, callTargets.working) : null}
+        canEdit={maySetCallTarget(appUser, person)} />
+    )
+  }
+
   /** Monday to Saturday. Sunday is a day off and cannot be worked, so it is never offered. */
   const week = useMemo(
     () => Array.from({ length: 6 }, (_, i) => addDays(weekStart, i)),
@@ -136,13 +157,15 @@ export default function Planner({ onBack }: Props) {
   const weekEnd = week[week.length - 1]
 
   useEffect(() => {
-    const u1 = onSnapshot(collection(db, 'users'), s =>
-      setReps(s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
-        .filter(u => u.status === 'approved'
+    const u1 = onSnapshot(collection(db, 'users'), s => {
+      const all = s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
+        .sort((a, b) => a.name.localeCompare(b.name))
+      setReps(all.filter(u => u.status === 'approved'
           && isFieldStaff(u)
           // A manager plans their own reportees and anyone not yet assigned.
-          && mayActFor(appUser, u))
-        .sort((a, b) => a.name.localeCompare(b.name))))
+          && mayActFor(appUser, u)))
+      setManagers(all.filter(u => u.status === 'approved' && u.role === 'sales_manager' && u.uid !== appUser?.uid))
+    })
     const u2 = onSnapshot(collection(db, 'sales_routes'), s =>
       setRoutes(s.docs.map(d => ({ id: d.id, ...d.data() } as SalesRoute))
         .filter(r => r.active !== false)
@@ -952,6 +975,11 @@ export default function Planner({ onBack }: Props) {
               earliest days so the dailies still add up to the month. Change any of them
               afterwards: a day off the usual round still owes its packets, so the figure
               belongs to the rep and the day rather than to a beat.
+              <br /><br />
+              <strong>Calls</strong> on each card is a separate target: calls to make and orders
+              from calls, per day, week or month, or none. Save it with <strong>Save calls</strong>.
+              A manager sets it for the reps who report to them; an admin for anyone, and for
+              managers below.
             </Note>
 
             {targetError && <Note tone="warn">{targetError}</Note>}
@@ -1288,11 +1316,30 @@ export default function Planner({ onBack }: Props) {
                           </>
                         )
                       })()}
+                      {appUser && callEditor(r)}
                     </div>
                   )
                 })}
               </div>
               </ScrollList>
+            )}
+
+            {/* Managers carry call targets only, and only an admin sets them. */}
+            {isAdminRole(appUser) && managers.length > 0 && (
+              <div data-testid="manager-call-targets">
+                <div style={{ margin: '10px 0 10px' }}><Eyebrow>Managers · call targets</Eyebrow></div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {managers.filter(m => !targetWho || m.uid === targetWho).map(m => (
+                    <div key={m.uid} data-testid={`target-card-${m.uid}`} style={{
+                      background: t.card, border: `0.5px solid ${t.border2}`, borderRadius: 8,
+                      padding: '16px 16px 14px',
+                    }}>
+                      <div style={{ fontSize: 15, fontWeight: 500, color: t.text, marginBottom: 10 }}>{m.name}</div>
+                      {callEditor(m)}
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </FilterBox>
         )}

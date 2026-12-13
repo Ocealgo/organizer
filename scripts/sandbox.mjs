@@ -1428,17 +1428,18 @@ async function callFunnel() {
   const thisMonth = todayLocal().slice(0, 7)
   const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1)
   const lastMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  // Every period on show: Ravi and Manoj daily, Arjun and Kiran weekly, Priya monthly.
   const TARGETS = [
-    { u: USERS.rep, calls: 120, orders: 12, by: admin },
-    { u: USERS.rep2, calls: 90, orders: 8, by: admin },
-    { u: ARJUN, calls: 110, orders: 10, by: KIRAN },
-    { u: USERS.manager, calls: 160, orders: 15, by: admin },
-    { u: KIRAN, calls: 140, orders: 12, by: admin },
+    { u: USERS.rep, period: 'day', calls: 5, orders: 0, by: admin },
+    { u: USERS.rep2, period: 'month', calls: 90, orders: 8, by: admin },
+    { u: ARJUN, period: 'week', calls: 25, orders: 2, by: KIRAN },
+    { u: USERS.manager, period: 'day', calls: 7, orders: 1, by: admin },
+    { u: KIRAN, period: 'week', calls: 35, orders: 3, by: admin },
   ]
   for (const month of [lastMonth, thisMonth]) {
     for (const tg of TARGETS) {
       await db.doc(`call_targets/${tg.u.uid}_${month}`).set({
-        uid: tg.u.uid, name: tg.u.name, month, calls: tg.calls, orders: tg.orders,
+        uid: tg.u.uid, name: tg.u.name, month, period: tg.period, calls: tg.calls, orders: tg.orders,
         setByUid: tg.by.uid, setByName: tg.by.name, updatedAt: Date.now(),
       })
     }
@@ -1508,7 +1509,8 @@ async function main() {
   console.log('  Products in Reports, or in Monitor reps → Report, to read them together.')
   console.log('\n  Calls: five weeks of calls for Ravi, Priya, Arjun, Manoj and Kiran, to shops')
   console.log('  and to leads, answered or not. Reports → Calls (admin or manager) for the')
-  console.log('  funnel and the call targets. As manager3 (Kiran): My tasks has Arjun\'s')
+  console.log('  funnel. Planner → Targets sets call targets: daily, weekly, monthly or none')
+  console.log('  (Ravi and Manoj daily, Arjun and Kiran weekly, Priya monthly). As manager3 (Kiran): My tasks has Arjun\'s')
   console.log('  call-backs, some overdue; Log the call opens the lead. As rep, start the day')
   console.log('  and Log a call or message: the leads list, call-back days and a new number.')
   console.log('  Re-seed at any time without restarting: npm run sandbox:reseed\n')

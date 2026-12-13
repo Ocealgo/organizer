@@ -780,6 +780,7 @@ service cloud.firestore {
         && id == request.resource.data.uid + '_' + request.resource.data.month
         && request.resource.data.calls is int && request.resource.data.calls >= 0
         && request.resource.data.orders is int && request.resource.data.orders >= 0
+        && request.resource.data.get('period', 'month') in ['day', 'week', 'month']
         && request.resource.data.setByUid == request.auth.uid
         && (isAdmin()
             || (hasPerm('assign_work') && managerOf(request.resource.data.uid) == request.auth.uid));

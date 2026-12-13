@@ -1,22 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
-import { collection, query, where, doc, setDoc, deleteDoc } from 'firebase/firestore'
+import { collection, query, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import {
-  AppUser, CallTarget, RemoteContact, callTargetId, callOutcomeText, ORDER_CHANNEL_LABEL,
+  AppUser, CallTarget, RemoteContact, callOutcomeText, ORDER_CHANNEL_LABEL,
 } from '../../types'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope, type Scope } from '../../data/team'
-import { isAdminRole } from '../../auth/permissions'
 import {
   CallKind, CALL_KIND_LABEL, Funnel, emptyFunnel, addCall, hitRate, ofKind, owedCallBacks,
+  hasTarget, progressOn, monthRecord, targetText, progressText, recordText, MonthRecord, PeriodProgress,
 } from '../../data/callFunnel'
+import { useCallTargets } from '../../data/callTargets'
 import ScopePicker from '../../components/ScopePicker'
 import DateInput from '../../components/DateInput'
 import {
-  PageHeader, ChipGroup, EmptyState, StatGrid, StatCard, Field, Eyebrow,
-  GhostButton, PrimaryButton, ShowHide, inputStyle,
+  PageHeader, ChipGroup, EmptyState, StatGrid, StatCard, Field, Eyebrow, ShowHide,
 } from '../../components/ui'
 import { localDateStr, localMonthStr } from '../../utils/date'
 
@@ -29,19 +29,6 @@ const addDays = (s: string, n: number) => { const d = new Date(s + 'T00:00:00');
 const CALLER_ROLES: AppUser['role'][] = ['offline_sales', 'sales_manager']
 
 /**
- * May this viewer set this person's call target? An admin, for anyone but
- * themselves; a manager who plans work, for the people who report to them.
- * The same as the rules on call_targets.
- */
-export function maySetCallTarget(viewer: AppUser | null | undefined, person: AppUser): boolean {
-  if (!viewer || person.uid === viewer.uid) return false
-  if (isAdminRole(viewer)) return true
-  return viewer.role === 'sales_manager'
-    && viewer.permissions?.assign_work === true
-    && person.managerId === viewer.uid
-}
-
-/**
  * Calls: the funnel from calls made to orders, per person, against the call
  * targets set for them.
  *
@@ -51,8 +38,8 @@ export function maySetCallTarget(viewer: AppUser | null | undefined, person: App
  * logged with. Call-backs owed are those still open today, whenever they
  * were asked for, attributed to whoever made the call that asked.
  *
- * Targets are set here: by a manager for their own reps, by an admin for
- * managers (or anyone). They show only here, never on a rep's home.
+ * Call targets are read here and set in Planner → Targets: daily, weekly or
+ * monthly. A daily or weekly one reads as days or weeks met in the month.
  */
 export default function CallsReport({ onBack }: { onBack: () => void }) {
   const { appUser } = useAuth()
@@ -84,12 +71,8 @@ export default function CallsReport({ onBack }: { onBack: () => void }) {
     )
   }, [loadFrom, loadTo])
 
-  const [targets, setTargets] = useState<CallTarget[]>([])
-  useEffect(() => onSnapshot(
-    query(collection(db, 'call_targets'), where('month', '==', month)),
-    snap => setTargets(snap.docs.map(d => ({ id: d.id, ...d.data() } as CallTarget))),
-    () => setTargets([]),
-  ), [month])
+  const { targets: allTargets, working } = useCallTargets(month)
+  const targets = allTargets.filter(hasTarget)
 
   const test = inScope(appUser, team, scope)
   const visible = calls.filter(c => test(c.uid) && ofKind(c, kind))
@@ -119,6 +102,14 @@ export default function CallsReport({ onBack }: { onBack: () => void }) {
       overdue: theirOwed.filter(o => o.date < today).length,
       owedList: theirOwed.sort((a, b) => a.date.localeCompare(b.date)),
       target: targets.find(tg => tg.uid === u.uid),
+    }
+  }).map(r => {
+    const tg = r.target
+    return {
+      ...r,
+      // Where they stand now (only in the current month), and the month's record.
+      progress: tg && month === today.slice(0, 7) ? progressOn(tg, calls, today, today) : null,
+      record: tg && month <= today.slice(0, 7) ? monthRecord(tg, calls, month, today, working) : null,
     }
   })
   const total = emptyFunnel()
@@ -171,7 +162,7 @@ export default function CallsReport({ onBack }: { onBack: () => void }) {
           ) : (
             <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
               {rows.map(r => (
-                <PersonRow key={r.u.uid} row={r} viewer={appUser} month={month}
+                <PersonRow key={r.u.uid} row={r} viewer={appUser}
                   open={open === r.u.uid} onToggle={() => setOpen(open === r.u.uid ? null : r.u.uid)} today={today} />
               ))}
             </div>
@@ -179,7 +170,8 @@ export default function CallsReport({ onBack }: { onBack: () => void }) {
         </div>
 
         <div style={{ fontSize: 12, color: t.text3, lineHeight: 1.6, maxWidth: 620 }}>
-          A call has nothing behind it but the caller’s word, so these are kept apart from
+          Call targets are set in Planner → Targets. A target counts every call, whatever the
+          filter above. A call has nothing behind it but the caller’s word, so these are kept apart from
           visits and never counted as coverage. A call to a lead that ordered and became a
           shop counts as a lead’s.
         </div>
@@ -196,16 +188,16 @@ interface Row {
   overdue: number
   owedList: ReturnType<typeof owedCallBacks>
   target?: CallTarget
+  progress: PeriodProgress | null
+  record: MonthRecord | null
 }
 
-function PersonRow({ row, viewer, month, open, onToggle, today }: {
-  row: Row; viewer: AppUser | null; month: string; open: boolean; onToggle: () => void; today: string
+function PersonRow({ row, viewer, open, onToggle, today }: {
+  row: Row; viewer: AppUser | null; open: boolean; onToggle: () => void; today: string
 }) {
   const { t } = useTheme()
   const { u, f, target } = row
-  const canSet = maySetCallTarget(viewer, u)
   const rate = hitRate(f)
-  const against = (n: number, of?: number) => of ? `${n} / ${of}` : `${n}`
   const short = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 
   return (
@@ -214,28 +206,31 @@ function PersonRow({ row, viewer, month, open, onToggle, today }: {
         <span style={{ fontSize: 15, fontWeight: 500, color: t.text }}>
           {u.name}{viewer?.uid === u.uid ? ' (you)' : ''}
         </span>
-        <ShowHide open={open} onToggle={onToggle} what={canSet ? 'calls and target' : 'calls'} />
+        <ShowHide open={open} onToggle={onToggle} what="calls" />
       </div>
       <div data-testid="calls-figures" style={{ fontSize: 13, color: t.text2, marginTop: 6, lineHeight: 1.7 }}>
-        <span>Calls {against(f.calls, target?.calls || undefined)}</span>
+        <span>Calls {f.calls}</span>
         {' · '}<span>reached {f.reached}</span>
         {' · '}<span>interested {f.interested}</span>
         {' · '}<span style={{ color: row.overdue ? t.warn : undefined }}>
           call-backs {row.owed}{row.overdue ? ` (${row.overdue} overdue)` : ''}
         </span>
-        {' · '}<span>ordered {against(f.ordered, target?.orders || undefined)}</span>
+        {' · '}<span>ordered {f.ordered}</span>
         {rate !== null ? ` · ${rate}% hit rate` : ''}
       </div>
-      {target && (target.calls > 0 || target.orders > 0) && (
-        <div style={{ fontSize: 12, color: t.text3, marginTop: 2 }}>
-          Target set by {target.setByName}
-        </div>
-      )}
+      <div data-testid="calls-target" style={{ fontSize: 12, color: t.text3, marginTop: 2, lineHeight: 1.6 }}>
+        {target
+          ? ['Target ' + targetText(target), row.progress ? progressText(row.progress) : '',
+             // A monthly target in the current month already reads as "this month" above.
+             row.record && !(row.record.period === 'month' && row.progress) ? (row.record.period === 'month'
+               ? `${row.record.calls} / ${target.calls || '–'} calls · ${row.record.ordered} / ${target.orders || '–'} orders`
+               : recordText(row.record)) : '',
+             `set by ${target.setByName}`].filter(Boolean).join(' · ')
+          : 'No call target'}
+      </div>
 
       {open && (
         <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {/* Remounted when the stored target changes, so it never edits a stale copy. */}
-          {canSet && <TargetForm key={`${month}_${target?.updatedAt ?? 'none'}`} person={u} viewer={viewer!} month={month} target={target} />}
 
           {row.owedList.length > 0 && (
             <div>
@@ -264,72 +259,6 @@ function PersonRow({ row, viewer, month, open, onToggle, today }: {
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-function TargetForm({ person, viewer, month, target }: {
-  person: AppUser; viewer: AppUser; month: string; target?: CallTarget
-}) {
-  const { t } = useTheme()
-  const [calls, setCalls] = useState(target?.calls ? String(target.calls) : '')
-  const [orders, setOrders] = useState(target?.orders ? String(target.orders) : '')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
-
-  const num = (s: string) => (s.trim() === '' ? 0 : Number(s))
-  const valid = [calls, orders].every(s => s.trim() === '' || /^\d{1,5}$/.test(s.trim()))
-  const nothing = num(calls) === 0 && num(orders) === 0
-
-  async function save() {
-    setBusy(true); setMsg(null)
-    try {
-      const id = callTargetId(person.uid, month)
-      if (nothing) {
-        if (target) await deleteDoc(doc(db, 'call_targets', id))
-      } else {
-        const data: Omit<CallTarget, 'id'> = {
-          uid: person.uid, name: person.name, month,
-          calls: num(calls), orders: num(orders),
-          setByUid: viewer.uid, setByName: viewer.name, updatedAt: Date.now(),
-        }
-        await setDoc(doc(db, 'call_targets', id), data)
-      }
-      setMsg('Saved.')
-    } catch (e: any) {
-      console.error('[CallsReport] could not save the target', e)
-      setMsg(e?.message || 'Could not save the target.')
-    } finally { setBusy(false) }
-  }
-
-  return (
-    <div data-testid="call-target-form">
-      <div style={{ marginBottom: 8 }}><Eyebrow>{`Target for ${new Date(`${month}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long' })}`}</Eyebrow></div>
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <div style={{ width: 150 }}>
-          <Field label="Calls to make">
-            <input inputMode="numeric" aria-label="Calls to make" value={calls}
-              onChange={e => setCalls(e.target.value.replace(/\D/g, '').slice(0, 5))}
-              placeholder="0" style={inputStyle(t)} />
-          </Field>
-        </div>
-        <div style={{ width: 150 }}>
-          <Field label="Orders from calls">
-            <input inputMode="numeric" aria-label="Orders from calls" value={orders}
-              onChange={e => setOrders(e.target.value.replace(/\D/g, '').slice(0, 5))}
-              placeholder="0" style={inputStyle(t)} />
-          </Field>
-        </div>
-        <PrimaryButton onClick={save} disabled={busy || !valid || (nothing && !target)}>
-          {busy ? 'Saving…' : target ? 'Update target' : 'Set target'}
-        </PrimaryButton>
-        {target && (
-          <GhostButton onClick={() => { setCalls(''); setOrders('') }} disabled={busy}>Clear</GhostButton>
-        )}
-      </div>
-      <div style={{ fontSize: 12, color: msg && msg !== 'Saved.' ? t.warn : t.text3, marginTop: 8, lineHeight: 1.6 }}>
-        {msg ?? 'Calls counts every call and message, answered or not. Leave both empty, or clear them and save, to remove the target.'}
-      </div>
     </div>
   )
 }
