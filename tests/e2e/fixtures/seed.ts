@@ -877,3 +877,21 @@ export async function callBackTasks(key: string): Promise<Record<string, unknown
   const snap = await getFirestore(admin()).collection('tasks').where('callBackKey', '==', key).get()
   return snap.docs.map(d => ({ id: d.id, ...d.data() }))
 }
+
+/** A call already logged, for specs about what the reports read off calls. */
+export async function loggedCall(
+  who: UserKey, over: Record<string, unknown> & { result: string },
+): Promise<void> {
+  const u = USERS[who]
+  const at = testNow()
+  const data: Record<string, unknown> = {
+    uid: u.uid, name: u.name, role: u.role, sessionId: `open_${u.uid}_${todayLocal()}`,
+    date: todayLocal(), partyId: 'party_shop', partyName: 'Anand Stores', channel: 'phone',
+    at, createdAt: at,
+    ...over,
+  }
+  // `partyId: undefined` in `over` means a call to a lead: drop it, since the
+  // Admin SDK refuses undefined values.
+  for (const k of Object.keys(data)) if (data[k] === undefined) delete data[k]
+  await getFirestore(admin()).collection('remote_contacts').add(data)
+}

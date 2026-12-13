@@ -29,6 +29,7 @@ import { survey, resetPerson, ResetSurvey, ResetProgress } from "../../data/rese
 import SalesReport from "../reports/SalesReport";
 import RepMonitor from "../reports/RepMonitor";
 import ReportsHome from "../reports/ReportsHome";
+import CallsReport from "../reports/CallsReport";
 import OpportunitiesScreen from "../reports/OpportunitiesScreen";
 import BeatManager from "../planner/BeatManager";
 import Planner from "../planner/Planner";
@@ -81,6 +82,7 @@ type SubScreen =
   | "reports"
   | "field"
   | "reportsHome"
+  | "calls"
   | "opportunities"
   | "settings"
   | "designations"
@@ -1279,8 +1281,11 @@ export default function AdminDashboard() {
         onOpenOfficeMonitor={fromReports("officeMonitor")}
         onOpenOfficeReport={fromReports("officeReport")}
         onOpenManagers={isAdminRole(appUser) ? fromReports("managerLog") : undefined}
+        onOpenCalls={fromReports("calls")}
       />
     );
+  if (subScreen === "calls")
+    return <CallsReport onBack={() => setSubScreen("reportsHome")} />;
   if (subScreen === "opportunities")
     return <OpportunitiesScreen onBack={() => setSubScreen(detailBack)} />;
   if (subScreen === "reports")

@@ -1827,6 +1827,35 @@ export interface SalesTarget {
   updatedAt?: number
 }
 
+// ── CALL TARGETS ─────────────────────────────────────────────────────────────
+/**
+ * How many calls a person is expected to make in a month, and how many of
+ * them should end in an order.
+ *
+ * Two numbers on purpose: one for effort (every call counts, unanswered ones
+ * included) and one for result. A manager sets them for their own reps, an
+ * admin for managers (or anyone); nobody sets their own. Kept apart from the
+ * packet target: a different thing measured, set by a different rule.
+ *
+ * Shown only in the Calls report. A rep's home does not show it.
+ */
+export interface CallTarget {
+  id?: string
+  uid: string
+  name: string
+  /** YYYY-MM */
+  month: string
+  /** Calls and messages to make, answered or not. Zero means none set. */
+  calls: number
+  /** Calls that should end in an order. Zero means none set. */
+  orders: number
+  setByUid: string
+  setByName: string
+  updatedAt: number
+}
+
+export const callTargetId = (uid: string, month: string) => `${uid}_${month}`
+
 /** One target per person per month, enforced by the key rather than by hope. */
 export function salesTargetId(uid: string, month: string): string {
   return `${uid}_${month}`

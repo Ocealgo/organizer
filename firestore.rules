@@ -764,6 +764,31 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ── CALL TARGETS ────────────────────────────────────────────────────────
+    // Calls to make in a month and how many should end in an order. A manager
+    // sets them for the people who report to them, and only those: not
+    // somebody with no manager, not another manager, not themselves. An admin
+    // sets them for anyone but themselves. The id is "<uid>_<month>".
+    match /call_targets/{id} {
+      allow read: if isAdmin()
+        || hasPerm('view_reports')
+        || hasPerm('assign_work')
+        || (resource != null && resource.data.uid == request.auth.uid);
+
+      allow create, update: if request.resource.data.uid is string
+        && request.resource.data.uid != request.auth.uid
+        && id == request.resource.data.uid + '_' + request.resource.data.month
+        && request.resource.data.calls is int && request.resource.data.calls >= 0
+        && request.resource.data.orders is int && request.resource.data.orders >= 0
+        && request.resource.data.setByUid == request.auth.uid
+        && (isAdmin()
+            || (hasPerm('assign_work') && managerOf(request.resource.data.uid) == request.auth.uid));
+
+      allow delete: if resource.data.uid != request.auth.uid
+        && (isAdmin()
+            || (hasPerm('assign_work') && managerOf(resource.data.uid) == request.auth.uid));
+    }
+
     // ── LEADS ───────────────────────────────────────────────────────────────
     // A number called that is not a shop in Network yet. The id is the phone
     // number, so one number is one lead whoever calls it.
