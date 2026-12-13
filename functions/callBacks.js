@@ -157,7 +157,10 @@ exports.callBackTasks = onDocumentCreated(
   { document: 'remote_contacts/{contactId}', region: REGION },
   async event => {
     const c = event.data?.data()
-    if (!c) return
+    // `seeded`: written by the sandbox seed, which replays callBackFor itself,
+    // in order. Left to this trigger, hundreds of calls written at once would
+    // be handled out of order. Nothing in the app writes it.
+    if (!c || c.seeded) return
     try { await callBackFor(getFirestore(), event.params.contactId, c) }
     catch (e) {
       // ALREADY_EXISTS: made on an earlier delivery of this same call.

@@ -35,6 +35,7 @@ import {
 } from '../tests/e2e/fixtures/seed.ts'
 import { divideByProductAcrossDays, dayTotalsFromProducts } from '../src/types.ts'
 import { DEFAULT_SALES_MANAGER_PERMISSIONS } from '../src/auth/permissions.ts'
+import { createRequire } from 'node:module'
 
 /**
  * Two public holidays, one gone and one ahead, so the planner's calendar shows
@@ -1265,6 +1266,186 @@ async function taskShowcase() {
   }
 }
 
+// ── CALLS, LEADS, CALL-BACKS, CALL TARGETS ──────────────────────────────────
+/**
+ * Five weeks of calls for the three reps and two managers: to their shops and
+ * to leads (numbers not in Network yet), answered or not, so the Calls report
+ * has a funnel to read and the calls screen has leads to work.
+ *
+ * Each lead's calls follow on from each other: a lead that said no is closed,
+ * one that ordered became a shop (a prospect in Network) and is called as the
+ * shop after that, and an interested call sets a call-back day, some of them
+ * already gone, so there are overdue ones.
+ *
+ * Call-back tasks are made by the trigger's own code, replayed here call by
+ * call in order; the calls carry `seeded` so the live trigger leaves them be.
+ * Arjun reports to Kiran, so Arjun's call-backs are on Kiran's board. Ravi and
+ * Priya have no manager, so theirs make none and show only on the lead.
+ */
+const LEAD_NAMES = [
+  'Lakshmi Medicals', 'Joseph Agencies', 'Sreeja Stores', 'Thomas Traders', 'Nila Baby Store',
+  'Amma Supermarket', 'Kairali Pharmacy', 'Green Valley Mart', 'Mother Care Kochi', 'Sunrise Provisions',
+  'Little Steps Baby Shop', 'Periyar Medicals', 'Malabar Fresh', 'Cochin Kids World', 'St. Mary’s Pharmacy',
+  'Royal Hypermarket', 'Anugraha Stores', 'Kerala Baby Hub', 'Medplus Kaloor', 'Happy Family Mart',
+  'Vismaya Medicals', 'New India Stores', 'Tiny Tots Corner', 'Bethany Pharmacy', 'Al-Ameen Supermarket',
+  'Grace Baby Store', 'Pearl Medicals', 'Kumar Provisions', 'Daily Fresh Mart', 'Angel Kids Shop',
+]
+const LEAD_NO = ['Price too high', 'Happy with another brand', 'No demand from their customers', 'Buys from a distributor already', 'Did not want to talk']
+const SHOP_NO = [
+  ['no_order_stock_available', 'Adequate inventory on hand'],
+  ['no_order_stock_available', 'Next order expected in the following cycle'],
+  ['no_order_competitor', 'Stocked with an alternative brand'],
+  ['no_order_commercial', 'Scheme margin dissatisfaction'],
+]
+
+async function callFunnel() {
+  const db = getFirestore()
+  const require = createRequire(import.meta.url)
+  const { callBackFor } = require('../functions/callBacks.js')._callBacks
+  const r = rng(91)
+  const pick = (xs) => xs[Math.floor(r() * xs.length)]
+  const users = {}
+  for (const u of [USERS.rep, USERS.rep2, ARJUN, USERS.manager, KIRAN]) users[u.uid] = u
+
+  const CALLERS = [
+    { u: USERS.rep, perDay: [3, 6], shops: PEOPLE[0].outlets, area: 'Fort Kochi', session: (d) => `demo_${USERS.rep.uid}_${d}` },
+    { u: USERS.rep2, perDay: [2, 5], shops: PEOPLE[1].outlets, area: 'Kaloor', session: (d) => `demo_${USERS.rep2.uid}_${d}` },
+    { u: ARJUN, perDay: [3, 6], shops: PEOPLE[2].outlets, area: 'Kakkanad', session: (d) => `demo_${ARJUN.uid}_${d}` },
+    { u: USERS.manager, perDay: [5, 9], shops: ['party_dist', 'party_shop', 'sb_fort_1', 'sb_vytt_2'], area: 'Ernakulam', session: (d) => `calls_${USERS.manager.uid}_${d}` },
+    { u: KIRAN, perDay: [4, 8], shops: ['sb_kakk_1', 'sb_edap_1', 'sb_edap_2'], area: 'Edappally', session: (d) => `calls_${KIRAN.uid}_${d}` },
+  ]
+  const managerOf = { [ARJUN.uid]: KIRAN.uid }
+
+  // Six leads each to start with, more found as the weeks go on.
+  const leads = new Map()           // phone → lead
+  let phoneN = 0, nameN = 0
+  const newLead = (c, date) => {
+    const phone = `94470${String(10000 + phoneN++).padStart(5, '0')}`
+    const name = LEAD_NAMES[nameN++ % LEAD_NAMES.length] + (nameN > LEAD_NAMES.length ? ` ${Math.ceil(nameN / LEAD_NAMES.length)}` : '')
+    const l = {
+      name, phone, area: pick([c.area, c.area, 'Aluva', 'Thrippunithura', 'Kalamassery']),
+      ownerUid: c.u.uid, ownerName: c.u.name,
+      viewerUids: managerOf[c.u.uid] ? [c.u.uid, managerOf[c.u.uid]] : [c.u.uid],
+      status: 'open', createdAt: at(date, 9), updatedAt: at(date, 9),
+    }
+    leads.set(phone, l)
+    return l
+  }
+
+  // A result, weighted: most calls go nowhere, a few order.
+  const roll = (lead) => {
+    const x = r()
+    if (x < 0.27) return 'no_answer'
+    if (x < 0.37) return 'busy'
+    if (x < 0.41 && lead) return 'wrong_number'
+    const y = r()
+    if (y < (lead ? 0.14 : 0.32)) return 'ordered'
+    if (y < 0.55) return 'interested'
+    if (y < 0.88 || !lead) return 'not_interested'
+    return 'not_a_fit'
+  }
+
+  const calls = []
+  for (let back = 34; back >= 0; back--) {
+    const date = dayBack(back)
+    if (isDayOff(date)) continue
+    for (const c of CALLERS) {
+      const n = c.perDay[0] + Math.floor(r() * (c.perDay[1] - c.perDay[0] + 1))
+      for (let i = 0; i < n; i++) {
+        const t = at(date, 10 + Math.floor((i * 7) / n), Math.floor(r() * 59))
+        // Owed call-backs first, on or after their day; then an open lead; a new number; or a shop.
+        const mine = [...leads.values()].filter(l => l.ownerUid === c.u.uid && l.status === 'open')
+        const due = mine.filter(l => l.followUpDate && l.followUpDate <= date && r() < 0.6)
+        let lead = null
+        if (due.length) lead = pick(due)
+        else if (r() < 0.62) lead = mine.length && r() < 0.45 ? pick(mine) : newLead(c, date)
+        // A lead's number is its id; the rest of the call is to a shop.
+        let partyId, partyName
+        if (lead && lead.partyId) { partyId = lead.partyId; partyName = lead.partyName }
+        else if (!lead) { const o = outlet(pick(c.shops)); partyId = o.id; partyName = o.name }
+
+        const result = roll(!!lead && !lead.partyId)
+        const call = {
+          uid: c.u.uid, name: c.u.name, role: c.u.role,
+          sessionId: back === 0 && (c.u.uid === USERS.rep.uid || c.u.uid === USERS.rep2.uid)
+            ? `sandbox_today_${c.u.uid}` : c.session(date),
+          date, channel: r() < 0.8 ? 'phone' : 'whatsapp',
+          partyName: partyName ?? lead.name,
+          result, at: t, createdAt: t, seeded: true,
+        }
+        if (lead) call.leadId = lead.phone
+        if (!['no_answer', 'busy', 'wrong_number'].includes(result) && r() < 0.6)
+          call.contactPerson = pick(['Suresh', 'Mini', 'Rajesh', 'Anitha', 'Biju', 'Fathima', 'the owner'])
+        if (result === 'interested') {
+          call.followUpDate = dayBack(back - (2 + Math.floor(r() * 6)))
+          if (r() < 0.4) call.remarks = pick(['Wants the scheme in writing first', 'Call after the 15th', 'Owner back next week', 'Asked for samples'])
+        }
+        if (result === 'not_interested') {
+          if (lead && !lead.partyId) call.outcomeReason = pick(LEAD_NO)
+          else { const [cat, why] = pick(SHOP_NO); call.outcomeCategory = cat; call.outcomeReason = why }
+        }
+
+        // A lead that orders becomes a shop, then and there.
+        if (result === 'ordered' && lead && !lead.partyId) {
+          const pid = `sb_lead_${lead.phone}`
+          await db.doc(`parties/${pid}`).set({
+            name: lead.name, type: 'retailer', outletType: 'general', category: 'General Store',
+            phone: lead.phone, address: '', place: lead.area, district: '', state: '', pincode: '',
+            pricePerPacket: 0, packetsAllocated: 0, cartonsAllocated: 0, lowStockThreshold: 0,
+            status: 'prospect', addedBy: c.u.uid, addedByName: c.u.name, createdAt: t,
+          })
+          lead.partyId = pid; lead.partyName = lead.name; lead.status = 'converted'
+          call.partyId = pid
+        }
+        if (result === 'ordered' && (partyId || call.partyId)) call.outcomeCategory = 'order_booked'
+        if (partyId) call.partyId = partyId
+
+        // The lead moves on, by the same rule the app uses.
+        if (lead) {
+          if (lead.status !== 'converted')
+            lead.status = ['not_interested', 'not_a_fit', 'wrong_number'].includes(result) ? 'closed' : 'open'
+          if (result === 'interested') lead.followUpDate = call.followUpDate
+          else if (!['no_answer', 'busy'].includes(result)) delete lead.followUpDate
+          lead.lastResult = result; lead.lastContactAt = t; lead.lastContactByName = c.u.name; lead.updatedAt = t
+        }
+        calls.push(call)
+      }
+    }
+  }
+
+  for (const l of leads.values()) await db.doc(`leads/${l.phone}`).set(l)
+  // In order, so each call's call-back is made, moved or closed as it would have been.
+  calls.sort((a, b) => a.at - b.at)
+  let i = 0
+  for (const call of calls) {
+    const ref = db.doc(`remote_contacts/sb_call_${String(i++).padStart(4, '0')}`)
+    await ref.set(call)
+    await callBackFor(db, ref.id, call)
+  }
+
+  // Call targets: this month and last. Kiran sets Arjun's; the admin sets the rest.
+  const admin = USERS.admin
+  const thisMonth = todayLocal().slice(0, 7)
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1)
+  const lastMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  const TARGETS = [
+    { u: USERS.rep, calls: 120, orders: 12, by: admin },
+    { u: USERS.rep2, calls: 90, orders: 8, by: admin },
+    { u: ARJUN, calls: 110, orders: 10, by: KIRAN },
+    { u: USERS.manager, calls: 160, orders: 15, by: admin },
+    { u: KIRAN, calls: 140, orders: 12, by: admin },
+  ]
+  for (const month of [lastMonth, thisMonth]) {
+    for (const tg of TARGETS) {
+      await db.doc(`call_targets/${tg.u.uid}_${month}`).set({
+        uid: tg.u.uid, name: tg.u.name, month, calls: tg.calls, orders: tg.orders,
+        setByUid: tg.by.uid, setByName: tg.by.name, updatedAt: Date.now(),
+      })
+    }
+  }
+  console.log(` ${calls.length} calls, ${leads.size} leads`)
+}
+
 async function main() {
   console.log(`\n  Rebuilding the ${PROJECT_ID} world…`)
   // A line per step, so a slow or stuck emulator shows where it stopped.
@@ -1283,6 +1464,7 @@ async function main() {
   await step('a week in the office', officeWeek)
   await step('four weeks of office work', officeHistory)
   await step('tasks for every filter', taskShowcase)
+  await step('calls, leads, call-backs and call targets', callFunnel)
   await closeAdmin()
 
   console.log('\n  Signed-out and ready. Every account uses the same password.\n')
@@ -1324,6 +1506,11 @@ async function main() {
   console.log('  and tick Baby Wet Wipes 72s and Hand & Facial Wipes together. The last 45')
   console.log('  days already have visits that ordered both; tick several products under')
   console.log('  Products in Reports, or in Monitor reps → Report, to read them together.')
+  console.log('\n  Calls: five weeks of calls for Ravi, Priya, Arjun, Manoj and Kiran, to shops')
+  console.log('  and to leads, answered or not. Reports → Calls (admin or manager) for the')
+  console.log('  funnel and the call targets. As manager3 (Kiran): My tasks has Arjun\'s')
+  console.log('  call-backs, some overdue; Log the call opens the lead. As rep, start the day')
+  console.log('  and Log a call or message: the leads list, call-back days and a new number.')
   console.log('  Re-seed at any time without restarting: npm run sandbox:reseed\n')
 }
 
