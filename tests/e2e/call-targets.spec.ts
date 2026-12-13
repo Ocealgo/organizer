@@ -101,18 +101,46 @@ test('a manager cannot set the call target of a rep who does not report to them,
   const priya = page.getByTestId('call-target-e2e_rep2')
   await expect(priya).toContainText('Only an admin sets this: Priya does not report to you.')
   await expect(priya.getByRole('button', { name: 'Save calls' })).toHaveCount(0)
-  await expect(page.getByTestId('manager-call-targets')).toHaveCount(0)
+  // Managers are listed for an admin only.
+  await expect(page.getByTestId('target-card-e2e_manager2')).toHaveCount(0)
 })
 
 test('an admin sets a manager’s call target on Planner → Targets', async ({ page, loginAs }) => {
   await loginAs('admin')
   await openPlannerTargets(page)
-  const manoj = page.getByTestId('manager-call-targets').getByTestId('call-target-e2e_manager')
+  const manoj = page.getByTestId('call-target-e2e_manager')
   await manoj.getByRole('button', { name: 'Monthly', exact: true }).click()
   await manoj.getByLabel('Calls a month').fill('150')
   await manoj.getByRole('button', { name: 'Save calls' }).click()
   await expect.poll(() => storedField(`call_targets/e2e_manager_${month()}`, 'calls')).toBe(150)
   expect(await storedField(`call_targets/e2e_manager_${month()}`, 'period')).toBe('month')
+})
+
+test('an admin finds a manager in the Everybody list; their packet target is off until switched on', async ({ page, loginAs }) => {
+  await loginAs('admin')
+  await openPlannerTargets(page)
+
+  await page.getByRole('button', { name: 'Next month' }).locator('xpath=..')
+    .getByText('Everybody', { exact: true }).click()
+  await page.getByText('Manoj Manager · manager', { exact: true }).click()
+  const card = page.getByTestId('target-card-e2e_manager')
+  await expect(card).toBeVisible()
+  await expect(page.getByTestId('target-card-e2e_rep')).toHaveCount(0)
+
+  // Off: no packet boxes, the call target still there.
+  await expect(card.getByLabel('Baby Wet Wipes 72s packets for Manoj Manager')).toHaveCount(0)
+  await expect(card.getByTestId('call-target-e2e_manager')).toBeVisible()
+
+  await card.getByRole('button', { name: 'On', exact: true }).click()
+  await card.getByLabel('Baby Wet Wipes 72s packets for Manoj Manager').fill('500')
+  await card.getByRole('button', { name: 'Set target for Manoj Manager' }).click()
+  await expect.poll(() => storedField(`sales_targets/e2e_manager_${month()}`, 'units')).toBe(500)
+
+  // Off again takes it away, once confirmed.
+  await card.getByRole('button', { name: 'Off', exact: true }).click()
+  await page.getByRole('button', { name: 'Turn off', exact: true }).click()
+  await expect.poll(() => storedField(`sales_targets/e2e_manager_${month()}`, 'units')).toBeUndefined()
+  await expect(card.getByLabel('Baby Wet Wipes 72s packets for Manoj Manager')).toHaveCount(0)
 })
 
 test('Monitor managers shows a manager’s call target on their card, and nothing for one without', async ({ page, loginAs }) => {

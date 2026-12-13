@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { Fragment, useState, useEffect, useMemo } from 'react'
 import {
   collection, query, where, writeBatch, doc, deleteDoc, updateDoc, setDoc,
 } from 'firebase/firestore'
@@ -22,7 +22,7 @@ import CustomSelect from '../../components/CustomSelect'
 import { FilterBox, ScrollList } from '../../components/FilterBox'
 import {
   PageHeader, TabBar, Eyebrow, EmptyState, Note, Field,
-  GhostButton, PrimaryButton, inputStyle,
+  GhostButton, PrimaryButton, ChipGroup, inputStyle,
 } from '../../components/ui'
 import { localDateStr, localMonthStr, isSunday } from '../../utils/date'
 
@@ -132,6 +132,37 @@ export default function Planner({ onBack }: Props) {
   /** Which single day's note is open for editing, keyed `${uid}_${date}`. */
   const [noteFor, setNoteFor] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
+
+  /**
+   * Who the Targets tab lists: the reps, and for an admin the managers after
+   * them. A manager's packet target is off by default (packetOnFor holds a
+   * switch flipped on this screen); their call target is always there.
+   */
+  const targetPeople = useMemo(
+    () => [...reps, ...(isAdminRole(appUser) ? managers : [])],
+    [reps, managers, appUser],
+  )
+  const [packetOnFor, setPacketOnFor] = useState<Record<string, boolean>>({})
+  /** Switching a manager's packet target off takes away the one set, once confirmed. */
+  const togglePackets = async (person: AppUser, on: boolean, hasOne: boolean) => {
+    if (!on && hasOne) {
+      const ok = await showConfirm(
+        `Turn off ${person.name.split(' ')[0]}’s packet target?`,
+        `The packet target set for ${new Date(targetMonth + '-02').toLocaleDateString('en-IN', { month: 'long' })} is removed. Their call target stays.`,
+        'Turn off',
+      )
+      if (!ok) return
+      try {
+        await deleteDoc(doc(db, 'sales_targets', salesTargetId(person.uid, targetMonth)))
+        setTargetDraft(prev => { const n = { ...prev }; delete n[person.uid]; return n })
+        setDayDraft(prev => { const n = { ...prev }; delete n[person.uid]; return n })
+      } catch (e: any) {
+        setTargetError(e?.message || 'Could not turn the packet target off.')
+        return
+      }
+    }
+    setPacketOnFor(prev => ({ ...prev, [person.uid]: on }))
+  }
 
   // Call targets for the month on the Targets tab, and what progress on them reads.
   const callTargets = useCallTargets(targetMonth, tab === 'targets')
@@ -958,7 +989,7 @@ export default function Planner({ onBack }: Props) {
               <div style={{ flex: '0 1 240px', minWidth: 180 }}>
                 <CustomSelect value={targetWho} onChange={setTargetWho}
                   options={[{ value: '', label: 'Everybody' },
-                    ...reps.map(r => ({ value: r.uid, label: r.name }))]}
+                    ...targetPeople.map(r => ({ value: r.uid, label: r.role === 'sales_manager' ? `${r.name} · manager` : r.name }))]}
                   placeholder="Everybody" />
               </div>
             </div>
@@ -978,22 +1009,27 @@ export default function Planner({ onBack }: Props) {
               <br /><br />
               <strong>Calls</strong> on each card is a separate target: calls to make and orders
               from calls, per day, week or month, or none. Save it with <strong>Save calls</strong>.
-              A manager sets it for the reps who report to them; an admin for anyone, and for
-              managers below.
+              A manager sets it for the reps who report to them; an admin for anyone.
+              Managers are listed after the reps for an admin: their packet target is off
+              unless switched on.
             </Note>
 
             {targetError && <Note tone="warn">{targetError}</Note>}
 
-            {reps.length === 0 ? (
+            {targetPeople.length === 0 ? (
               <EmptyState
                 title="Nobody to set a target for"
                 body="Approved sales officers appear here."
               />
             ) : (
-              <ScrollList count={reps.filter(r => !targetWho || r.uid === targetWho).length} label="reps" height={1200}>
+              <ScrollList count={targetPeople.filter(r => !targetWho || r.uid === targetWho).length} label="people" height={1200}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '10px 0' }}>
-                {reps.filter(r => !targetWho || r.uid === targetWho).map(r => {
+                {targetPeople.filter(r => !targetWho || r.uid === targetWho).map((r, i, shown) => {
                   const existing = targets.find(x => x.uid === r.uid)
+                  // A manager's packet target is off unless one is set or it is switched on.
+                  const isMgr = r.role === 'sales_manager'
+                  const packetsOn = !isMgr || (packetOnFor[r.uid] ?? !!existing)
+                  const firstMgr = isMgr && (i === 0 || shown[i - 1].role !== 'sales_manager')
                   const ordered = packetsOrdered(allocations as any, r.uid, targetMonth)
                   // Cancelled orders are simply absent from the count above,
                   // which is the whole reason it is derived rather than stored.
@@ -1011,12 +1047,26 @@ export default function Planner({ onBack }: Props) {
                     || (targetNote[r.uid] ?? '') !== ''
 
                   return (
-                    // A card per rep, so where one rep ends and the next begins
-                    // is never a question — the rows used to run together.
-                    <div key={r.uid} data-testid={`target-card-${r.uid}`} style={{
+                    <Fragment key={r.uid}>
+                    {firstMgr && <div style={{ marginTop: 8 }}><Eyebrow>Managers</Eyebrow></div>}
+                    {/* A card per rep, so where one rep ends and the next begins
+                        is never a question — the rows used to run together. */}
+                    <div data-testid={`target-card-${r.uid}`} style={{
                       background: t.card, border: `0.5px solid ${t.border2}`, borderRadius: 8,
                       padding: '16px 16px 14px', display: 'flex', flexDirection: 'column', gap: 12,
                     }}>
+                      {isMgr && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                          {!packetsOn && (
+                            <span style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 500, color: t.text }}>{r.name}</span>
+                          )}
+                          <span style={{ fontSize: 13, color: t.text3 }}>Packet target</span>
+                          <ChipGroup<'off' | 'on'> value={packetsOn ? 'on' : 'off'}
+                            onChange={v => togglePackets(r, v === 'on', !!existing)}
+                            options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]} />
+                        </div>
+                      )}
+                      {packetsOn && (<>
                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
                         <span style={{ flex: 1, minWidth: 0 }}>
                           <span style={{ display: 'block', fontSize: 15, fontWeight: 500, color: t.text }}>
@@ -1316,31 +1366,16 @@ export default function Planner({ onBack }: Props) {
                           </>
                         )
                       })()}
+                      </>)}
                       {appUser && callEditor(r)}
                     </div>
+                    </Fragment>
                   )
                 })}
               </div>
               </ScrollList>
             )}
 
-            {/* Managers carry call targets only, and only an admin sets them. */}
-            {isAdminRole(appUser) && managers.length > 0 && (
-              <div data-testid="manager-call-targets">
-                <div style={{ margin: '10px 0 10px' }}><Eyebrow>Managers · call targets</Eyebrow></div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  {managers.filter(m => !targetWho || m.uid === targetWho).map(m => (
-                    <div key={m.uid} data-testid={`target-card-${m.uid}`} style={{
-                      background: t.card, border: `0.5px solid ${t.border2}`, borderRadius: 8,
-                      padding: '16px 16px 14px',
-                    }}>
-                      <div style={{ fontSize: 15, fontWeight: 500, color: t.text, marginBottom: 10 }}>{m.name}</div>
-                      {callEditor(m)}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </FilterBox>
         )}
       </div>
