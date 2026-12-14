@@ -171,6 +171,9 @@ export default function AdminDashboard() {
   const [datePeriodTo, setDatePeriodTo] = useState(localDateStr());
   const [allCheckIns, setAllCheckIns] = useState<CheckIn[]>([]);
   const [settingsMapperLink, setSettingsMapperLink] = useState('');
+  /** Super admin's switch for the Share button on tasks; on unless saved off. */
+  const [taskSharing, setTaskSharing] = useState(true);
+  const [taskSharingNote, setTaskSharingNote] = useState('');
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
   // Missed punch-in. The sweep reads these every five minutes, so a change
@@ -390,12 +393,27 @@ export default function AdminDashboard() {
   }, [appUser?.uid, appUser?.role]);
   const fieldOutNow = todayDuty.filter((d: any) => d.status === "active" && d.kind !== "office").length;
   useEffect(() => {
-    const p = new URLSearchParams(window.location.search);
-    if (p.get("go") === "tasks") { setTaskToOpen(p.get("task") || undefined); setSubScreen("tasks"); }
-    if (p.get("go") === "plans") { setPlanToOpen(p.get("plan") || undefined); setSubScreen("plans"); }
-    // A blocker an office worker wrote at the end of their day.
-    if (p.get("go") === "office") { setDetailBack("dashboard"); setSubScreen("officeMonitor"); }
-    if (p.get("go") === "toclose") setSubScreen("toClose");
+    const open = (p: URLSearchParams) => {
+      if (p.get("go") === "tasks") { setTasksFor(undefined); setTaskToOpen(p.get("task") || undefined); setSubScreen("tasks"); }
+      if (p.get("go") === "plans") { setPlanToOpen(p.get("plan") || undefined); setSubScreen("plans"); }
+      // A blocker an office worker wrote at the end of their day.
+      if (p.get("go") === "office") { setDetailBack("dashboard"); setSubScreen("officeMonitor"); }
+      if (p.get("go") === "toclose") setSubScreen("toClose");
+    };
+    open(new URLSearchParams(window.location.search));
+    // Followed once: left in place, a manager switching to the field view
+    // would be taken to the same task again by the field home.
+    if (window.location.search) window.history.replaceState({}, "", window.location.pathname);
+    // A notification tapped, or a shared task link opened, while the app is
+    // already up: the service worker posts the link (sw.ts) instead of
+    // changing the URL, so it is followed here as on the other homes.
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type !== "NAVIGATE" || typeof e.data.url !== "string") return;
+      try { open(new URL(e.data.url, window.location.origin).searchParams); }
+      catch { /* a malformed link is not worth breaking the screen over */ }
+    };
+    navigator.serviceWorker?.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker?.removeEventListener("message", onMessage);
   }, []);
   useEffect(() => {
     const today = localDateStr();
@@ -411,6 +429,7 @@ export default function AdminDashboard() {
     getDoc(doc(db, 'config', 'settings')).then(snap => {
       if (!snap.exists()) return;
       setSettingsMapperLink(snap.data().mapperLink || '');
+      setTaskSharing(snap.data().taskSharing !== false);
       const a = snap.data().attendance || {};
       setAttEnabled(a.enabled !== false);
       if (a.halfDayAt) setAttHalf(a.halfDayAt);
@@ -587,6 +606,33 @@ export default function AdminDashboard() {
                 {settingsSaving ? 'Saving' : settingsSaved ? 'Saved' : 'Save'}
               </PrimaryButton>
             </div>
+          </div>
+        </Section>
+
+        <Section label="Task links">
+          <div data-testid="settings-task-sharing" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 560 }}>
+            <div style={{ fontSize: 14, fontWeight: 400, color: t.text3, lineHeight: 1.6 }}>
+              A Share button on every task sends its link: WhatsApp and the rest on a phone, copied on a
+              computer. Only people already on the task can open it. Off hides the button for everybody;
+              a link sent before still opens.
+            </div>
+            <ChipGroup
+              options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }] as const}
+              value={taskSharing ? 'on' : 'off'}
+              onChange={async v => {
+                const next = v === 'on';
+                setTaskSharing(next);
+                setTaskSharingNote('');
+                try {
+                  await setDoc(doc(db, 'config', 'settings'), { taskSharing: next }, { merge: true });
+                  setTaskSharingNote(next ? 'Share is on for every task.' : 'Share is off for every task.');
+                } catch {
+                  setTaskSharing(!next);
+                  setTaskSharingNote('Could not save. Try again.');
+                }
+              }}
+            />
+            {taskSharingNote && <div role="status" style={{ fontSize: 13, color: t.text3 }}>{taskSharingNote}</div>}
           </div>
         </Section>
 
@@ -1342,7 +1388,7 @@ export default function AdminDashboard() {
     return <ToClose onBack={() => setSubScreen("dashboard")} />;
 
   if (subScreen === "tasks")
-    return <TasksTab focusUid={tasksFor} initialTaskId={taskToOpen}
+    return <TasksTab key={taskToOpen ?? "board"} focusUid={tasksFor} initialTaskId={taskToOpen}
       onBack={() => { setTasksFor(undefined); setTaskToOpen(undefined); setSubScreen("dashboard"); }} />;
 
   if (subScreen === "plans")
