@@ -36,6 +36,8 @@ interface Props {
   onOpenOfficeReport?: () => void
   /** Admins only; absent for everyone else, and the row with it. */
   onOpenManagers?: () => void
+  /** The calls funnel and call targets. */
+  onOpenCalls?: () => void
 }
 
 /** Month arithmetic that does not care what today is. */
@@ -76,7 +78,7 @@ const EMPTY: Totals = { visits: 0, outlets: 0, orderValue: 0, collected: 0 }
  * rather than how long anybody stood in a doorway.
  */
 export default function ReportsHome({
-  onBack, onOpenSales, onOpenOpportunities, onOpenMonitor, onOpenOfficeMonitor, onOpenOfficeReport, onOpenManagers,
+  onBack, onOpenSales, onOpenOpportunities, onOpenMonitor, onOpenOfficeMonitor, onOpenOfficeReport, onOpenManagers, onOpenCalls,
 }: Props) {
   const { t } = useTheme()
 
@@ -879,6 +881,11 @@ export default function ReportsHome({
             <ListRow title="Sales report"
               desc="Totals per person over any range, with conversion and an Excel export"
               onClick={onOpenSales} />
+            {onOpenCalls && (
+              <ListRow title="Calls"
+                desc="Calls made, reached, interested, call-backs owed and orders, per person, against call targets"
+                onClick={onOpenCalls} />
+            )}
           </RowGroup>
         </div>
 
@@ -887,7 +894,7 @@ export default function ReportsHome({
           collected. Calls and time-per-shop are deliberately left out — a call has nothing
           behind it but the rep’s word, and the visit timer measures how long the form was
           open rather than how long anybody stood in a doorway. Both would move the moment
-          somebody was measured on them.
+          somebody was measured on them. Calls are counted apart, in the Calls report.
         </div>
       </div>
     </div>

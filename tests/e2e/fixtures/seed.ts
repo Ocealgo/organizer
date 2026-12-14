@@ -849,3 +849,60 @@ export async function appealed(leaveId: string, reason = 'Phone battery died'): 
     status: 'unmark_requested', unmarkReason: reason,
   })
 }
+
+/** A lead somebody already made: a number called that is not a shop yet. */
+export async function lead(
+  owner: UserKey, phone: string, name: string,
+  over: Record<string, unknown> = {},
+): Promise<void> {
+  const u = USERS[owner]
+  const db = getFirestore(admin())
+  const a = (await db.doc(`users/${u.uid}`).get()).data() as { managerId?: string }
+  await db.doc(`leads/${phone}`).set({
+    name, phone, ownerUid: u.uid, ownerName: u.name,
+    viewerUids: a?.managerId ? [u.uid, a.managerId] : [u.uid],
+    status: 'open', createdAt: testNow(), updatedAt: testNow(),
+    ...over,
+  })
+}
+
+/** Every call logged against a lead, oldest first. */
+export async function callsTo(leadId: string): Promise<Record<string, unknown>[]> {
+  const snap = await getFirestore(admin()).collection('remote_contacts').where('leadId', '==', leadId).get()
+  return snap.docs.map(d => d.data()).sort((a, b) => (a.at as number) - (b.at as number))
+}
+
+/** The call-back tasks a lead or shop has had (`lead_<phone>` or `party_<id>`). */
+export async function callBackTasks(key: string): Promise<Record<string, unknown>[]> {
+  const snap = await getFirestore(admin()).collection('tasks').where('callBackKey', '==', key).get()
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }))
+}
+
+/** A call already logged, for specs about what the reports read off calls. */
+export async function loggedCall(
+  who: UserKey, over: Record<string, unknown> & { result: string },
+): Promise<void> {
+  const u = USERS[who]
+  const at = testNow()
+  const data: Record<string, unknown> = {
+    uid: u.uid, name: u.name, role: u.role, sessionId: `open_${u.uid}_${todayLocal()}`,
+    date: todayLocal(), partyId: 'party_shop', partyName: 'Anand Stores', channel: 'phone',
+    at, createdAt: at,
+    ...over,
+  }
+  // `partyId: undefined` in `over` means a call to a lead: drop it, since the
+  // Admin SDK refuses undefined values.
+  for (const k of Object.keys(data)) if (data[k] === undefined) delete data[k]
+  await getFirestore(admin()).collection('remote_contacts').add(data)
+}
+
+/** A call target for this month, set by `by`. */
+export async function callTarget(
+  who: UserKey, calls: number, orders: number, by: UserKey = 'admin', period: 'day' | 'week' | 'month' = 'month',
+): Promise<void> {
+  const u = USERS[who], b = USERS[by]
+  const month = todayLocal().slice(0, 7)
+  await getFirestore(admin()).doc(`call_targets/${u.uid}_${month}`).set({
+    uid: u.uid, name: u.name, month, period, calls, orders, setByUid: b.uid, setByName: b.name, updatedAt: testNow(),
+  })
+}

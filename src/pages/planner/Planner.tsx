@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { Fragment, useState, useEffect, useMemo } from 'react'
 import {
   collection, query, where, writeBatch, doc, deleteDoc, updateDoc, setDoc,
 } from 'firebase/firestore'
@@ -12,14 +12,17 @@ import {
   divideByProductAcrossDays, dayTotalsFromProducts,
 } from '../../types'
 import { useAuth } from '../../context/AuthContext'
-import { mayActFor, isFieldStaff } from '../../auth/permissions'
+import { mayActFor, isFieldStaff, isAdminRole } from '../../auth/permissions'
+import CallTargetEditor from '../../components/CallTargetEditor'
+import { useCallTargets, maySetCallTarget } from '../../data/callTargets'
+import { hasTarget, progressOn, monthRecord } from '../../data/callFunnel'
 import { useTheme } from '../../context/ThemeContext'
 import { useConfirm } from '../../hooks/useConfirm'
 import CustomSelect from '../../components/CustomSelect'
 import { FilterBox, ScrollList } from '../../components/FilterBox'
 import {
   PageHeader, TabBar, Eyebrow, EmptyState, Note, Field,
-  GhostButton, PrimaryButton, inputStyle,
+  GhostButton, PrimaryButton, ChipGroup, inputStyle,
 } from '../../components/ui'
 import { localDateStr, localMonthStr, isSunday } from '../../utils/date'
 
@@ -71,6 +74,8 @@ export default function Planner({ onBack }: Props) {
   const [tab, setTab] = useState<Tab>('assign')
   const [weekStart, setWeekStart] = useState(mondayOf(localDateStr()))
   const [reps, setReps] = useState<AppUser[]>([])
+  /** Sales managers, for the call targets an admin sets them on the Targets tab. */
+  const [managers, setManagers] = useState<AppUser[]>([])
   const [routes, setRoutes] = useState<SalesRoute[]>([])
   const [plans, setPlans] = useState<WorkPlan[]>([])
   const [holidays, setHolidays] = useState<Holiday[]>([])
@@ -128,6 +133,53 @@ export default function Planner({ onBack }: Props) {
   const [noteFor, setNoteFor] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
 
+  /**
+   * Who the Targets tab lists: the reps, and for an admin the managers after
+   * them. A manager's packet target is off by default (packetOnFor holds a
+   * switch flipped on this screen); their call target is always there.
+   */
+  const targetPeople = useMemo(
+    () => [...reps, ...(isAdminRole(appUser) ? managers : [])],
+    [reps, managers, appUser],
+  )
+  const [packetOnFor, setPacketOnFor] = useState<Record<string, boolean>>({})
+  /** Switching a manager's packet target off takes away the one set, once confirmed. */
+  const togglePackets = async (person: AppUser, on: boolean, hasOne: boolean) => {
+    if (!on && hasOne) {
+      const ok = await showConfirm(
+        `Turn off ${person.name.split(' ')[0]}’s packet target?`,
+        `The packet target set for ${new Date(targetMonth + '-02').toLocaleDateString('en-IN', { month: 'long' })} is removed. Their call target stays.`,
+        'Turn off',
+      )
+      if (!ok) return
+      try {
+        await deleteDoc(doc(db, 'sales_targets', salesTargetId(person.uid, targetMonth)))
+        setTargetDraft(prev => { const n = { ...prev }; delete n[person.uid]; return n })
+        setDayDraft(prev => { const n = { ...prev }; delete n[person.uid]; return n })
+      } catch (e: any) {
+        setTargetError(e?.message || 'Could not turn the packet target off.')
+        return
+      }
+    }
+    setPacketOnFor(prev => ({ ...prev, [person.uid]: on }))
+  }
+
+  // Call targets for the month on the Targets tab, and what progress on them reads.
+  const callTargets = useCallTargets(targetMonth, tab === 'targets')
+  const todayStr = localDateStr()
+  /** The Calls part of a card: the editor, remounted whenever the stored target changes. */
+  const callEditor = (person: AppUser) => {
+    const tg = callTargets.targetOf(person.uid)
+    const live = hasTarget(tg) ? tg : undefined
+    return (
+      <CallTargetEditor key={`${person.uid}_${targetMonth}_${tg?.updatedAt ?? 'none'}`}
+        person={person} month={targetMonth} viewer={appUser!} target={live}
+        progress={live && targetMonth === todayStr.slice(0, 7) ? progressOn(live, callTargets.calls, todayStr, todayStr) : null}
+        record={live && targetMonth <= todayStr.slice(0, 7) ? monthRecord(live, callTargets.calls, targetMonth, todayStr, callTargets.working) : null}
+        canEdit={maySetCallTarget(appUser, person)} />
+    )
+  }
+
   /** Monday to Saturday. Sunday is a day off and cannot be worked, so it is never offered. */
   const week = useMemo(
     () => Array.from({ length: 6 }, (_, i) => addDays(weekStart, i)),
@@ -136,13 +188,15 @@ export default function Planner({ onBack }: Props) {
   const weekEnd = week[week.length - 1]
 
   useEffect(() => {
-    const u1 = onSnapshot(collection(db, 'users'), s =>
-      setReps(s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
-        .filter(u => u.status === 'approved'
+    const u1 = onSnapshot(collection(db, 'users'), s => {
+      const all = s.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
+        .sort((a, b) => a.name.localeCompare(b.name))
+      setReps(all.filter(u => u.status === 'approved'
           && isFieldStaff(u)
           // A manager plans their own reportees and anyone not yet assigned.
-          && mayActFor(appUser, u))
-        .sort((a, b) => a.name.localeCompare(b.name))))
+          && mayActFor(appUser, u)))
+      setManagers(all.filter(u => u.status === 'approved' && u.role === 'sales_manager' && u.uid !== appUser?.uid))
+    })
     const u2 = onSnapshot(collection(db, 'sales_routes'), s =>
       setRoutes(s.docs.map(d => ({ id: d.id, ...d.data() } as SalesRoute))
         .filter(r => r.active !== false)
@@ -935,7 +989,7 @@ export default function Planner({ onBack }: Props) {
               <div style={{ flex: '0 1 240px', minWidth: 180 }}>
                 <CustomSelect value={targetWho} onChange={setTargetWho}
                   options={[{ value: '', label: 'Everybody' },
-                    ...reps.map(r => ({ value: r.uid, label: r.name }))]}
+                    ...targetPeople.map(r => ({ value: r.uid, label: r.role === 'sales_manager' ? `${r.name} · manager` : r.name }))]}
                   placeholder="Everybody" />
               </div>
             </div>
@@ -952,20 +1006,30 @@ export default function Planner({ onBack }: Props) {
               earliest days so the dailies still add up to the month. Change any of them
               afterwards: a day off the usual round still owes its packets, so the figure
               belongs to the rep and the day rather than to a beat.
+              <br /><br />
+              <strong>Calls</strong> on each card is a separate target: calls to make and orders
+              from calls, per day, week or month, or none. Save it with <strong>Save calls</strong>.
+              A manager sets it for the reps who report to them; an admin for anyone.
+              Managers are listed after the reps for an admin: their packet target is off
+              unless switched on.
             </Note>
 
             {targetError && <Note tone="warn">{targetError}</Note>}
 
-            {reps.length === 0 ? (
+            {targetPeople.length === 0 ? (
               <EmptyState
                 title="Nobody to set a target for"
                 body="Approved sales officers appear here."
               />
             ) : (
-              <ScrollList count={reps.filter(r => !targetWho || r.uid === targetWho).length} label="reps" height={1200}>
+              <ScrollList count={targetPeople.filter(r => !targetWho || r.uid === targetWho).length} label="people" height={1200}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '10px 0' }}>
-                {reps.filter(r => !targetWho || r.uid === targetWho).map(r => {
+                {targetPeople.filter(r => !targetWho || r.uid === targetWho).map((r, i, shown) => {
                   const existing = targets.find(x => x.uid === r.uid)
+                  // A manager's packet target is off unless one is set or it is switched on.
+                  const isMgr = r.role === 'sales_manager'
+                  const packetsOn = !isMgr || (packetOnFor[r.uid] ?? !!existing)
+                  const firstMgr = isMgr && (i === 0 || shown[i - 1].role !== 'sales_manager')
                   const ordered = packetsOrdered(allocations as any, r.uid, targetMonth)
                   // Cancelled orders are simply absent from the count above,
                   // which is the whole reason it is derived rather than stored.
@@ -983,12 +1047,26 @@ export default function Planner({ onBack }: Props) {
                     || (targetNote[r.uid] ?? '') !== ''
 
                   return (
-                    // A card per rep, so where one rep ends and the next begins
-                    // is never a question — the rows used to run together.
-                    <div key={r.uid} data-testid={`target-card-${r.uid}`} style={{
+                    <Fragment key={r.uid}>
+                    {firstMgr && <div style={{ marginTop: 8 }}><Eyebrow>Managers</Eyebrow></div>}
+                    {/* A card per rep, so where one rep ends and the next begins
+                        is never a question — the rows used to run together. */}
+                    <div data-testid={`target-card-${r.uid}`} style={{
                       background: t.card, border: `0.5px solid ${t.border2}`, borderRadius: 8,
                       padding: '16px 16px 14px', display: 'flex', flexDirection: 'column', gap: 12,
                     }}>
+                      {isMgr && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                          {!packetsOn && (
+                            <span style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 500, color: t.text }}>{r.name}</span>
+                          )}
+                          <span style={{ fontSize: 13, color: t.text3 }}>Packet target</span>
+                          <ChipGroup<'off' | 'on'> value={packetsOn ? 'on' : 'off'}
+                            onChange={v => togglePackets(r, v === 'on', !!existing)}
+                            options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]} />
+                        </div>
+                      )}
+                      {packetsOn && (<>
                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
                         <span style={{ flex: 1, minWidth: 0 }}>
                           <span style={{ display: 'block', fontSize: 15, fontWeight: 500, color: t.text }}>
@@ -1288,12 +1366,16 @@ export default function Planner({ onBack }: Props) {
                           </>
                         )
                       })()}
+                      </>)}
+                      {appUser && callEditor(r)}
                     </div>
+                    </Fragment>
                   )
                 })}
               </div>
               </ScrollList>
             )}
+
           </FilterBox>
         )}
       </div>

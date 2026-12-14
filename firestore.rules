@@ -750,12 +750,81 @@ service cloud.firestore {
         || hasPerm('view_reports')
         || resource.data.uid == request.auth.uid;
 
+      // To a shop (partyId) or to a lead (leadId), and with a result. A call
+      // saved by a page still open on the version before results carries
+      // outcomeCategory and partyId instead, and is accepted until it reloads.
       allow create: if approved()
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.outcomeCategory is string
-        && request.resource.data.partyId is string;
+        && (request.resource.data.get('partyId', null) is string
+            || request.resource.data.get('leadId', null) is string)
+        && (request.resource.data.get('result', null) is string
+            || request.resource.data.get('outcomeCategory', null) is string);
 
       allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ── CALL TARGETS ────────────────────────────────────────────────────────
+    // Calls to make in a month and how many should end in an order. A manager
+    // sets them for the people who report to them, and only those: not
+    // somebody with no manager, not another manager, not themselves. An admin
+    // sets them for anyone but themselves. The id is "<uid>_<month>".
+    match /call_targets/{id} {
+      allow read: if isAdmin()
+        || hasPerm('view_reports')
+        || hasPerm('assign_work')
+        || (resource != null && resource.data.uid == request.auth.uid);
+
+      allow create, update: if request.resource.data.uid is string
+        && request.resource.data.uid != request.auth.uid
+        && id == request.resource.data.uid + '_' + request.resource.data.month
+        && request.resource.data.calls is int && request.resource.data.calls >= 0
+        && request.resource.data.orders is int && request.resource.data.orders >= 0
+        && request.resource.data.get('period', 'month') in ['day', 'week', 'month']
+        && request.resource.data.setByUid == request.auth.uid
+        && (isAdmin()
+            || (hasPerm('assign_work') && managerOf(request.resource.data.uid) == request.auth.uid));
+
+      allow delete: if resource.data.uid != request.auth.uid
+        && (isAdmin()
+            || (hasPerm('assign_work') && managerOf(resource.data.uid) == request.auth.uid));
+    }
+
+    // ── LEADS ───────────────────────────────────────────────────────────────
+    // A number called that is not a shop in Network yet. The id is the phone
+    // number, so one number is one lead whoever calls it.
+    //
+    // Anyone approved may read a single lead: that is the duplicate check,
+    // done by id before a new one is made, and it has to name whose it is.
+    // Listing is narrower: the owner and their manager (viewerUids), admins
+    // and whoever reads reports.
+    match /leads/{phone} {
+      allow get: if approved();
+      allow list: if isAdmin()
+        || hasPerm('view_reports')
+        || (approved() && request.auth.uid in resource.data.viewerUids);
+
+      // Owned by whoever makes it, listed for them and their manager, exactly:
+      // a lead cannot be made to show up for somebody else's manager.
+      allow create: if approved()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.phone == phone
+        && phone.matches('[0-9]{10}')
+        && request.resource.data.status == 'open'
+        && request.resource.data.viewerUids == (managerOf(request.auth.uid) == null
+             ? [request.auth.uid]
+             : [request.auth.uid, managerOf(request.auth.uid)]);
+
+      // Anyone who calls it moves it along: its status, call-back day, last
+      // call and, when it orders, the shop it became. Whose it is, who lists
+      // it and its number never change.
+      allow update: if approved()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'status', 'followUpDate', 'lastResult', 'lastContactAt',
+             'lastContactByName', 'partyId', 'partyName', 'updatedAt',
+             'name', 'area'])
+        && request.resource.data.status in ['open', 'closed', 'converted'];
+
       allow delete: if isAdmin();
     }
 

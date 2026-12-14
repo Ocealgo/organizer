@@ -13,7 +13,7 @@ import {
   checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
-import type { Task, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
+import type { Task, TaskCallBack, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
 import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
@@ -25,8 +25,10 @@ import { localDateStr } from '../../utils/date'
 const when = (at: number) => new Date(at).toLocaleString('en-IN',
   { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-export default function TaskDetail({ id, team, onBack, onOpenTask }: {
+export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: {
   id: string; team: Team; onBack: () => void
+  /** Log the call a call-back asks for. Absent where calls cannot be logged. */
+  onLogCall?: (c: TaskCallBack) => void
   /** Open another task (a meeting's follow-up) in this one's place. */
   onOpenTask?: (id: string) => void
 }) {
@@ -344,6 +346,35 @@ export default function TaskDetail({ id, team, onBack, onOpenTask }: {
                   if (await showConfirm('Withdraw this request?', `${task.assigneeName} is told you no longer need it.`, 'Withdraw'))
                     await run(() => withdrawRequest(appUser, task))
                 }}>Withdraw</GhostButton>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* A call-back: who to call, and the way to log it. Logging the call
+            is what closes it (or moves it, if they are still interested). */}
+        {task.callBack && (
+          <div data-testid="task-call-back" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <Eyebrow>Call back</Eyebrow>
+            <div style={{ fontSize: 14, color: t.text, lineHeight: 1.6 }}>
+              {task.callBack.name}
+              {task.callBack.phone && (
+                <> · <a href={`tel:${task.callBack.phone}`} style={{ color: t.text }}>{task.callBack.phone}</a></>
+              )}
+              {task.callBack.area ? ` · ${task.callBack.area}` : ''}
+              <div style={{ fontSize: 13, color: t.text3 }}>
+                From {task.callBack.fromUid === appUser.uid ? 'your call' : `${task.callBack.fromName}’s call`}
+                {task.callBack.leadId ? ' · a lead, not in Network yet' : ''}
+              </div>
+            </div>
+            {onLogCall && task.assigneeUid === appUser.uid && !isFinished(task) && (
+              <div>
+                <PrimaryButton disabled={locked} onClick={() => onLogCall(task.callBack!)}>Log the call</PrimaryButton>
+                <div style={{ fontSize: 12, color: t.text3, marginTop: 8, lineHeight: 1.6 }}>
+                  {locked
+                    ? 'Start your day first.'
+                    : 'Logging it closes this, or moves it to the new day if they are still interested.'}
+                </div>
               </div>
             )}
           </div>

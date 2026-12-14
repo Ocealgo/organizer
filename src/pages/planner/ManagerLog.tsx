@@ -24,6 +24,8 @@ import {
 import { useMeetingTasks, STATUS_LABEL } from '../../data/tasks'
 import { localDateStr } from '../../utils/date'
 import DayActions, { DayNoteView } from '../../components/DayActions'
+import type { CallTarget, RemoteContact } from '../../types'
+import { hasTarget, progressOn, progressText, targetText, weekStartOf } from '../../data/callFunnel'
 
 interface Props {
   onBack: () => void
@@ -228,6 +230,53 @@ export default function ManagerLog({ onBack }: Props) {
     )
   }, [appUser, isAdmin, from, to])
 
+  /**
+   * Call targets for the months the window touches, and the managers' calls
+   * from the first of the earliest month: a day's card reads its month's
+   * target against the calls made from the 1st up to that day.
+   */
+  const months = useMemo(() => {
+    const out: string[] = []
+    for (let m = from.slice(0, 7); m <= to.slice(0, 7);) {
+      out.push(m)
+      const [y, mo] = m.split('-').map(Number)
+      m = `${mo === 12 ? y + 1 : y}-${String(mo === 12 ? 1 : mo + 1).padStart(2, '0')}`
+      if (out.length > 24) break
+    }
+    return out
+  }, [from, to])
+  const [callTargets, setCallTargets] = useState<CallTarget[]>([])
+  const [mgrCalls, setMgrCalls] = useState<RemoteContact[]>([])
+  useEffect(() => {
+    if (!isAdmin) return
+    const u1 = onSnapshot(
+      query(collection(db, 'call_targets'), where('month', 'in', months.slice(0, 10))),
+      s => setCallTargets(s.docs.map(d => ({ id: d.id, ...d.data() } as CallTarget))),
+      () => setCallTargets([]),
+    )
+    const u2 = onSnapshot(
+      // From the Monday before the first month, where a weekly target's first week starts.
+      query(collection(db, 'remote_contacts'), where('date', '>=', weekStartOf(`${months[0]}-01`)), where('date', '<=', to)),
+      s => setMgrCalls(s.docs.map(d => d.data() as RemoteContact).filter(c => c.role === 'sales_manager')),
+      () => setMgrCalls([]),
+    )
+    return () => { u1(); u2() }
+  }, [isAdmin, months, to])
+
+  /**
+   * A manager's call target as it stood on `date`: that day for a daily one,
+   * the week to that day for a weekly one, the month to that day for a
+   * monthly one. Null with no target that month.
+   */
+  const callLine = (uid: string, date: string) => {
+    const tg = callTargets.find(x => x.uid === uid && x.month === date.slice(0, 7))
+    if (!hasTarget(tg)) return null
+    return {
+      progress: progressOn(tg, mgrCalls, date, today),
+      thatDay: mgrCalls.filter(c => c.uid === uid && c.date === date).length,
+    }
+  }
+
   const changes = useMemo(
     () => (who ? audit.filter(a => a.uid === who) : audit).sort((a, b) => b.at - a.at),
     [audit, who],
@@ -414,18 +463,32 @@ export default function ManagerLog({ onBack }: Props) {
                                    color: t.off, marginLeft: 8 }}>· Holiday — {holidayOn.get(date)}</span>
                   )}
                 </div>
-                <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {people.map(p => {
                     const status = managerDayLine(p.day, p.rows.length)
+                    const calls = callLine(p.uid, date)
                     return (
-                    <div key={p.uid} data-testid="manager-day" style={{ borderTop: `0.5px solid ${t.border}`, padding: '13px 0' }}>
+                    <div key={p.uid} data-testid="manager-day" style={{ background: t.card, border: `0.5px solid ${t.border2}`,
+                      borderRadius: 8, padding: '13px 16px' }}>
                       <div style={{ fontSize: 14, color: t.text, fontWeight: 500 }}>{p.name}</div>
                       <div style={{ fontSize: 12, color: status.warn ? t.warn : t.text3, marginTop: 2 }}>
                         {status.text}
                       </div>
+                      {/* Their call target for the month, if one is set: made so far against it. */}
+                      {calls && (
+                        <div data-testid="manager-day-calls" style={{ fontSize: 12, color: t.text2, marginTop: 6 }}>
+                          <span style={{ color: t.text3 }}>Call target {targetText(calls.progress.target)} · </span>
+                          <span style={{ color: calls.progress.met ? t.good : undefined }}>
+                            {progressText({ ...calls.progress, span: calls.progress.period === 'day' ? 'on the day'
+                              : calls.progress.period === 'week' ? 'the week to this day' : 'the month to this day' })}
+                          </span>
+                          {calls.progress.period !== 'day' && ` · ${calls.thatDay} ${calls.thatDay === 1 ? 'call' : 'calls'} on the day`}
+                        </div>
+                      )}
                       {/* What their tasks show for the day, and their note on it. */}
-                      <div data-testid="manager-day-tasks" style={{ marginTop: 8, paddingLeft: 12, borderLeft: `0.5px solid ${t.border}`,
-                        display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div data-testid="manager-day-tasks" style={{ marginTop: 10, background: t.tint, borderRadius: 6,
+                        padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <Eyebrow>Task updates</Eyebrow>
                         <DayActions uid={p.uid} date={date} compact />
                         <DayNoteView uid={p.uid} date={date} />
                       </div>

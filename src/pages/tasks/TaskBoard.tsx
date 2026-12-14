@@ -134,7 +134,10 @@ export default function TaskBoard({ cols, tasks, label, count, card, whyNot, onD
         </div>
       )}
       <div ref={scroller} className="oc-scroll-x" data-testid="task-board"
+        // A fixed height: the board stays put on the page and each column
+        // scrolls its own cards, so a long To do never pushes the rest away.
         style={{ display: 'grid', gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))`, gap: 12,
+          height: 'clamp(360px, calc(var(--oc-screen, 100vh) - 260px), 760px)',
           userSelect: drag ? 'none' : undefined }}>
         {cols.map(s => {
           const why = drag && s !== drag.task.status ? whyNot(drag.task, s) : null
@@ -143,7 +146,8 @@ export default function TaskBoard({ cols, tasks, label, count, card, whyNot, onD
           return (
             <div key={s} data-col={s} data-testid={`task-col-${s}`} data-blocked={why ? 'true' : undefined}
               style={{ background: why ? `color-mix(in srgb, ${t.warn} 8%, ${t.tint})` : t.tint, borderRadius: 6,
-                padding: '10px 12px', minHeight: 120, position: 'relative',
+                padding: '10px 12px', minHeight: 0, position: 'relative',
+                display: 'flex', flexDirection: 'column',
                 outline: hovered ? (why ? `1.5px dashed ${t.warn}` : `1.5px solid ${t.text2}`)
                   : allowed ? `1px dashed ${t.border2}` : 'none',
                 opacity: why && !hovered ? 0.6 : 1, transition: 'opacity .12s' }}>
@@ -157,6 +161,8 @@ export default function TaskBoard({ cols, tasks, label, count, card, whyNot, onD
                   Can’t move here — {why}
                 </div>
               )}
+              <div data-testid={`task-col-scroll-${s}`} style={{ flex: 1, minHeight: 0, overflowY: 'auto',
+                overscrollBehavior: 'contain', margin: '0 -4px', padding: '0 4px 4px' }}>
               {tasks.filter(x => x.status === s).sort((a, b) => a.date.localeCompare(b.date)).map(x => (
                 <div key={x.id} data-testid={`card-${x.id}`} className="oc-card"
                   onPointerDown={e => startPress(e, x)}
@@ -170,6 +176,7 @@ export default function TaskBoard({ cols, tasks, label, count, card, whyNot, onD
                   {card(x)}
                 </div>
               ))}
+              </div>
             </div>
           )
         })}

@@ -1443,14 +1443,34 @@ export interface RemoteContact {
   sessionId: string
   date: string                    // YYYY-MM-DD, local
 
-  partyId: string
+  /**
+   * The shop, when it is one in Network. Absent on a call to a lead: a number
+   * that is not a shop yet. Exactly one of partyId and leadId is set.
+   */
+  partyId?: string
+  /** A lead is a number not in Network yet (leads/{leadId}). */
+  leadId?: string
+  /** Who was called: the shop's name, or the lead's. Kept here for every list that shows it. */
   partyName: string
   channel: Exclude<OrderChannel, 'field_visit'>
   /** Who at the shop was actually spoken to. */
   contactPerson?: string
 
-  /** The same outcome vocabulary a visit uses, so reports do not learn two. */
-  outcomeCategory: VisitOutcomeCategory
+  /**
+   * What happened on the call: whether they were reached, and if so, what
+   * came of it. Absent only on calls logged before it existed; read it
+   * through callResultOf, which works those out from outcomeCategory.
+   */
+  result?: CallResult
+  /** The day to call back on. Set exactly when result is 'interested'. */
+  followUpDate?: string
+  /**
+   * The visit vocabulary, kept for a shop that was reached and ordered or
+   * gave a no-order reason, so reports that read visits and calls together
+   * keep working. Absent on a lead's call, an unanswered call and a follow-up.
+   */
+  outcomeCategory?: VisitOutcomeCategory
+  /** The no-order reason on a shop, or why a lead is not interested. */
   outcomeReason?: string
   remarks?: string
 
@@ -1459,6 +1479,136 @@ export interface RemoteContact {
 
   at: number
   createdAt: number
+}
+
+// ── CALL RESULTS AND LEADS ───────────────────────────────────────────────────
+/**
+ * What a call came to, in two steps: were they reached, and if so, what then.
+ *
+ * Most calls to a new number go nowhere, and before this they could not be
+ * written down at all: the log only took shops already in Network, and only
+ * the outcomes a visit has. Counting the ones that went nowhere is what lets
+ * calls made, follow-ups owed and orders be read as one funnel.
+ */
+export type CallResult =
+  | 'no_answer' | 'busy' | 'wrong_number'                         // not reached
+  | 'ordered' | 'interested' | 'not_interested' | 'not_a_fit'     // reached
+
+export const NOT_REACHED_RESULTS: CallResult[] = ['no_answer', 'busy', 'wrong_number']
+
+export const isReached = (r: CallResult) => !NOT_REACHED_RESULTS.includes(r)
+
+export const NOT_REACHED_LABEL: Record<'no_answer' | 'busy' | 'wrong_number', string> = {
+  no_answer: 'No answer',
+  busy: 'Busy, call back',
+  wrong_number: 'Wrong number',
+}
+
+/**
+ * Labels differ for a shop and a lead. A shop that does not order today is
+ * not "not interested", it is a shop with stock on the shelf; and "not a fit"
+ * only means something for a number nobody has sold to yet.
+ */
+export function callResultLabel(r: CallResult, lead: boolean): string {
+  switch (r) {
+    case 'no_answer': case 'busy': case 'wrong_number': return NOT_REACHED_LABEL[r]
+    case 'ordered': return 'Ordered'
+    case 'interested': return lead ? 'Interested, follow up' : 'Will order later, follow up'
+    case 'not_interested': return lead ? 'Not interested' : 'No order'
+    case 'not_a_fit': return 'Not a fit'
+  }
+}
+
+/** Why a lead said no. Required with that result. */
+export const LEAD_NOT_INTERESTED_REASONS: readonly string[] = [
+  'Price too high',
+  'Happy with another brand',
+  'No demand from their customers',
+  'Buys from a distributor already',
+  'Did not want to talk',
+  'Other',
+]
+
+/** The result of any call, including those logged before results existed. */
+export function callResultOf(c: Pick<RemoteContact, 'result' | 'outcomeCategory'>): CallResult {
+  if (c.result) return c.result
+  return c.outcomeCategory === 'order_booked' ? 'ordered' : 'not_interested'
+}
+
+/** One line for a call wherever it is listed: the result, its reason or date. */
+export function callOutcomeText(c: RemoteContact): string {
+  const r = callResultOf(c)
+  // A call from before results, with a visit outcome that is not an order or
+  // a no-order (institutional): its own label says more than "No order".
+  if (!c.result && c.outcomeCategory && c.outcomeCategory !== 'order_booked'
+      && !NO_ORDER_CATEGORIES.includes(c.outcomeCategory)) {
+    return VISIT_OUTCOME_LABEL[c.outcomeCategory] + (c.outcomeReason ? ` — ${c.outcomeReason}` : '')
+  }
+  let text = callResultLabel(r, !!c.leadId)
+  if (r === 'not_interested' && c.outcomeCategory && !c.leadId)
+    text = VISIT_OUTCOME_LABEL[c.outcomeCategory]
+  if (c.outcomeReason) text += ` — ${c.outcomeReason}`
+  if (r === 'interested' && c.followUpDate) text += ` — on ${c.followUpDate}`
+  return text
+}
+
+/**
+ * open: still being worked. closed: said no, not a fit, or a wrong number;
+ * calling again opens it again. converted: became a shop in Network.
+ */
+export type LeadStatus = 'open' | 'closed' | 'converted'
+
+/**
+ * A number called that is not a shop in Network yet.
+ *
+ * Kept apart from Network so a manager making forty calls a day does not
+ * fill it with names that never order. On its first order it is added to
+ * Network as a prospect, like any shop added in the field, and stays here
+ * as converted with partyId pointing at it.
+ *
+ * The document id is the phone number, so one number is one lead whoever
+ * calls it. It stays with whoever called it first; anyone else who calls it
+ * adds their call to the same lead.
+ */
+export interface Lead {
+  id?: string
+  name: string
+  /** Ten digits; also the document id. */
+  phone: string
+  area?: string
+  ownerUid: string
+  ownerName: string
+  /** [owner, owner's manager]: who lists it. The rules check this on create. */
+  viewerUids: string[]
+  status: LeadStatus
+  /** The call-back day the last "interested" call set. */
+  followUpDate?: string
+  lastResult?: CallResult
+  lastContactAt?: number
+  lastContactByName?: string
+  /** Set when it became a shop. */
+  partyId?: string
+  partyName?: string
+  createdAt: number
+  updatedAt: number
+}
+
+/**
+ * A phone number as ten digits, or null when it is not one. Drops spaces,
+ * dashes, a leading +91 or 91, and a leading 0.
+ */
+export function normalizePhone(raw: string): string | null {
+  let d = raw.replace(/\D/g, '')
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2)
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1)
+  return /^\d{10}$/.test(d) ? d : null
+}
+
+/** How a lead stands after a call with this result. */
+export function leadStatusAfter(r: CallResult, current: LeadStatus): LeadStatus {
+  if (current === 'converted') return 'converted'
+  if (r === 'not_interested' || r === 'not_a_fit' || r === 'wrong_number') return 'closed'
+  return 'open'
 }
 
 /**
@@ -1676,6 +1826,51 @@ export interface SalesTarget {
   setAt: number
   updatedAt?: number
 }
+
+// ── CALL TARGETS ─────────────────────────────────────────────────────────────
+/**
+ * How many calls a person is expected to make in a month, and how many of
+ * them should end in an order.
+ *
+ * Two numbers on purpose: one for effort (every call counts, unanswered ones
+ * included) and one for result. A manager sets them for their own reps, an
+ * admin for managers (or anyone); nobody sets their own. Kept apart from the
+ * packet target: a different thing measured, set by a different rule.
+ *
+ * Set in Planner → Targets, read in the Calls report and Monitor managers.
+ * A rep's home does not show it.
+ */
+export interface CallTarget {
+  id?: string
+  uid: string
+  name: string
+  /** YYYY-MM: the month this target applies in. */
+  month: string
+  /**
+   * What the two numbers are per: each working day, each week (Monday to
+   * Sunday), or the whole month. Absent on targets set before periods
+   * existed, which were all monthly; read it through callTargetPeriod.
+   */
+  period?: CallPeriod
+  /** Calls and messages to make per period, answered or not. Zero means none set. */
+  calls: number
+  /** Calls per period that should end in an order. Zero means none set. */
+  orders: number
+  setByUid: string
+  setByName: string
+  updatedAt: number
+}
+
+export const callTargetId = (uid: string, month: string) => `${uid}_${month}`
+
+export type CallPeriod = 'day' | 'week' | 'month'
+
+export const CALL_PERIOD_LABEL: Record<CallPeriod, string> = { day: 'Daily', week: 'Weekly', month: 'Monthly' }
+
+/** "a day", "a week", "a month": for "10 calls a day". */
+export const CALL_PERIOD_PER: Record<CallPeriod, string> = { day: 'a day', week: 'a week', month: 'a month' }
+
+export const callTargetPeriod = (t: Pick<CallTarget, 'period'>): CallPeriod => t.period ?? 'month'
 
 /** One target per person per month, enforced by the key rather than by hope. */
 export function salesTargetId(uid: string, month: string): string {
@@ -2066,6 +2261,19 @@ export interface ManagerActivityAudit {
 export type TaskStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'closed'
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
 
+/** Who to call back, and whose call it came from. */
+export interface TaskCallBack {
+  leadId?: string
+  partyId?: string
+  name: string
+  phone?: string
+  area?: string
+  fromUid: string
+  fromName: string
+  /** The call that set it (remote_contacts), or the last one that moved it. */
+  contactId: string
+}
+
 export interface Task {
   id?: string
   title: string
@@ -2127,6 +2335,14 @@ export interface Task {
    * admins: viewerUids is just the manager.
    */
   kind?: TaskKind
+  /**
+   * A call-back, made by the server from a call that ended "interested"
+   * (functions/callBacks.js). A rep's goes to their manager; anyone else's to
+   * themselves. The next call to the same lead or shop moves or closes it.
+   */
+  callBack?: TaskCallBack
+  /** `lead_<id>` or `party_<id>`: how the next call finds the open call-back. */
+  callBackKey?: string
   /** Who was there, or the one rep being accompanied. Named, not shown it. */
   withUids?: string[]
   withNames?: string[]

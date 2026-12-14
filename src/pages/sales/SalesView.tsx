@@ -144,6 +144,8 @@ export default function SalesView({ name }: Props) {
   const { tasks: openTasks } = useOpenTasks(holdsTasks ? appUser : null)
   /** A task opened from What I did, and the screen Back returns to. */
   const [taskToOpen, setTaskToOpen] = useState<string | undefined>()
+  /** Who to call, when the call screen is opened from a call-back task. */
+  const [callStart, setCallStart] = useState<{ leadId?: string; partyId?: string } | undefined>()
 
   useEffect(() => {
     return onSnapshot(collection(db, 'parties'), snap => {
@@ -501,7 +503,9 @@ export default function SalesView({ name }: Props) {
   // the gate that is supposed to stop visits being filed against a day that is
   // already finished — including one that closes while this screen is open.
   if (screen === 'outlet' && appUser && dutySession && isOnDuty) return <OutletVisitScreen appUser={appUser} session={dutySession} onBack={() => setScreen('home')} />
-  if (screen === 'contact' && appUser && dutySession && isOnDuty) return <RemoteContactScreen appUser={appUser} session={dutySession} onBack={() => setScreen('home')} />
+  if (screen === 'contact' && appUser && dutySession && isOnDuty) return <RemoteContactScreen appUser={appUser} session={dutySession}
+    start={callStart}
+    onBack={() => { const back = callStart ? 'tasks' : 'home'; setCallStart(undefined); setScreen(back) }} />
   // A rep's own list, not a league table of anybody else's territory.
   if (screen === 'opportunities' && appUser) return <OpportunitiesScreen uid={appUser.uid} onBack={() => setScreen('home')} onVisit={() => setScreen('outlet')} />
   if (screen === 'visits')      return <VisitLogger onBack={() => { setVisitInitialDate(undefined); setScreen('home') }} initialDate={visitInitialDate} onViewAllocation={(id) => { setHighlightAllocationId(id); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('visits'); setScreen('credits') }} />
@@ -513,6 +517,7 @@ export default function SalesView({ name }: Props) {
   if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onOpenTask={appUser?.role === 'sales_manager' ? id => { setTaskToOpen(id); setScreen('tasks') } : undefined} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
   if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} onBack={() => setScreen('home')} />
   if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen} backToCaller
+    onLogCall={c => { setCallStart({ leadId: c.leadId, partyId: c.partyId }); setScreen('contact') }}
     onBack={() => { setScreen(taskToOpen ? 'history' : 'home'); setTaskToOpen(undefined) }} />
   // Online Sales — not built yet
   if (isOnline) return (
