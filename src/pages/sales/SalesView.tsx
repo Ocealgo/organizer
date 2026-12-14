@@ -24,7 +24,7 @@ import {
 import { unfiledPastWeeks } from '../../data/expenses'
 import { useConfirm } from '../../hooks/useConfirm'
 import { localDateStr, localMonthStr, localTimeStr, isSunday } from '../../utils/date'
-import { Eyebrow, StatGrid, StatCard, RowGroup, ListRow, EmptyState, GhostButton } from '../../components/ui'
+import { Eyebrow, StatGrid, StatCard, RowGroup, ListRow, EmptyState, GhostButton, PageHeader } from '../../components/ui'
 import { useDutySession, closeAbandonedSessions } from '../../hooks/useDutySession'
 import { REMINDER_HOUR, AUTO_CLOSE_HOUR } from '../../device/notify'
 import DutyScreen from './DutyScreen'
@@ -144,6 +144,8 @@ export default function SalesView({ name }: Props) {
   const { tasks: openTasks } = useOpenTasks(holdsTasks ? appUser : null)
   /** A task opened from What I did, and the screen Back returns to. */
   const [taskToOpen, setTaskToOpen] = useState<string | undefined>()
+  /** Where Back from a task goes: My activity opened it, or a link (home). */
+  const [taskFrom, setTaskFrom] = useState<'history' | 'home'>('home')
   /** Who to call, when the call screen is opened from a call-back task. */
   const [callStart, setCallStart] = useState<{ leadId?: string; partyId?: string } | undefined>()
 
@@ -177,13 +179,22 @@ export default function SalesView({ name }: Props) {
    * and drags the rep back to the same screen every time they reload.
    */
   useEffect(() => {
-    const go = (raw: string | null) => {
+    const go = (p: URLSearchParams) => {
+      const raw = p.get('go')
       if (!raw) return
+      // A task's link (shared, or a task notification). Back from it is home.
+      // A field rep has no tasks screen, and is told so rather than ignored.
+      if (raw === 'tasks') {
+        setTaskToOpen(p.get('task') || undefined)
+        setTaskFrom('home')
+        setScreen('tasks')
+        return
+      }
       const allowed: SubScreen[] = ['duty', 'outlet', 'leaves', 'expenses', 'credits', 'visits']
       if ((allowed as string[]).includes(raw)) setScreen(raw as SubScreen)
     }
 
-    go(new URLSearchParams(window.location.search).get('go'))
+    go(new URLSearchParams(window.location.search))
     if (window.location.search) {
       window.history.replaceState({}, '', window.location.pathname)
     }
@@ -191,7 +202,7 @@ export default function SalesView({ name }: Props) {
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type !== 'NAVIGATE' || typeof e.data.url !== 'string') return
       try {
-        go(new URL(e.data.url, window.location.origin).searchParams.get('go'))
+        go(new URL(e.data.url, window.location.origin).searchParams)
       } catch { /* a malformed link is not worth breaking the screen over */ }
     }
     navigator.serviceWorker?.addEventListener('message', onMessage)
@@ -514,11 +525,18 @@ export default function SalesView({ name }: Props) {
   if (screen === 'expenses')    return <ExpenseLogger onBack={() => setScreen('home')} onLogVisit={date => { setVisitInitialDate(date); setScreen('visits') }} defaultToDay={expenseDefaultToDay} />
   if (screen === 'credits')     return <CreditBook onBack={() => { const ret = creditReturnScreen; setDeepLinkPaymentPartyId(undefined); setDeepLinkPaymentId(undefined); setCreditReturnScreen('home'); setScreen(ret) }} initialPartyId={deepLinkPaymentPartyId} focusPaymentId={deepLinkPaymentId} salesRepOnly={!!deepLinkPaymentId} />
   if (screen === 'allocations') return <AllocationManager onBack={() => { const ret = allocReturnScreen; setHighlightAllocationId(undefined); setAllocSalesRepOnly(false); setAllocReturnScreen('home'); setScreen(ret) }} parties={parties} canDispatch={false} canMarkPaid={false} highlightId={highlightAllocationId} salesRepOnly={allocSalesRepOnly} />
-  if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onOpenTask={appUser?.role === 'sales_manager' ? id => { setTaskToOpen(id); setScreen('tasks') } : undefined} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
+  if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onOpenTask={appUser?.role === 'sales_manager' ? id => { setTaskToOpen(id); setTaskFrom('history'); setScreen('tasks') } : undefined} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
   if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} onBack={() => setScreen('home')} />
   if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen} backToCaller
     onLogCall={c => { setCallStart({ leadId: c.leadId, partyId: c.partyId }); setScreen('contact') }}
-    onBack={() => { setScreen(taskToOpen ? 'history' : 'home'); setTaskToOpen(undefined) }} />
+    onBack={() => { setScreen(taskToOpen ? taskFrom : 'home'); setTaskToOpen(undefined) }} />
+  if (screen === 'tasks') return (
+    <div data-testid="task-link-field" style={{ padding: 20 }}>
+      <PageHeader eyebrow="Task" title="Tasks aren’t part of the field app"
+        subtitle="This link is for a task, and tasks open only for office staff, managers and admins."
+        onBack={() => { setScreen('home'); setTaskToOpen(undefined) }} />
+    </div>
+  )
   // Online Sales — not built yet
   if (isOnline) return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, padding: '30px 20px' }}>

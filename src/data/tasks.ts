@@ -105,7 +105,61 @@ export function mayBringIn(viewer: AppUser, u: AppUser): boolean {
   return u.role !== 'sales_manager' && (!u.managerId || u.managerId === viewer.uid)
 }
 
-const url = (id: string) => `/?go=tasks&task=${id}`
+/** Where a task opens: the path notifications carry, and a shared link's. */
+export const taskPath = (id: string) => `/?go=tasks&task=${id}`
+const url = taskPath
+
+/**
+ * Whether tasks offer Share: a super admin's switch on Settings, kept in
+ * config/settings as taskSharing. On unless switched off. It hides the button
+ * only; a link already sent still opens, as notifications' links do.
+ */
+export function useTaskSharing(): boolean {
+  const [on, setOn] = useState(true)
+  useEffect(() => onSnapshot(doc(db, 'config', 'settings'),
+    snap => setOn(snap.data()?.taskSharing !== false), () => setOn(true)), [])
+  return on
+}
+
+/** A task's link on the address it was shared from, so develop's opens develop. */
+export const taskLink = (id: string) => `${window.location.origin}${taskPath(id)}`
+
+/**
+ * Shares a task's link: the phone's share sheet (WhatsApp and the rest) on a
+ * touch screen, the clipboard on a computer. The text names the task, since a
+ * link alone says nothing in a chat and the preview card shows only the app.
+ * 'cancelled' is somebody closing the share sheet, which is not a failure.
+ */
+export async function shareTask(t: Pick<Task, 'id' | 'title'>): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
+  const id = t.id ?? ''
+  const link = taskLink(id)
+  const text = `Task #${taskCode(id)} · ${t.title}`
+  const touch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+  if (touch && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: text, text, url: link })
+      return 'shared'
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return 'cancelled'
+      // A share sheet that will not open falls back to copying.
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(`${text}\n${link}`)
+    return 'copied'
+  } catch {
+    // No clipboard permission (an older browser, an insecure page): the old way.
+    const area = document.createElement('textarea')
+    area.value = `${text}\n${link}`
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+    return ok ? 'copied' : 'failed'
+  }
+}
 
 function historyLine(batch: ReturnType<typeof writeBatch>, taskId: string, line: Omit<TaskHistory, 'id'>) {
   batch.set(doc(collection(db, 'tasks', taskId, 'history')), line)

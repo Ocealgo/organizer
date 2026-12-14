@@ -10,7 +10,7 @@ import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
-  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN } from '../../data/tasks'
+  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN, shareTask, useTaskSharing } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
 import type { Task, TaskCallBack, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
@@ -36,7 +36,10 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const { locked } = useTaskGate(appUser)
   const { t } = useTheme()
   const [task, setTask] = useState<Task | null>(null)
-  const [missing, setMissing] = useState(false)
+  /** Gone: deleted. Closed off: there, but not one this person may read. */
+  const [missing, setMissing] = useState<'' | 'gone' | 'closed_off'>('')
+  const [shared, setShared] = useState('')
+  const sharing = useTaskSharing()
   const followUps = useFollowUps(appUser, task?.kind ? task.id : undefined)
   const [addingFollowUp, setAddingFollowUp] = useState(false)
   const [declining, setDeclining] = useState(false)
@@ -69,10 +72,13 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const [reopenNote, setReopenNote] = useState('')
 
   const series = useSeries(task?.seriesId)
+  // A shared link can reach somebody the task is not shared with: the rules
+  // refuse the read, which must say so rather than leave a blank screen.
   useEffect(() => onSnapshot(doc(db, 'tasks', id), snap => {
-    if (!snap.exists()) { setMissing(true); return }
+    if (!snap.exists()) { setMissing('gone'); return }
+    setMissing('')
     setTask({ id: snap.id, ...snap.data() } as Task)
-  }), [id])
+  }, () => setMissing('closed_off')), [id])
   useEffect(() => onSnapshot(collection(db, 'tasks', id, 'comments'), snap =>
     setComments(snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskComment)).sort((a, b) => a.at - b.at))), [id])
   useEffect(() => onSnapshot(collection(db, 'tasks', id, 'links'), snap =>
@@ -82,8 +88,14 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
 
   if (!appUser) return null
   if (missing) return (
-    <div style={{ padding: 20 }}>
-      <PageHeader eyebrow="Task" title="Not found" subtitle="It was deleted, or it is not one you can see." onBack={onBack} />
+    <div data-testid="task-missing" style={{ padding: 20 }}>
+      {/* The rules refuse a deleted task's read too (they check its people), so
+          to everyone but an admin "deleted" and "not yours" look the same. */}
+      <PageHeader eyebrow="Task" title={missing === 'gone' ? 'Not found' : 'Can’t open this task'}
+        subtitle={missing === 'gone'
+          ? 'It was deleted, or the link is not a whole one.'
+          : 'It isn’t shared with you, or it was deleted. Ask whoever sent the link to add you: mentioning you in a comment on the task does that.'}
+        onBack={onBack} />
     </div>
   )
   if (!task) return null
@@ -195,6 +207,17 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
           SOURCE_LABEL[sourceOf(task)],
           task.seriesId ? 'repeats' : '',
         ].filter(Boolean).join(' · ')}
+        right={sharing &&
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+            <GhostButton ariaLabel="Share a link to this task" onClick={async () => {
+              const r = await shareTask(task)
+              setShared(r === 'copied' ? 'Link copied' : r === 'failed' ? 'Could not copy the link' : '')
+              if (r === 'copied') window.setTimeout(() => setShared(''), 2500)
+            }}>Share</GhostButton>
+            {shared && <span data-testid="task-share-status" role="status"
+              style={{ fontSize: 12, color: t.text3 }}>{shared}</span>}
+          </div>
+        }
         onBack={onBack} />
       {/* The task's own area: everything about it sits in one bordered box,
           the same shape as its card on the board. */}
