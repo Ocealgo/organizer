@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField, deleteDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField, deleteDoc, updateDoc } from 'firebase/firestore'
 import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../firebase'
 import { onSnapshot } from './live'
@@ -449,6 +449,18 @@ export async function addComment(by: AppUser, t: Task, text: string, people: { u
     }
   }
   await batch.commit()
+}
+
+/**
+ * Change the text of one's own comment. Only the text changes (the rules allow
+ * nothing else): it is marked edited, and nobody is told again, so a name
+ * added with @ in an edit does not alert or bring anyone in.
+ */
+export async function editComment(by: AppUser, taskId: string, commentId: string, text: string) {
+  const body = text.trim()
+  if (!body) throw new Error('A comment cannot be empty.')
+  if (!by.uid) throw new Error('Sign in again.')
+  await updateDoc(doc(db, 'tasks', taskId, 'comments', commentId), { text: body, editedAt: Date.now() })
 }
 
 /**
