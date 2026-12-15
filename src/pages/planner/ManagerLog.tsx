@@ -132,7 +132,7 @@ export default function ManagerLog({ onBack }: Props) {
   const [pdfError, setPdfError] = useState<string | null>(null)
   const [audit, setAudit] = useState<ManagerActivityAudit[]>([])
   // Admin view: a window and a person.
-  // The same "When" as Monitor reps, so the two read alike. A manager's week is
+  // The same "When" as Monitor field reps, so the two read alike. A manager's week is
   // Monday to Sunday — an office day or a meeting is not tied to the round.
   const [mode, setMode] = useState<WhenMode>('week')
   const [day, setDay] = useState(today)
@@ -374,7 +374,7 @@ export default function ManagerLog({ onBack }: Props) {
         onBack={onBack}
       />
 
-      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 760 }}>
+      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {readError && <Note tone="warn">{readError}</Note>}
 
         {/* ── AN ADMIN READING IT BACK ────────────────────────────────────── */}
@@ -469,7 +469,7 @@ export default function ManagerLog({ onBack }: Props) {
                     const calls = callLine(p.uid, date)
                     return (
                     <div key={p.uid} data-testid="manager-day" style={{ background: t.card, border: `0.5px solid ${t.border2}`,
-                      borderRadius: 8, padding: '13px 16px' }}>
+                      borderRadius: 14, padding: '13px 16px' }}>
                       <div style={{ fontSize: 14, color: t.text, fontWeight: 500 }}>{p.name}</div>
                       <div style={{ fontSize: 12, color: status.warn ? t.warn : t.text3, marginTop: 2 }}>
                         {status.text}
@@ -486,7 +486,7 @@ export default function ManagerLog({ onBack }: Props) {
                         </div>
                       )}
                       {/* What their tasks show for the day, and their note on it. */}
-                      <div data-testid="manager-day-tasks" style={{ marginTop: 10, background: t.tint, borderRadius: 6,
+                      <div data-testid="manager-day-tasks" style={{ marginTop: 10, background: t.bg3, borderRadius: 14,
                         padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <Eyebrow>Task updates</Eyebrow>
                         <DayActions uid={p.uid} date={date} compact />

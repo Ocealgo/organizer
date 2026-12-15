@@ -395,7 +395,7 @@ export default function BeatImporter({ onBack }: Props) {
         onBack={onBack}
       />
 
-      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 760 }}>
+      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {done && <Note>{done}</Note>}
         {error && <Note tone="warn">{error}</Note>}
 

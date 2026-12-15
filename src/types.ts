@@ -905,6 +905,8 @@ export interface LeaveRecord {
 
 // ── THEME ─────────────────────────────────────────────────────────────────────
 export type AppTheme = 'dark' | 'light'
+/** The colour half of a theme; the mode is AppTheme. */
+export type AppAccent = 'indigo' | 'green' | 'teal' | 'blue'
 
 // ── REVISIT ACTIONS ───────────────────────────────────────────────────────────
 export type RevisitActionType = 'stock_update' | 'new_order' | 'payment_collection' | 'relationship_visit' | 'no_longer_active'

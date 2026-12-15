@@ -381,7 +381,7 @@ export default function PartyManager({ onBack }: Props) {
 
       {/* A column of records, not a table — capped so the lines stay a
           readable length on a wide screen. */}
-      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 28, maxWidth: 820 }}>
+      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 28 }}>
 
         {/* LIST */}
         {tab === 'list' && (
@@ -499,7 +499,7 @@ export default function PartyManager({ onBack }: Props) {
                         </div>
 
                         {stockEntries.length > 0 && (
-                          <div style={{ marginTop: 12, background: t.tint, borderRadius: 6, padding: '11px 13px' }}>
+                          <div style={{ marginTop: 12, background: t.bg3, borderRadius: 14, padding: '11px 13px' }}>
                             <div style={{ fontSize: 11, letterSpacing: '0.09em', textTransform: 'uppercase',
                                           color: t.text3, marginBottom: 7 }}>
                               In stock

@@ -477,7 +477,7 @@ export default function SalesReport({ onBack }: Props) {
     background: active ? t.tint : 'none',
     color: active ? t.text : t.text2,
     border: `0.5px solid ${active ? t.text2 : t.border2}`,
-    borderRadius: 6, padding: '9px 6px', fontSize: 13,
+    borderRadius: 12, padding: '9px 6px', fontSize: 13,
     fontWeight: active ? 500 : 400, cursor: 'pointer',
   })
 

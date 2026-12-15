@@ -74,7 +74,7 @@ export default function WeekPicker({ value, onChange, days = 6, ariaLabel = 'Wee
   const end = plus(value, days - 1)
   const monthName = parse(`${month}-01`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
   const nav: React.CSSProperties = {
-    background: 'none', border: `0.5px solid ${t.border}`, borderRadius: 6, color: t.text,
+    background: 'none', border: `0.5px solid ${t.border}`, borderRadius: 12, color: t.text,
     width: 32, height: 32, cursor: 'pointer', fontSize: 16, lineHeight: 1,
   }
 
@@ -85,7 +85,7 @@ export default function WeekPicker({ value, onChange, days = 6, ariaLabel = 'Wee
         aria-expanded={open} aria-haspopup="dialog"
         style={{
           width: '100%', textAlign: 'left', background: 'transparent', cursor: 'pointer',
-          border: `0.5px solid ${t.border2}`, borderRadius: 6, padding: '12px 13px',
+          border: `0.5px solid ${t.border2}`, borderRadius: 12, padding: '12px 13px',
           minHeight: 44, fontSize: 16, color: t.text, boxSizing: 'border-box',
           display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8,
         }}>
@@ -108,7 +108,7 @@ export default function WeekPicker({ value, onChange, days = 6, ariaLabel = 'Wee
         <div role="dialog" aria-label={`Choose a ${ariaLabel.toLowerCase()}`} style={{
           position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 50,
           width: 'min(320px, calc(100vw - 32px))', boxSizing: 'border-box',
-          background: t.bg2, border: `0.5px solid ${t.border2}`, borderRadius: 8,
+          background: t.bg2, border: `0.5px solid ${t.border2}`, borderRadius: 14,
           padding: 12, boxShadow: '0 8px 24px rgba(0,0,0,.25)',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>

@@ -52,7 +52,7 @@ export default class ErrorBoundary extends Component<Props, State> {
               where there is no console to open. */}
           <div style={{
             background: 'rgba(220,38,38,0.10)', border: '1px solid rgba(220,38,38,0.35)',
-            borderRadius: 8, padding: '14px 16px', marginBottom: 22,
+            borderRadius: 14, padding: '14px 16px', marginBottom: 22,
           }}>
             <div style={{ fontSize: 13, color: '#fca5a5', lineHeight: 1.6, wordBreak: 'break-word' }}>
               {error.message || String(error)}
@@ -69,7 +69,7 @@ export default class ErrorBoundary extends Component<Props, State> {
             <button
               onClick={() => this.setState({ error: null, info: '' })}
               style={{
-                background: 'none', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6,
+                background: 'none', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 12,
                 padding: '12px 18px', minHeight: 44, fontSize: 14, color: '#f1f5f9', cursor: 'pointer',
               }}>
               Try again
@@ -77,7 +77,7 @@ export default class ErrorBoundary extends Component<Props, State> {
             <button
               onClick={() => { window.location.href = '/' }}
               style={{
-                background: 'none', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6,
+                background: 'none', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 12,
                 padding: '12px 18px', minHeight: 44, fontSize: 14, color: '#f1f5f9', cursor: 'pointer',
               }}>
               Back to the start

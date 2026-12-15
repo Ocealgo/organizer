@@ -151,7 +151,6 @@ test('Monitor managers shows a manager’s call target on their card, and nothin
   await loggedCall('manager', { result: 'no_answer' })
 
   await loginAs('admin')
-  await page.getByRole('button', { name: /^Reports/ }).first().click()
   await page.getByRole('button', { name: /^Monitor managers/ }).click()
 
   const manoj = page.getByTestId('manager-day').filter({ hasText: 'Manoj Manager' }).first()

@@ -223,7 +223,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
   // The note stays open to correction for the rest of that day.
   const canEditNote = isDayClosed && session?.date === localDateStr()
 
-  const box = { background: t.tint, borderRadius: 6, padding: '14px 15px',
+  const box = { background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '14px 15px',
     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' as const }
 
   return (

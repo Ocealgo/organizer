@@ -805,7 +805,7 @@ export default function RevisitLogger({
                     background: t.card,
                     borderRadius: "0 0 14px 14px",
                     padding: "16px",
-                    border: `2px solid #16a34a`,
+                    border: `2px solid ${t.good}`,
                     borderTop: "none",
                     marginTop: -2,
                     display: "flex",

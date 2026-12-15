@@ -57,7 +57,7 @@ function RowCard({ row, month, onChange, onRemove }: {
           </div>
         ) : (
           <button type="button" className="oc-action" onClick={() => setPickDate(true)} aria-label="Change the day"
-            style={{ background: t.tint, border: 'none', borderRadius: 6, padding: '6px 10px', fontSize: 13,
+            style={{ background: t.tint, border: 'none', borderRadius: 12, padding: '6px 10px', fontSize: 13,
               color: t.text, cursor: 'pointer', minWidth: 70, minHeight: 32 }}>
             {dayChip(row.date)}
           </button>
@@ -104,7 +104,7 @@ function RepeatForm({ month, onAdd, onCancel }: {
   const order = [1, 2, 3, 4, 5, 6, 0] // Mon first
 
   return (
-    <div data-testid="repeat-form" style={{ background: t.tint, borderRadius: 6, padding: '14px 15px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div data-testid="repeat-form" style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '14px 15px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>Add a repeating task</div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Task, e.g. Stories (3 frames)"
@@ -269,7 +269,7 @@ export default function MyPlan({ onBack, onOpenTasks }: { onBack: () => void; on
       <PageHeader eyebrow="Your plan" title={monthLabel(month)}
         subtitle={plan ? `${PLAN_STATUS_LABEL[plan.status]} · ${plan.rows.length} tasks` : 'Not started'}
         onBack={onBack} />
-      <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 860 }}>
+      <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 20 }}>
         <div style={{ maxWidth: 220 }}>
           <Field label="Month"><DateInput type="month" value={month} onChange={setMonth} /></Field>
         </div>
@@ -340,7 +340,7 @@ export default function MyPlan({ onBack, onOpenTasks }: { onBack: () => void; on
             )}
 
             {parsed && (
-              <div data-testid="plan-preview" style={{ background: t.tint, borderRadius: 6, padding: '13px 15px' }}>
+              <div data-testid="plan-preview" style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '13px 15px' }}>
                 <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>
                   {parsed.rows.length} row{parsed.rows.length === 1 ? '' : 's'} ready
                   {parsed.problems.length > 0 && ` · ${parsed.problems.length} skipped`}

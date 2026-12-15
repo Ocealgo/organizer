@@ -38,7 +38,7 @@ function Pager({ from, to, of, onPrev, onNext }: {
 }) {
   const { t } = useTheme()
   const btn = (enabled: boolean) => ({
-    background: 'none', border: `0.5px solid ${enabled ? t.border2 : t.border}`, borderRadius: 6,
+    background: 'none', border: `0.5px solid ${enabled ? t.border2 : t.border}`, borderRadius: 12,
     padding: '8px 14px', fontSize: 13, color: enabled ? t.text : t.text3,
     cursor: enabled ? 'pointer' : 'default', minWidth: 44,
   })

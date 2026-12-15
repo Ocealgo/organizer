@@ -601,7 +601,7 @@ export default function SalesView({ name }: Props) {
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg }}>
       {/* Attention line */}
-      <div style={{ padding: '30px 20px 24px', maxWidth: 720 }}>
+      <div style={{ padding: '30px 20px 24px' }}>
         <div style={{ marginBottom: 10 }} data-testid="field-greeting">
           <Eyebrow>{[name, accountTag(appUser)].filter(Boolean).join(' · ')}</Eyebrow>
         </div>
@@ -615,7 +615,7 @@ export default function SalesView({ name }: Props) {
         {/* Still on duty late in the day. A day left open claims no distance,
             so this is worth interrupting for. */}
         {isOnDuty && pastReminderHour && (
-          <div style={{ background: t.tint, borderRadius: 6, padding: '14px 16px' }}>
+          <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '14px 16px' }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start',
                           justifyContent: 'space-between', gap: 12 }}>
               <div style={{ minWidth: 0, flex: '1 1 240px' }}>
@@ -653,7 +653,7 @@ export default function SalesView({ name }: Props) {
           // month but nothing on today is not today's business.
           const todaysLines = myProductLines.filter(l => (l.today ?? 0) > 0)
           return (
-            <div style={{ background: t.tint, borderRadius: 6, padding: '14px 16px' }}>
+            <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '14px 16px' }}>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
                 <span style={{ flex: 1, fontSize: 14, fontWeight: 500, color: t.text }}>
                   {hasDay
@@ -745,7 +745,7 @@ export default function SalesView({ name }: Props) {
 
         {/* Leave status */}
         {todayLeave && (todayLeave.status === 'pending_approval' || todayLeave.status === 'active' || todayLeave.status === 'unmark_requested') && (
-          <div style={{ background: t.tint, borderRadius: 6, padding: '14px 16px' }}>
+          <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '14px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>
@@ -788,7 +788,7 @@ export default function SalesView({ name }: Props) {
         {todayPlan && !isSundayToday && (
           <div>
             <div style={{ marginBottom: 12 }}><Eyebrow>Your beat today</Eyebrow></div>
-            <div style={{ background: t.tint, borderRadius: 6, padding: 16 }}>
+            <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: 16 }}>
               <div style={{
                 display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 16,
               }}>

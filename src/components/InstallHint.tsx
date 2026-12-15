@@ -54,7 +54,7 @@ export default function InstallHint() {
 
   return (
     <div style={{
-      background: t.tint, borderRadius: 6, padding: '14px 16px',
+      background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '14px 16px',
       margin: '0 20px 4px',
     }}>
       <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>

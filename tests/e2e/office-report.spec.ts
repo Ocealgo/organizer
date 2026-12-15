@@ -11,7 +11,6 @@ import { reportsTo, task, dayFromToday, finishedTask } from './fixtures/seed'
  */
 
 async function openReport(page: any) {
-  await page.getByRole('button', { name: /^Reports/ }).first().click()
   await page.getByRole('button', { name: /^Office work report/ }).click()
   await expect(page.getByTestId('office-report')).toBeVisible()
 }

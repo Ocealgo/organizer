@@ -30,9 +30,8 @@ test.beforeEach(async () => {
  * inheriting whatever day the suite happens to run on.
  */
 async function openMonitor(page: any) {
-  await page.getByRole('button', { name: /^Reports/ }).first().click()
-  await page.getByRole('button', { name: /^Monitor reps/ }).click()
-  await expect(page.getByRole('heading', { name: 'Monitor reps' })).toBeVisible()
+  await page.getByRole('button', { name: /^Monitor field reps/ }).click()
+  await expect(page.getByRole('heading', { name: 'Monitor field reps' })).toBeVisible()
   // Field activity is the first tab; these specs are about the end of the day.
   await page.getByRole('button', { name: 'End of day', exact: true }).click()
   await page.getByLabel('Day').fill(todayLocal())
@@ -234,8 +233,7 @@ test('a holiday is named on the day and on the card', async ({ page, loginAs }) 
 
 test.describe('the report', () => {
   async function openReport(page: any) {
-    await page.getByRole('button', { name: /^Reports/ }).first().click()
-    await page.getByRole('button', { name: /^Monitor reps/ }).click()
+    await page.getByRole('button', { name: /^Monitor field reps/ }).click()
     await page.getByRole('button', { name: 'Report', exact: true }).click()
     await page.getByRole('button', { name: 'A range' }).click()
     await page.getByLabel('From').fill(todayLocal())
@@ -316,8 +314,7 @@ test.describe('the report', () => {
     await companyAllocation()                                   // Ravi, today: 24 packets
 
     await loginAs('manager')
-    await page.getByRole('button', { name: /^Reports/ }).first().click()
-    await page.getByRole('button', { name: /^Monitor reps/ }).click()
+    await page.getByRole('button', { name: /^Monitor field reps/ }).click()
     await page.getByRole('button', { name: 'Report', exact: true }).click()
     await page.getByRole('button', { name: 'A day', exact: true }).click()
 
@@ -344,8 +341,7 @@ test.describe('the report', () => {
   /** The week is shown as a week: tapping any day picks its Monday to Saturday, and says so. */
   test('a week is picked on a calendar that shows the whole week', async ({ page, loginAs }) => {
     await loginAs('manager')
-    await page.getByRole('button', { name: /^Reports/ }).first().click()
-    await page.getByRole('button', { name: /^Monitor reps/ }).click()
+    await page.getByRole('button', { name: /^Monitor field reps/ }).click()
     await page.getByRole('button', { name: 'Report', exact: true }).click()
 
     await page.getByRole('button', { name: /^Week: / }).click()
@@ -412,21 +408,22 @@ test.describe('the report', () => {
 })
 
 /**
- * Field activity lives only in Monitor reps, as its first tab — the Reports
+ * Field activity lives only in Monitor field reps, as its first tab — the Reports
  * menu no longer has a row of its own for it.
  */
 test.describe('field activity', () => {
-  test('is the first tab of Monitor reps, and not a row of its own', async ({ page, loginAs }) => {
+  test('is the first tab of Monitor field reps, and not a row of its own', async ({ page, loginAs }) => {
     await loginAs('manager')
     await page.getByRole('button', { name: /^Reports/ }).first().click()
     await expect(page.getByRole('button', { name: /^Field activity/ })).toHaveCount(0)
-    await page.getByRole('button', { name: /^Monitor reps/ }).click()
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await page.getByRole('button', { name: /^Monitor field reps/ }).click()
 
     // The tabs, in order, and the first one open.
     const tabs = page.getByRole('button', { name: /^(Field activity|End of day|Report)$/ })
     await expect(tabs).toHaveText(['Field activity', 'End of day', 'Report'])
 
-    await expect(page.getByRole('heading', { name: 'Monitor reps' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Monitor field reps' })).toBeVisible()
     await expect(page.getByText('Attendance, meter readings and every outlet visit with its remarks.')).toBeVisible()
     // Its own filters, and one header — the tab's, not a second page's.
     await expect(page.getByText('Who', { exact: true })).toBeVisible()
@@ -445,7 +442,7 @@ test.describe('field activity', () => {
   })
 })
 
-test.describe('attendance in Monitor reps', () => {
+test.describe('attendance in Monitor field reps', () => {
   test.beforeEach(async () => { await noOneOnDuty(); await noLeaveRecorded() })
 
   test('Field activity names everybody for the day, absent ones too', async ({ page, loginAs }) => {
@@ -453,8 +450,7 @@ test.describe('attendance in Monitor reps', () => {
     const id = await autoMarkedLeave('rep2', todayLocal(), 'full_day')
     await appealed(id)
     await loginAs('admin')
-    await page.getByRole('button', { name: /^Reports/ }).first().click()
-    await page.getByRole('button', { name: /^Monitor reps/ }).click()
+    await page.getByRole('button', { name: /^Monitor field reps/ }).click()
 
     await expect(page.getByTestId('field-attendance-line')).toContainText('1 in')
     await expect(page.getByTestId('field-attendance-line')).toContainText('1 appeal waiting')
@@ -475,8 +471,7 @@ test.describe('attendance in Monitor reps', () => {
   test('the Report counts days present', async ({ page, loginAs }) => {
     await closedDay('rep', todayLocal(), { km: 47 })
     await loginAs('admin')
-    await page.getByRole('button', { name: /^Reports/ }).first().click()
-    await page.getByRole('button', { name: /^Monitor reps/ }).click()
+    await page.getByRole('button', { name: /^Monitor field reps/ }).click()
     await page.getByRole('button', { name: 'Report', exact: true }).click()
     await page.getByRole('button', { name: 'A range' }).click()
     await page.getByLabel('From').fill(todayLocal())

@@ -1361,7 +1361,7 @@ export default function VisitLogger({ onBack, initialDate, onViewAllocation, onV
                             textAlign: "left",
                             background: unavailable ? t.tint : selected ? t.text2 : t.bg3,
                             color: unavailable ? t.text3 : selected ? t.bg : t.text,
-                            border: `1px solid ${unavailable ? t.border : selected ? "#0d9488" : t.border}`,
+                            border: `1px solid ${unavailable ? t.border : selected ? t.accent : t.border}`,
                             borderRadius: 12,
                             padding: "10px 12px",
                             fontSize: 13,
@@ -1506,12 +1506,12 @@ export default function VisitLogger({ onBack, initialDate, onViewAllocation, onV
                                       setEditSimpleEntry({ ...v });
                                     }
                                   }}
-                                  style={{ fontSize: 13, background: t.tint, border: `1px solid ${t.border}`, borderRadius: 6, padding: '2px 7px', color: t.text3, cursor: 'pointer' }}
+                                  style={{ fontSize: 13, background: t.tint, border: `1px solid ${t.border}`, borderRadius: 12, padding: '2px 7px', color: t.text3, cursor: 'pointer' }}
                                 ></button>
                               )}
                               <button
                                 onClick={() => handleDeleteEntry(v)}
-                                style={{ fontSize: 13, background: 'rgba(220,38,38,0.06)', border: '1px solid rgba(220,38,38,0.15)', borderRadius: 6, padding: '2px 7px', color: t.warn, cursor: 'pointer' }}
+                                style={{ fontSize: 13, background: 'rgba(220,38,38,0.06)', border: '1px solid rgba(220,38,38,0.15)', borderRadius: 12, padding: '2px 7px', color: t.warn, cursor: 'pointer' }}
                               ></button>
                             </div>
                           )}

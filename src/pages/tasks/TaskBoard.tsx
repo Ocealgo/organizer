@@ -145,13 +145,13 @@ export default function TaskBoard({ cols, tasks, label, count, card, whyNot, onD
           const allowed = drag && s !== drag.task.status && why === null
           return (
             <div key={s} data-col={s} data-testid={`task-col-${s}`} data-blocked={why ? 'true' : undefined}
-              style={{ background: why ? `color-mix(in srgb, ${t.warn} 8%, ${t.tint})` : t.tint, borderRadius: 6,
+              style={{ background: why ? `color-mix(in srgb, ${t.warn} 8%, ${t.bg3})` : t.bg3, borderRadius: 18,
                 padding: '10px 12px', minHeight: 0, position: 'relative',
                 display: 'flex', flexDirection: 'column',
                 outline: hovered ? (why ? `1.5px dashed ${t.warn}` : `1.5px solid ${t.text2}`)
                   : allowed ? `1px dashed ${t.border2}` : 'none',
                 opacity: why && !hovered ? 0.6 : 1, transition: 'opacity .12s' }}>
-              <div style={{ fontSize: 12, color: why ? t.warn : t.text3, marginBottom: 4, display: 'flex', gap: 6 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: why ? t.warn : t.text, marginBottom: 4, display: 'flex', gap: 6, padding: '2px 2px 0' }}>
                 {why && <span aria-hidden>⊘</span>}
                 <span>{label(s)} · {count(s)}</span>
               </div>
@@ -169,8 +169,8 @@ export default function TaskBoard({ cols, tasks, label, count, card, whyNot, onD
                   onClickCapture={e => { if (swallowClick.current) { e.stopPropagation(); e.preventDefault() } }}
                   onContextMenu={e => { if (dragRef.current) e.preventDefault() }}
                   style={{ opacity: drag?.task.id === x.id ? 0.35 : 1,
-                    border: `1px solid ${drag?.task.id === x.id ? t.text2 : t.border2}`,
-                    borderRadius: 8, background: t.bg, marginTop: 8, overflow: 'hidden',
+                    border: `1px solid ${drag?.task.id === x.id ? t.text2 : t.cardBorder}`,
+                    borderRadius: 14, background: t.card, boxShadow: t.shadow, marginTop: 8, overflow: 'hidden',
                     cursor: x.status === 'closed' ? undefined : drag ? 'grabbing' : 'grab',
                     WebkitTouchCallout: 'none' } as React.CSSProperties}>
                   {card(x)}
@@ -185,7 +185,7 @@ export default function TaskBoard({ cols, tasks, label, count, card, whyNot, onD
       {/* The card under the pointer while it is carried. */}
       {drag && (
         <div aria-hidden style={{ position: 'fixed', left: drag.x + 10, top: drag.y + 10, zIndex: 1000, pointerEvents: 'none',
-          maxWidth: 240, padding: '8px 12px', borderRadius: 6, background: t.bg, color: t.text, fontSize: 13,
+          maxWidth: 240, padding: '8px 12px', borderRadius: 12, background: t.card, color: t.text, fontSize: 13,
           border: `0.5px solid ${drag.over && drag.over !== drag.task.status && whyNot(drag.task, drag.over) ? t.warn : t.border2}`,
           boxShadow: '0 6px 20px rgba(0,0,0,.25)' }}>
           {drag.over && drag.over !== drag.task.status && whyNot(drag.task, drag.over) ? '⊘ ' : ''}{drag.task.title}

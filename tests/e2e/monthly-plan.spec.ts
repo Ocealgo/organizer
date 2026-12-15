@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/app'
-import { reportsTo, monthlyPlan, dayFromToday, task } from './fixtures/seed'
+import { reportsTo, monthlyPlan, dayFromToday, task, openDay, todayLocal } from './fixtures/seed'
 
 /**
  * The month, planned: the worker uploads or types it, their manager approves,
@@ -27,6 +27,7 @@ test('Field staff have no plan', async ({ page, loginAs }) => {
 })
 
 test('an uploaded sheet is checked row by row, sent for approval, and can be sent back', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await loginAs('staff')
   await openMyPlan(page)
   const m = month()
@@ -65,6 +66,7 @@ test('an uploaded sheet is checked row by row, sent for approval, and can be sen
 })
 
 test('a content calendar (Week, Day, Format, Content idea) becomes dated tasks and lines', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await loginAs('staff')
   await openMyPlan(page)
   // The marketing team's calendar, as it is laid out: a heading per week, then rows.
@@ -94,6 +96,7 @@ test('a content calendar (Week, Day, Format, Content idea) becomes dated tasks a
 })
 
 test('a repeating task fills every chosen day of the month', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await loginAs('staff')
   await openMyPlan(page)
   const m = month()
@@ -140,9 +143,11 @@ test('approving creates the tasks on their days, Done counts toward the plan, an
   await expect(page.getByText(/3 tasks are on Sana Staff's days/)).toBeVisible()
   await page.getByRole('button', { name: 'OK' }).click().catch(() => {})
 
+  await openDay('staff', todayLocal())  // ticking Done needs a started day
   const sana = await asAlso('staff')
   await expect(sana.getByTestId('today-tasks')).toContainText("Today's tasks · 3")
   await sana.getByRole('button', { name: 'Mark "Instagram post: launch" done' }).click()
+  await sana.getByRole('button', { name: 'Mark done', exact: true }).click()
 
   await openMyPlan(sana)
   const progress = sana.getByTestId('plan-progress')
@@ -171,7 +176,6 @@ test('another manager does not see the plan', async ({ page, loginAs }) => {
 test('Monitor office shows each office worker\'s tasks and plan', async ({ page, loginAs }) => {
   await monthlyPlan('staff', 'submitted', [[0, 'Brochure first draft']])
   await loginAs('manager')
-  await page.getByRole('button', { name: /^Reports/ }).first().click()
   await page.getByRole('button', { name: /^Monitor office/ }).click()
   const row = page.getByTestId('office-row-e2e_staff')
   await expect(row).toContainText('Sana Staff')
@@ -197,7 +201,6 @@ test('a plan for another month waits on the manager with its month named', async
 
 test('Monitor office staff: today by default, and any week or month can be picked', async ({ page, loginAs }) => {
   await loginAs('manager')
-  await page.getByRole('button', { name: /^Reports/ }).first().click()
   await page.getByRole('button', { name: /^Monitor office staff/ }).click()
   const mon = page.getByTestId('office-monitor')
   await expect(mon).toContainText('Today · attendance, tasks and monthly plans')

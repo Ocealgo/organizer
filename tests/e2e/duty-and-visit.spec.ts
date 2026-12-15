@@ -85,7 +85,7 @@ test.describe('the duty gate', () => {
     // Backing out writes nothing — the day is still open behind the form.
     await page.getByRole('button', { name: 'Cancel' }).click()
     await expect(page.getByText('End your day?')).toHaveCount(0)
-    await page.getByRole('button', { name: '← Back' }).click()
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
     await expect(page.getByRole('button', { name: /Log a visit/ })).toBeEnabled()
 
     // And going through with it closes the day and shuts the visit gate.
@@ -235,11 +235,11 @@ test.describe('an outlet visit', () => {
 
   test('a sales manager can work a day in the field like an officer', async ({ page, loginAs, isMobile }) => {
     await noOneOnDuty()
-    await loginAs('manager')
+    await loginAs('manager', { keepLanding: true })
 
-    // Both halves of the job, and the team half is what they land on.
+    // Both halves of the job, and their own day is what they land on.
     await expect(page.getByRole('button', { name: 'Your team', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Your day' }).click()
+    await expect(page.getByRole('button', { name: 'Your day' })).toHaveAttribute('aria-pressed', 'true')
 
     // No meter question at all, no reading, no explanation. An officer is held
     // to the reading because it evidences a distance claim; a manager on a

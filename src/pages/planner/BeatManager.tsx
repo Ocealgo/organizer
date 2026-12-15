@@ -199,7 +199,7 @@ export default function BeatManager({ onBack }: Props) {
           subtitle="The areas it covers, and the shops in them."
           onBack={() => setEditing(null)}
         />
-        <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 620 }}>
+        <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24 }}>
           <Field label="Name">
             <input value={name} onChange={e => setName(e.target.value)}
               placeholder="Kozhikode North" style={inputStyle(t)} />
@@ -253,7 +253,7 @@ export default function BeatManager({ onBack }: Props) {
                     the page. */}
                 <div style={{
                   maxHeight: 340, overflowY: 'auto',
-                  border: `0.5px solid ${t.border}`, borderRadius: 6,
+                  border: `0.5px solid ${t.border}`, borderRadius: 12,
                 }}>
                   {visible.length === 0 ? (
                     <div style={{ padding: '16px 13px', fontSize: 13, color: t.text3 }}>
@@ -383,7 +383,7 @@ export default function BeatManager({ onBack }: Props) {
         subtitle="The areas your team works, and the shops in each."
         onBack={onBack}
       />
-      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 720 }}>
+      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         <div className="oc-wrap" style={{ gap: 10 }}>
           <GhostButton onClick={openNew}>New beat</GhostButton>
           {/* The importer lives here rather than on the dashboard: it makes

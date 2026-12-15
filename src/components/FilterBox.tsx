@@ -19,7 +19,7 @@ export function FilterBox({ title, note, children, testId }: {
   const { t } = useTheme()
   return (
     <section data-testid={testId} style={{
-      background: t.card, border: `0.5px solid ${t.border2}`, borderRadius: 8,
+      background: t.card, border: `1px solid ${t.cardBorder}`, borderRadius: 18, boxShadow: t.shadow,
       padding: '16px 16px 18px', display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0,
     }}>
       {(title || note) && (
@@ -61,7 +61,7 @@ export function ScrollList({ count, children, max = 10, height = 560, label = 'e
       </div>
       <div data-testid={testId} data-scroll-list="" style={{
         maxHeight: height, overflowY: 'auto', overscrollBehavior: 'contain',
-        border: `0.5px solid ${t.border}`, borderRadius: 6, padding: '0 10px',
+        border: `0.5px solid ${t.border}`, borderRadius: 12, padding: '0 10px',
       }}>
         {children}
       </div>

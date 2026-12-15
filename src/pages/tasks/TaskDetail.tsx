@@ -18,7 +18,7 @@ import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
 import TaskForm, { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
-import { useTaskGate, TASK_GATE_TEXT } from '../../data/taskGate'
+import { useTaskGate } from '../../data/taskGate'
 import TaskFiles from './TaskFiles'
 import { localDateStr } from '../../utils/date'
 
@@ -33,7 +33,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   onOpenTask?: (id: string) => void
 }) {
   const { appUser } = useAuth()
-  const { locked } = useTaskGate(appUser)
+  const { locked, text: gateText } = useTaskGate(appUser)
   const { t } = useTheme()
   const [task, setTask] = useState<Task | null>(null)
   /** Gone: deleted. Closed off: there, but not one this person may read. */
@@ -221,9 +221,10 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
         onBack={onBack} />
       {/* The task's own area: everything about it sits in one bordered box,
           the same shape as its card on the board. */}
-      <div data-testid="task-area" style={{ margin: '24px 20px', padding: '22px 20px', maxWidth: 720,
-        border: `1px solid ${t.border2}`, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 28 }}>
-        {locked && <Note tone="warn"><span data-testid="task-gate">{TASK_GATE_TEXT}</span></Note>}
+      <div data-testid="task-area" style={{ margin: '24px 20px', padding: '22px 20px',
+        background: t.card, border: `1px solid ${t.cardBorder}`, borderRadius: 18, boxShadow: t.shadow,
+        display: 'flex', flexDirection: 'column', gap: 28 }}>
+        {locked && <Note tone="warn"><span data-testid="task-gate">{gateText}</span></Note>}
         {/* Before the day is started every control in here is off at once;
             files and links still open, being plain links. */}
         <fieldset disabled={locked} style={{ border: 'none', padding: 0, margin: 0, minWidth: 0,

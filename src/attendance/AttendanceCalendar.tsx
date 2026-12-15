@@ -68,7 +68,7 @@ export default function AttendanceCalendar({ days, onAppeal }: Props) {
                 data-mark={d.mark}
                 onClick={() => setPicked(on ? null : d.date)}
                 style={{
-                  height: 46, borderRadius: 6, cursor: 'pointer', padding: '4px 6px',
+                  height: 46, borderRadius: 12, cursor: 'pointer', padding: '4px 6px',
                   display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
                   alignItems: 'flex-start', textAlign: 'left',
                   background: on ? t.hover : quiet ? 'transparent' : t.card,
@@ -97,7 +97,7 @@ export default function AttendanceCalendar({ days, onAppeal }: Props) {
 
       {pickedDay && (
         <div data-testid="attendance-detail" style={{
-          border: `0.5px solid ${t.border2}`, borderRadius: 6, padding: '12px 14px', background: t.card,
+          border: `0.5px solid ${t.border2}`, borderRadius: 12, padding: '12px 14px', background: t.card,
         }}>
           <div style={{ fontSize: 12, color: t.text3, marginBottom: 4 }}>
             {new Date(pickedDay.date + 'T00:00:00').toLocaleDateString('en-IN',
@@ -106,7 +106,7 @@ export default function AttendanceCalendar({ days, onAppeal }: Props) {
           <div style={{ fontSize: 14, color: t.text, lineHeight: 1.5 }}>{describe(pickedDay) || 'Nothing yet.'}</div>
           {onAppeal && pickedDay.automatic && pickedDay.leave && !pickedDay.appealPending && (
             <button className="oc-action" onClick={() => onAppeal(pickedDay)}
-              style={{ marginTop: 10, background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 6,
+              style={{ marginTop: 10, background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 12,
                        padding: '8px 12px', fontSize: 13, color: t.text, cursor: 'pointer' }}>
               This is wrong — appeal it
             </button>

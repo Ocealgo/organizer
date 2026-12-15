@@ -62,7 +62,7 @@ export default function UpdatePrompt() {
         pointerEvents: 'auto',
         width: '100%', maxWidth: 420,
         background: t.bg2, border: `0.5px solid ${t.border2}`,
-        borderRadius: 8, padding: '14px 16px',
+        borderRadius: 14, padding: '14px 16px',
       }}>
         <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>
           A new version is ready

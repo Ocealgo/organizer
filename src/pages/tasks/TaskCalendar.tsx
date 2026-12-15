@@ -116,7 +116,7 @@ export default function TaskCalendar({ tasks, month, onMonth, today, onOpen, sho
       )}
 
       <div role="grid" aria-label={`Tasks in ${monthName(month)}`}
-        style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', border: `0.5px solid ${t.border}`, borderRadius: 8, overflow: 'hidden' }}>
+        style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', border: `0.5px solid ${t.border}`, borderRadius: 14, overflow: 'hidden' }}>
         {WEEKDAYS.map(w => (
           <div key={w} style={{ fontSize: 11, color: t.text3, padding: '6px 6px', borderBottom: `0.5px solid ${t.border}`, background: t.bg2 }}>{w}</div>
         ))}

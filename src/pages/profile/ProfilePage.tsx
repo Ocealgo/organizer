@@ -2,12 +2,12 @@ import { useState } from 'react'
 import { doc, updateDoc } from 'firebase/firestore'
 import { auth, db } from '../../firebase'
 import { useAuth } from '../../context/AuthContext'
-import { useTheme } from '../../context/ThemeContext'
+import { useTheme, ACCENTS, TEXT_SCALE_LABEL, TextScale } from '../../context/ThemeContext'
 import { sendPhoneChangeCode, attachPhone, phoneAuthMessage } from '../../auth/phoneAuth'
 import { reauthenticate, changePassword, accountMessage } from '../../auth/account'
 import { isIndianMobile, asTyped, toE164, fromE164, pretty } from '../../lib/phone'
 import {
-  PageHeader, Section, Field, Note, GhostButton, PrimaryButton, inputStyle,
+  PageHeader, Section, Field, Note, GhostButton, PrimaryButton, inputStyle, Segmented,
 } from '../../components/ui'
 import PushSetting from '../../components/PushSetting'
 import { accountTag, isAdminRole, reportsToAdmins } from '../../auth/permissions'
@@ -156,6 +156,8 @@ export default function ProfilePage({ onBack }: Props) {
       />
 
       <div style={{ padding: '24px 20px 48px', display: 'flex', flexDirection: 'column', gap: 36 }}>
+
+        <Appearance />
 
         <Section label="Details">
           <div style={stack}>
@@ -326,7 +328,45 @@ export default function ProfilePage({ onBack }: Props) {
           </div>
         </Section>
 
+
       </div>
     </div>
+  )
+}
+
+/**
+ * How the app looks on this phone: light or dark, one of four colours, and how
+ * big. Kept per person on the device, like the text size always was.
+ */
+function Appearance() {
+  const { t, theme, setTheme, accent, setAccent, scale, setScale } = useTheme()
+  return (
+    <Section label="Theme">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 420 }}>
+        <Segmented testId="theme-mode"
+          options={[{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }] as const}
+          value={theme} onChange={setTheme} />
+        <div role="radiogroup" aria-label="Colour" style={{ display: 'flex', gap: 16 }}>
+          {ACCENTS.map(a => {
+            const on = accent === a.id
+            return (
+              <button key={a.id} role="radio" aria-checked={on} aria-label={a.label} title={a.label}
+                className="oc-action" onClick={() => setAccent(a.id)}
+                style={{
+                  width: 44, height: 44, borderRadius: '50%', background: a.swatch, cursor: 'pointer',
+                  border: 'none', padding: 0,
+                  boxShadow: on ? `0 0 0 3px ${t.bg}, 0 0 0 5px ${t.text}` : 'none',
+                }} />
+            )
+          })}
+        </div>
+        <div>
+          <div style={{ fontSize: 13.5, fontWeight: 500, color: t.text2, marginBottom: 8 }}>Text size</div>
+          <Segmented testId="text-size"
+            options={(['normal', 'large', 'larger'] as TextScale[]).map(s => ({ id: s, label: TEXT_SCALE_LABEL[s] }))}
+            value={scale} onChange={setScale} />
+        </div>
+      </div>
+    </Section>
   )
 }

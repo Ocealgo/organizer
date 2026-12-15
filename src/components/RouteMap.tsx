@@ -108,7 +108,7 @@ export default function RouteMap({ stops, height = 300 }: Props) {
 
   return (
     <div ref={host} style={{
-      height, width: '100%', borderRadius: 6,
+      height, width: '100%', borderRadius: 12,
       border: `0.5px solid ${t.border}`, overflow: 'hidden',
       // Leaflet's panes sit above everything unless given their own stacking.
       zIndex: 0, position: 'relative',

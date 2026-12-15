@@ -99,7 +99,7 @@ export default function EodExpenses({ appUser, session, date, onOpenExpenses }: 
     + (offerFuel && takeFuel && kmValid ? fuelAmount : 0))
 
   const card = (children: React.ReactNode) => (
-    <div style={{ border: `0.5px solid ${t.border2}`, borderRadius: 6, padding: '14px 16px' }}>
+    <div style={{ border: `0.5px solid ${t.border2}`, borderRadius: 12, padding: '14px 16px' }}>
       <div style={{ fontSize: 14, fontWeight: 500, color: t.text, marginBottom: 4 }}>
         Today&rsquo;s expenses
       </div>

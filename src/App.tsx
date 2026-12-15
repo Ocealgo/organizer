@@ -1,12 +1,9 @@
-import { useState, useEffect, useRef, ReactNode } from "react";
+import { useState, useEffect, ReactNode } from "react";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { isManagement, isFieldStaff, isOfficeStaff, accountTag } from "./auth/permissions";
-import {
-  ThemeProvider, useTheme,
-  TextScale, TEXT_SCALE_VALUE, TEXT_SCALE_LABEL,
-} from "./context/ThemeContext";
+import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import LoginPage from "./pages/auth/LoginPage";
 import SignupPage from "./pages/auth/SignupPage";
 import ForgotPasswordPage from "./pages/auth/ForgotPasswordPage";
@@ -16,12 +13,12 @@ import ProfilePage from "./pages/profile/ProfilePage";
 import SalesView from "./pages/sales/SalesView";
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import WorkView from "./pages/staff/WorkView";
-import NotificationBell from "./components/NotificationBell";
+import { AppShell } from "./components/AppShell";
 import ListenerErrors from "./components/ListenerErrors";
 import InstallHint from "./components/InstallHint";
 import LocationGate from "./components/LocationGate";
 import UpdatePrompt from "./components/UpdatePrompt";
-import { Eyebrow, GhostButton } from "./components/ui";
+import { Eyebrow, GhostButton, Segmented } from "./components/ui";
 
 // Nothing is auto-seeded any more.
 //
@@ -54,7 +51,7 @@ const REQUIRE_VERIFIED_PHONE = false
 
 function AppContent() {
   const { firebaseUser, appUser, loading } = useAuth();
-  const { theme, toggle, t } = useTheme();
+  const { t } = useTheme();
   const [authScreen, setAuthScreen] = useState<"login" | "signup" | "forgot">("login");
   const [authNotice, setAuthNotice] = useState<string>("");
 
@@ -64,7 +61,8 @@ function AppContent() {
   // they meet distributors, sit in on calls, and cover outlets themselves. So
   // they get both screens and choose, rather than the app deciding they are
   // one thing. Everybody else has exactly one answer and never sees this.
-  const [managerMode, setManagerMode] = useState<"team" | "field">("team");
+  // Their own day comes first: most mornings start in the field.
+  const [managerMode, setManagerMode] = useState<"team" | "field">("field");
 
   // Which screen is open belongs to a person, not to the tab.
   //
@@ -77,6 +75,7 @@ function AppContent() {
   // anybody works out that it is not one.
   useEffect(() => {
     setShowProfile(false);
+    setManagerMode("field");
   }, [firebaseUser?.uid]);
 
   if (loading)
@@ -227,33 +226,34 @@ function AppContent() {
   return (
     <LocationGateIf when={locatesTheirDay}>
     <div style={{ background: t.bg, minHeight: "var(--oc-screen)" }}>
-      <TopBar
-        roleLabel={accountTag(appUser)}
-        theme={theme}
-        onThemeToggle={toggle}
-        onProfile={() => setShowProfile(true)}
+      <AppShell
+        onAccount={() => setShowProfile((v) => !v)}
         onSignOut={() => signOut(auth)}
-      />
-      {/* Every screen below is written phone-first. This is the only place the
-          wide-screen case is handled: one centred column instead of a phone
-          layout stretched across a monitor. */}
-      <div className="oc-page">
-        {/* Offered once, above whatever screen they landed on, and never again
-            after it is waved away. */}
-        <InstallHint />
-        {showProfile ? (
-          <ProfilePage onBack={() => setShowProfile(false)} />
-        ) : (
-          <>
+        onLeaveOverlay={() => setShowProfile(false)}
+        overlayOpen={showProfile}
+      >
+        {/* Every screen below is written phone-first. This is the only place the
+            wide-screen case is handled: one centred column instead of a phone
+            layout stretched across a monitor. */}
+        <div className="oc-page oc-main">
+          {/* Offered once, above whatever screen they landed on, and never again
+              after it is waved away. */}
+          <InstallHint />
+          {showProfile && (
+            <ProfilePage onBack={() => setShowProfile(false)} />
+          )}
+          {/* The home stays mounted under Account, hidden, so closing Account
+              lands back exactly where you were — and its tabs stay on the bar. */}
+          <div style={{ display: showProfile ? "none" : undefined }}>
             {appUser.role === "sales_manager" && (
               <ManagerModeSwitch value={managerMode} onChange={setManagerMode} />
             )}
             {(isSales || isManagerInField) && <SalesView name={appUser.name} />}
             {isOffice && <WorkView />}
             {management && !isManagerInField && <AdminDashboard />}
-          </>
-        )}
-      </div>
+          </div>
+        </div>
+      </AppShell>
     </div>
     </LocationGateIf>
   );
@@ -278,338 +278,16 @@ function ManagerModeSwitch({
   value: "team" | "field";
   onChange: (v: "team" | "field") => void;
 }) {
-  const { t } = useTheme();
   return (
-    <div style={{ padding: "20px 20px 0", display: "flex", gap: 20 }}>
-      {(
-        [
-          ["team", "Your team"],
-          ["field", "Your day"],
-        ] as const
-      ).map(([id, label]) => (
-        <button
-          key={id}
-          className="oc-action"
-          onClick={() => onChange(id)}
-          style={{
-            background: "none",
-            border: "none",
-            padding: "0 0 8px",
-            cursor: "pointer",
-            fontSize: 14,
-            fontWeight: 400,
-            color: value === id ? t.text : t.text3,
-            borderBottom: `1px solid ${value === id ? t.text : "transparent"}`,
-          }}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function TextAction({
-  onClick,
-  children,
-}: {
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useTheme();
-  return (
-    <button
-      className="oc-action"
-      onClick={onClick}
-      style={{
-        background: "none",
-        border: "none",
-        padding: 0,
-        fontSize: 13,
-        fontWeight: 400,
-        color: t.text2,
-        cursor: "pointer",
-        whiteSpace: "nowrap",
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
-function TopBar({
-  roleLabel,
-  theme,
-  onThemeToggle,
-  onProfile,
-  onSignOut,
-}: {
-  roleLabel: string;
-  theme: string;
-  onThemeToggle: () => void;
-  onProfile: () => void;
-  onSignOut: () => void;
-}) {
-  const { t } = useTheme();
-  return (
-    <header
-      className="oc-safe-top"
-      style={{
-        background: t.bg,
-        borderBottom: `0.5px solid ${t.border}`,
-        position: "sticky",
-        top: 0,
-        zIndex: 50,
-      }}
-    >
-      {/* The rule spans the window; its contents line up with the page column. */}
-      <div
-        className="oc-page"
-        style={{
-          padding: "14px 20px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 16,
-        }}
-      >
-        <div
-          style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}
-        >
-          <span
-            style={{
-              fontSize: 15,
-              fontWeight: 500,
-              color: t.text,
-              whiteSpace: "nowrap",
-              letterSpacing: "-0.01em",
-            }}
-          >
-            Ocealgo
-          </span>
-          {roleLabel && <span
-            className="oc-md-up"
-            style={{
-              fontSize: 11,
-              fontWeight: 400,
-              color: t.text2,
-              border: `0.5px solid ${t.border}`,
-              borderRadius: 4,
-              padding: "2px 7px",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {roleLabel}
-          </span>}
-        </div>
-
-        <nav
-          style={{
-            display: "flex",
-            gap: 16,
-            alignItems: "center",
-            flexShrink: 0,
-          }}
-        >
-          <NotificationBell />
-
-          {/* Wide screens: actions inline */}
-          <div
-            className="oc-md-up"
-            style={{ display: "flex", gap: 16, alignItems: "center" }}
-          >
-            <TextAction onClick={onProfile}>Account</TextAction>
-            <TextAction onClick={onThemeToggle}>
-              {theme === "dark" ? "Light" : "Dark"}
-            </TextAction>
-            {/* The three-way control lives in the menu, which wide screens do
-                not show — so here it cycles instead. Same setting either way. */}
-            <TextSizeCycle />
-            <TextAction onClick={onSignOut}>Sign out</TextAction>
-          </div>
-
-          {/* Narrow screens: same actions behind one menu, so nothing wraps */}
-          <div className="oc-sm-only">
-            <HeaderMenu
-              roleLabel={roleLabel}
-              theme={theme}
-              onProfile={onProfile}
-              onThemeToggle={onThemeToggle}
-              onSignOut={onSignOut}
-            />
-          </div>
-        </nav>
-      </div>
-    </header>
-  );
-}
-
-function HeaderMenu({
-  roleLabel,
-  theme,
-  onProfile,
-  onThemeToggle,
-  onSignOut,
-}: {
-  roleLabel: string;
-  theme: string;
-  onProfile: () => void;
-  onThemeToggle: () => void;
-  onSignOut: () => void;
-}) {
-  const { t } = useTheme();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
-
-  const item = (label: string, action: () => void) => (
-    <button
-      key={label}
-      className="oc-row"
-      onClick={() => {
-        setOpen(false);
-        action();
-      }}
-      style={{
-        display: "block",
-        width: "100%",
-        textAlign: "left",
-        background: "none",
-        border: "none",
-        borderTop: `0.5px solid ${t.border}`,
-        padding: "12px 16px",
-        fontSize: 14,
-        fontWeight: 400,
-        color: t.text,
-        cursor: "pointer",
-      }}
-    >
-      {label}
-    </button>
-  );
-
-  return (
-    <div ref={ref} style={{ position: "relative" }}>
-      <button
-        className="oc-action"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        style={{
-          background: "none",
-          border: "none",
-          padding: 0,
-          fontSize: 13,
-          fontWeight: 400,
-          color: t.text2,
-          cursor: "pointer",
-          whiteSpace: "nowrap",
-        }}
-      >
-        Menu
-      </button>
-
-      {open && (
-        <div
-          style={{
-            position: "absolute",
-            top: "calc(100% + 12px)",
-            right: 0,
-            width: "min(220px, calc(100vw - 40px))",
-            background: t.bg2,
-            border: `0.5px solid ${t.border}`,
-            borderRadius: 8,
-            overflow: "hidden",
-            zIndex: 1000,
-          }}
-        >
-          {roleLabel && <div
-            style={{
-              padding: "11px 16px",
-              fontSize: 12,
-              fontWeight: 400,
-              color: t.text3,
-            }}
-          >
-            {roleLabel}
-          </div>}
-          {item("Account", onProfile)}
-          {item(theme === "dark" ? "Light theme" : "Dark theme", onThemeToggle)}
-          <TextSizeRow />
-          {item("Sign out", onSignOut)}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Wide screens have no menu to put the three-way control in, so it cycles. */
-function TextSizeCycle() {
-  const { scale, setScale } = useTheme();
-  const steps: TextScale[] = ["normal", "large", "larger"];
-  return (
-    <TextAction
-      onClick={() => setScale(steps[(steps.indexOf(scale) + 1) % steps.length])}
-    >
-      {`Text: ${TEXT_SCALE_LABEL[scale]}`}
-    </TextAction>
-  );
-}
-
-/**
- * Text size, in the menu rather than buried in Account.
- *
- * It stays open when you press it, because choosing a size is something you do
- * by looking at the result — closing the menu on the first tap would mean
- * reopening it to try the next step. Every other row here closes on purpose;
- * this one earns the exception.
- *
- * The three sizes are shown at their own scale, so the choice is legible
- * before it is made rather than after.
- */
-function TextSizeRow() {
-  const { t, scale, setScale } = useTheme();
-  const steps: TextScale[] = ["normal", "large", "larger"];
-  return (
-    <div style={{ borderTop: `0.5px solid ${t.border}`, padding: "11px 16px 13px" }}>
-      <div style={{ fontSize: 12, fontWeight: 400, color: t.text3, marginBottom: 8 }}>
-        Text size
-      </div>
-      <div style={{ display: "flex", gap: 6 }}>
-        {steps.map((s) => {
-          const on = scale === s;
-          return (
-            <button
-              key={s}
-              className="oc-action"
-              onClick={() => setScale(s)}
-              aria-pressed={on}
-              style={{
-                flex: 1,
-                background: on ? t.tint : "none",
-                border: `0.5px solid ${on ? t.text2 : t.border2}`,
-                borderRadius: 6,
-                padding: "7px 4px",
-                // Each option is drawn at the size it sets.
-                fontSize: 12 * TEXT_SCALE_VALUE[s],
-                fontWeight: on ? 500 : 400,
-                color: on ? t.text : t.text2,
-                cursor: "pointer",
-              }}
-            >
-              {TEXT_SCALE_LABEL[s]}
-            </button>
-          );
-        })}
-      </div>
+    <div style={{ padding: "16px 20px 0", maxWidth: 420 }}>
+      <Segmented
+        options={[
+          { id: "team", label: "Your team" },
+          { id: "field", label: "Your day" },
+        ] as const}
+        value={value}
+        onChange={onChange}
+      />
     </div>
   );
 }
