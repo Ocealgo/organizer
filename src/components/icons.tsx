@@ -8,7 +8,7 @@ import { CSSProperties } from 'react'
  */
 export type IconName =
   | 'home' | 'trend' | 'calendar' | 'check' | 'grid' | 'bell' | 'user' | 'users'
-  | 'leaf' | 'chevronRight' | 'chevronLeft' | 'chevronDown' | 'search' | 'box'
+  | 'leaf' | 'menu' | 'chevronRight' | 'chevronLeft' | 'chevronDown' | 'search' | 'box'
   | 'share' | 'truck' | 'bag' | 'card' | 'file' | 'pin' | 'clock' | 'settings'
   | 'logout' | 'palette' | 'plus' | 'chart' | 'tag' | 'route' | 'phone'
 
@@ -26,6 +26,7 @@ const PATHS: Record<IconName, string[]> = {
   chevronLeft: ['M15 6l-6 6 6 6'],
   chevronDown: ['M6 9l6 6 6-6'],
   search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'M20 20l-4-4'],
+  menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
   box: ['M12 3l8 4.5v9L12 21l-8-4.5v-9z', 'M4 7.5l8 4.5 8-4.5', 'M12 12v9'],
   share: ['M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M8.6 10.5l6.8-3.5', 'M8.6 13.5l6.8 3.5'],
   truck: ['M2 6h12v10H2z', 'M14 9h4l3 3v4h-7', 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', 'M17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z'],
