@@ -115,3 +115,41 @@ test('a super admin switches Share off for every task, and a link sent before st
   await expect(box.getByRole('status')).toHaveText('Share is on for every task.')
   await expect(detail.getByRole('button', { name: 'Share a link to this task' })).toBeVisible()
 })
+
+test('a comment has its own link: it opens the task at that comment, and says so if the comment was deleted', async ({ page, loginAs, asAlso }, info) => {
+  await openDay('staff', todayLocal())
+  const id = await task('staff', 'manager', todayLocal(), 'Retailer brochure')
+  await recordSharing(page)
+  await loginAs('staff')
+  await page.goto(link(id))
+  await page.getByLabel('Comment', { exact: true }).fill('Final copy is in the folder')
+  await page.getByRole('button', { name: 'Post' }).click()
+  const comment = page.getByTestId('task-comment')
+  await comment.getByRole('button', { name: 'Comment actions' }).click()
+  await expect(page.getByRole('menuitem')).toHaveText(['Edit', 'Share link', 'Delete'])
+  await page.getByRole('menuitem', { name: 'Share a link to this comment' }).click()
+  const url = info.project.name === 'mobile'
+    ? await expect.poll(() => page.evaluate(() => (window as any).__shared?.url)).toBeTruthy()
+        .then(() => page.evaluate(() => (window as any).__shared.url as string))
+    : await expect.poll(() => page.evaluate(() => (window as any).__copied)).toBeTruthy()
+        .then(() => page.evaluate(() => ((window as any).__copied as string).split('\n')[1]))
+  expect(url).toMatch(new RegExp(`/\\?go=tasks&task=${id}&comment=[\\w-]+$`))
+  if (info.project.name !== 'mobile') await expect(comment.getByTestId('comment-share-status')).toHaveText('Link copied')
+
+  // The manager opens it: the task, scrolled to that comment, lit up.
+  const mgr = await asAlso('manager')
+  await mgr.goto(new URL(url).pathname + new URL(url).search)
+  await expect(mgr.getByTestId('task-comment')).toHaveAttribute('data-highlighted', 'true')
+  await expect(mgr.getByTestId('task-comment')).toBeInViewport()
+  // The comment comes off the address, so it does not light up again.
+  await expect.poll(() => mgr.evaluate(() => location.search)).toBe(`?go=tasks&task=${id}`)
+
+  // Deleted, the link still opens the task and says the comment is gone.
+  await comment.getByRole('button', { name: 'Comment actions' }).click()
+  await page.getByRole('menuitem', { name: 'Delete comment' }).click()
+  await page.getByRole('button', { name: 'Delete comment', exact: true }).last().click()
+  await expect(page.getByTestId('task-comment')).toHaveCount(0)
+  await mgr.goto(new URL(url).pathname + new URL(url).search)
+  await expect(mgr.getByTestId('comment-missing')).toBeVisible()
+  await expect(mgr.getByTestId('task-detail')).toContainText('Retailer brochure')
+})

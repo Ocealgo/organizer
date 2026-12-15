@@ -17,6 +17,7 @@ import type { Task, TaskCallBack, TaskComment, TaskHistory, TaskLink, TaskPriori
 import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import RichText from '../../components/RichText'
+import CommentMenu from '../../components/CommentMenu'
 import CustomSelect from '../../components/CustomSelect'
 import TaskForm, { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
 import { useTaskGate } from '../../data/taskGate'
@@ -40,6 +41,11 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   /** Gone: deleted. Closed off: there, but not one this person may read. */
   const [missing, setMissing] = useState<'' | 'gone' | 'closed_off'>('')
   const [shared, setShared] = useState('')
+  /** Which comment's link was just copied, and the comment a link pointed at. */
+  const [sharedComment, setSharedComment] = useState<{ id: string; text: string } | null>(null)
+  const [flashComment, setFlashComment] = useState('')
+  const [missingComment, setMissingComment] = useState(false)
+  const [commentsLoaded, setCommentsLoaded] = useState(false)
   const sharing = useTaskSharing()
   const followUps = useFollowUps(appUser, task?.kind ? task.id : undefined)
   const [addingFollowUp, setAddingFollowUp] = useState(false)
@@ -90,8 +96,30 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
     setMissing('')
     setTask({ id: snap.id, ...snap.data() } as Task)
   }, () => setMissing('closed_off')), [id])
-  useEffect(() => onSnapshot(collection(db, 'tasks', id, 'comments'), snap =>
-    setComments(snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskComment)).sort((a, b) => a.at - b.at))), [id])
+  useEffect(() => {
+    setCommentsLoaded(false)
+    return onSnapshot(collection(db, 'tasks', id, 'comments'), snap => {
+      setComments(snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskComment)).sort((a, b) => a.at - b.at))
+      setCommentsLoaded(true)
+    })
+  }, [id])
+  // A comment's link (…&task=<id>&comment=<c>): once the comments are in,
+  // open them, scroll to that one and light it up for a moment. The comment
+  // is then taken off the address so coming back here later does not repeat it.
+  useEffect(() => {
+    if (!commentsLoaded) return
+    const p = new URLSearchParams(window.location.search)
+    const want = p.get('comment')
+    if (!want || p.get('task') !== id) return
+    p.delete('comment')
+    const q = p.toString()
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${q ? `?${q}` : ''}${window.location.hash}`)
+    setShowComments(true)
+    if (!comments.some(c => c.id === want)) { setMissingComment(true); return }
+    setFlashComment(want)
+    window.setTimeout(() => document.getElementById(`comment-${want}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
+    window.setTimeout(() => setFlashComment(''), 3000)
+  }, [id, comments, commentsLoaded])
   useEffect(() => onSnapshot(collection(db, 'tasks', id, 'links'), snap =>
     setLinks(snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskLink)).sort((a, b) => a.at - b.at))), [id])
   useEffect(() => onSnapshot(collection(db, 'tasks', id, 'history'), snap =>
@@ -613,6 +641,11 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
             <Eyebrow>{`Comments · ${comments.length}`}</Eyebrow>
           </div>
           {showComments && (<>
+          {missingComment && (
+            <div data-testid="comment-missing" style={{ marginBottom: 10 }}>
+              <Note tone="plain">The comment that link pointed at has been deleted.</Note>
+            </div>
+          )}
           {addedNames.length > 0 && (
             <div data-testid="task-added" style={{ fontSize: 13, color: t.text2, marginBottom: 10 }}>
               Also on it, by a mention: {addedNames.join(', ')}
@@ -623,33 +656,35 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
             const edit = editingComment?.id === c.id ? editingComment : null
             const open = !!edit
             return (
-              <div key={c.id} data-testid="task-comment" style={{ borderTop: `0.5px solid ${t.border}`, padding: '10px 0' }}>
+              <div key={c.id} id={`comment-${c.id}`} data-testid="task-comment"
+                data-highlighted={flashComment === c.id ? 'true' : undefined}
+                style={{ borderTop: `0.5px solid ${t.border}`, padding: '10px 8px', margin: '0 -8px', borderRadius: 10,
+                         background: flashComment === c.id ? t.bg3 : 'transparent', transition: 'background 0.6s' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: t.text3 }}>
                   <span style={{ flex: 1, minWidth: 0 }}>
                     {c.byName} · {when(c.at)}{c.editedAt ? ' · edited' : ''}
                   </span>
-                  {mine && !open && c.id && (
-                    <button type="button" className="oc-action" onClick={() => setEditingComment({ id: c.id!, text: c.text })}
-                      aria-label="Edit comment"
-                      style={{ background: 'none', border: 'none', padding: '2px 4px', cursor: 'pointer',
-                               color: t.accent, fontSize: 12, fontWeight: 600 }}>
-                      Edit
-                    </button>
+                  {sharedComment?.id === c.id && (
+                    <span role="status" data-testid="comment-share-status" style={{ color: t.text3 }}>{sharedComment?.text}</span>
                   )}
-                  {/* Its writer, or an admin keeping the thread clean. */}
-                  {(mine || isAdminRole(appUser)) && !open && c.id && (
-                    <button type="button" className="oc-action" aria-label="Delete comment"
-                      onClick={async () => {
+                  {!open && c.id && (
+                    <CommentMenu
+                      locked={locked}
+                      onEdit={mine ? () => setEditingComment({ id: c.id!, text: c.text }) : undefined}
+                      onShare={sharing ? async () => {
+                        const r = await shareTask(task, c.id)
+                        const text = r === 'copied' ? 'Link copied' : r === 'failed' ? 'Could not copy the link' : ''
+                        setSharedComment(text ? { id: c.id!, text } : null)
+                        if (text) window.setTimeout(() => setSharedComment(s => s?.id === c.id ? null : s), 2500)
+                      } : undefined}
+                      // Its writer, or an admin keeping the thread clean.
+                      onDelete={mine || isAdminRole(appUser) ? async () => {
                         if (!await showDanger('Delete this comment?',
                           mine ? 'It goes for good. This cannot be undone.'
                                : `${c.byName}’s comment goes for good. This cannot be undone.`,
                           'Delete comment')) return
                         await run(() => deleteComment(appUser, task, c.id!, c.byName))
-                      }}
-                      style={{ background: 'none', border: 'none', padding: '2px 4px', cursor: 'pointer',
-                               color: t.danger, fontSize: 12, fontWeight: 600 }}>
-                      Delete
-                    </button>
+                      } : undefined} />
                   )}
                 </div>
                 {edit ? (

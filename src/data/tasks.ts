@@ -131,10 +131,11 @@ export const taskLink = (id: string) => `${window.location.origin}${taskPath(id)
  * link alone says nothing in a chat and the preview card shows only the app.
  * 'cancelled' is somebody closing the share sheet, which is not a failure.
  */
-export async function shareTask(t: Pick<Task, 'id' | 'title'>): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
+export async function shareTask(t: Pick<Task, 'id' | 'title'>, commentId?: string): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
   const id = t.id ?? ''
-  const link = taskLink(id)
-  const text = `Task #${taskCode(id)} · ${t.title}`
+  // A comment's link is its task's, plus which comment to scroll to.
+  const link = commentId ? `${taskLink(id)}&comment=${encodeURIComponent(commentId)}` : taskLink(id)
+  const text = `${commentId ? 'Comment on ' : ''}Task #${taskCode(id)} · ${t.title}`
   const touch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
   if (touch && typeof navigator.share === 'function') {
     try {

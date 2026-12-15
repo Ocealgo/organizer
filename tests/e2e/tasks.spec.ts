@@ -144,7 +144,8 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   await expect(box).toHaveValue('')  // cleared as soon as it is posted
 
   const comments = page.getByTestId('task-comments')
-  await comments.getByRole('button', { name: 'Edit comment' }).click()
+  await comments.getByRole('button', { name: 'Comment actions' }).click()
+  await page.getByRole('menuitem', { name: 'Edit comment' }).click()
   await comments.getByLabel('Edit comment text').fill('First price is 125')
   await comments.getByRole('button', { name: 'Save' }).click()
   await expect(comments.getByTestId('task-comment')).toContainText('First price is 125')
@@ -164,7 +165,8 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   await page.getByLabel('Comment', { exact: true }).fill('Posted on the wrong task')
   await page.getByRole('button', { name: 'Post' }).click()
   await expect(comments.getByTestId('task-comment')).toHaveCount(3)
-  await comments.getByTestId('task-comment').last().getByRole('button', { name: 'Delete comment' }).click()
+  await comments.getByTestId('task-comment').last().getByRole('button', { name: 'Comment actions' }).click()
+  await page.getByRole('menuitem', { name: 'Delete comment' }).click()
   await page.getByRole('button', { name: 'Delete comment', exact: true }).last().click()
   await expect(comments.getByTestId('task-comment')).toHaveCount(2)
   await expect(comments).not.toContainText('Posted on the wrong task')
@@ -188,8 +190,11 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   const mgr = await asAlso('manager')
   await mgr.goto(`/?go=tasks&task=${id}`)
   await expect(mgr.getByTestId('task-comment').first()).toContainText('First price is 125')
-  await expect(mgr.getByRole('button', { name: 'Edit comment' })).toHaveCount(0)
-  await expect(mgr.getByRole('button', { name: 'Delete comment' })).toHaveCount(0)
+  // Their menu holds only Share.
+  await mgr.getByTestId('task-comment').first().getByRole('button', { name: 'Comment actions' }).click()
+  await expect(mgr.getByRole('menuitem')).toHaveText(['Share link'])
+  await mgr.keyboard.press('Escape')
+  await expect(mgr.getByRole('menu')).toHaveCount(0)
   await mgr.getByRole('button', { name: /^Notifications/ }).click()
   await expect(mgr.getByText(/Sana Staff on "Price list update": Leave/)).toBeVisible()
 })
