@@ -18,6 +18,8 @@ import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup
 import DateInput from '../../components/DateInput'
 import RichText from '../../components/RichText'
 import CommentMenu from '../../components/CommentMenu'
+import { LabelChips, LabelPicker } from '../../components/TaskLabels'
+import { useTaskLabels, labelsOf, setTaskLabels } from '../../data/taskLabels'
 import { takeLinkedComment } from '../../utils/commentLink'
 import CustomSelect from '../../components/CustomSelect'
 import TaskForm, { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
@@ -42,6 +44,9 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   /** Gone: deleted. Closed off: there, but not one this person may read. */
   const [missing, setMissing] = useState<'' | 'gone' | 'closed_off'>('')
   const [shared, setShared] = useState('')
+  const { labels: allLabels } = useTaskLabels()
+  /** The labels being picked, while changing them. */
+  const [labelDraft, setLabelDraft] = useState<string[] | null>(null)
   /** Which comment's link was just copied, and the comment a link pointed at. */
   const [sharedComment, setSharedComment] = useState<{ id: string; text: string } | null>(null)
   const [flashComment, setFlashComment] = useState('')
@@ -170,6 +175,9 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const canCheck = !closed && live && (isAssignee || (isOwner && !task.request) || closer)
   const items = task.checklist ?? []
   const openItems = items.filter(i => !i.done).length
+  // Labels: the same people as the checklist (firestore.rules).
+  const canLabel = !closed && live && (isAssignee || isOwner || closer)
+  const taskLabels = labelsOf(task, allLabels)
   const canStopSeries = !!series?.active && (series.reporterUid === appUser.uid || closer)
 
   /** Marking Done with steps unticked is allowed, after asking. */
@@ -225,6 +233,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
       case 'commented': return 'commented'
       case 'comment_edited': return 'edited a comment'
       case 'comment_deleted': return h.to ? `deleted a comment by ${h.to}` : 'deleted a comment'
+      case 'labels': return h.to ? `set the labels: ${h.to}` : 'took the labels off'
       case 'linked': return `added a link: ${h.to}`
       case 'unlinked': return `removed a link: ${h.to}`
       case 'attached': return `attached ${h.to}`
@@ -319,6 +328,33 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                   })}>Reopen to In progress</PrimaryButton>
                   <GhostButton onClick={() => { setReopening(false); setReopenNote('') }}>Cancel</GhostButton>
                 </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(taskLabels.length > 0 || (canLabel && allLabels.length > 0)) && (
+          <div data-testid="task-label-section">
+            <div style={{ marginBottom: 8 }}><Eyebrow>Labels</Eyebrow></div>
+            {labelDraft ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <LabelPicker all={allLabels} value={labelDraft} onChange={setLabelDraft} />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <GhostButton disabled={busy} onClick={() => run(async () => {
+                    await setTaskLabels(appUser, task, labelDraft, allLabels); setLabelDraft(null)
+                  })}>Save labels</GhostButton>
+                  <GhostButton onClick={() => setLabelDraft(null)}>Cancel</GhostButton>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {taskLabels.length ? <LabelChips labels={taskLabels} size="normal" />
+                  : <span style={{ fontSize: 13, color: t.text3 }}>None yet</span>}
+                {canLabel && allLabels.length > 0 && (
+                  <GhostButton onClick={() => setLabelDraft(taskLabels.map(l => l.id))}>
+                    {taskLabels.length ? 'Change' : 'Add labels'}
+                  </GhostButton>
+                )}
               </div>
             )}
           </div>

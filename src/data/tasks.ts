@@ -212,6 +212,8 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   followUpOf?: Pick<Task, 'id' | 'title'>
   /** Asking an admin: a pending request, with the day hoped for. */
   ask?: { neededBy?: string }
+  /** Label ids, up to three. */
+  labels?: string[]
 }): Promise<string> {
   const ref = f.id ? doc(db, 'tasks', f.id) : doc(collection(db, 'tasks'))
   const now = Date.now()
@@ -222,6 +224,7 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
     ...(f.notes?.trim() ? { notes: f.notes.trim() } : {}),
     ...(f.targetDate ? { targetDate: f.targetDate } : {}),
     ...(checklist.length ? { checklist } : {}),
+    ...(f.labels?.length ? { labels: [...new Set(f.labels)].slice(0, 3) } : {}),
     ...(f.estimateMins && f.estimateMins > 0 ? { estimateMins: Math.min(MAX_ESTIMATE_MINS, Math.round(f.estimateMins)) } : {}),
     ...(f.seriesId ? { seriesId: f.seriesId } : {}),
     ...(f.kind ? {

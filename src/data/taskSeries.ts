@@ -73,6 +73,7 @@ export function firstOccurrence(r: TaskRepeat, from: string): string | null {
  */
 export async function createSeries(by: AppUser, assignee: AppUser, f: {
   title: string; notes?: string; priority: TaskPriority; checklist?: string[]; estimateMins?: number
+  labels?: string[]
   repeat: TaskRepeat; startDate: string; endDate?: string; targetOffset?: number
 }, today: string): Promise<{ seriesId: string; firstTaskId: string | null; firstDay: string | null }> {
   const ref = doc(collection(db, 'task_series'))
@@ -83,6 +84,7 @@ export async function createSeries(by: AppUser, assignee: AppUser, f: {
     ...(f.notes?.trim() ? { notes: f.notes.trim() } : {}),
     ...(lines.length ? { checklist: lines } : {}),
     ...(f.estimateMins && f.estimateMins > 0 ? { estimateMins: Math.round(f.estimateMins) } : {}),
+    ...(f.labels?.length ? { labels: [...new Set(f.labels)].slice(0, 3) } : {}),
     ...(f.endDate ? { endDate: f.endDate } : {}),
     ...(f.targetOffset && f.targetOffset > 0 ? { targetOffset: Math.round(f.targetOffset) } : {}),
     assigneeUid: assignee.uid, assigneeName: assignee.name,
@@ -102,7 +104,7 @@ export async function createSeries(by: AppUser, assignee: AppUser, f: {
   await createTask(by, assignee, {
     id, seriesId: ref.id, title: f.title, notes: f.notes, priority: f.priority, date: today,
     targetDate: f.targetOffset ? addDays(today, f.targetOffset) : undefined,
-    checklist: lines, estimateMins: f.estimateMins,
+    checklist: lines, estimateMins: f.estimateMins, labels: f.labels,
   })
   return { seriesId: ref.id, firstTaskId: id, firstDay }
 }
