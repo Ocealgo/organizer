@@ -10,6 +10,8 @@ import './fonts.css'
 // Chrome fires `beforeinstallprompt` once and early, so the listener has to be
 // registered before React renders or the offer is missed for good.
 import './device/installPrompt'
+// Before any home clears the address bar: which comment a shared link points at.
+import './utils/commentLink'
 import ErrorBoundary from './components/ErrorBoundary'
 import SandboxDaySwitch from './sandbox/SandboxDaySwitch'
 

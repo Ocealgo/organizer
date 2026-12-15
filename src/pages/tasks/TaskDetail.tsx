@@ -18,6 +18,7 @@ import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup
 import DateInput from '../../components/DateInput'
 import RichText from '../../components/RichText'
 import CommentMenu from '../../components/CommentMenu'
+import { takeLinkedComment } from '../../utils/commentLink'
 import CustomSelect from '../../components/CustomSelect'
 import TaskForm, { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
 import { useTaskGate } from '../../data/taskGate'
@@ -103,23 +104,33 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
       setCommentsLoaded(true)
     })
   }, [id])
-  // A comment's link (…&task=<id>&comment=<c>): once the comments are in,
-  // open them, scroll to that one and light it up for a moment. The comment
-  // is then taken off the address so coming back here later does not repeat it.
+  // A comment's link (…&task=<id>&comment=<c>, read when the app started):
+  // once the task and its comments are in, open the comments, scroll to that
+  // one and light it up for a moment.
+  const linkedComment = useRef<string | null>(null)
   useEffect(() => {
-    if (!commentsLoaded) return
-    const p = new URLSearchParams(window.location.search)
-    const want = p.get('comment')
-    if (!want || p.get('task') !== id) return
-    p.delete('comment')
-    const q = p.toString()
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${q ? `?${q}` : ''}${window.location.hash}`)
+    // Kept if already taken: an effect can run twice (React's dev check, a remount).
+    const c = takeLinkedComment(id)
+    if (c) linkedComment.current = c
+  }, [id])
+  const taskReady = !!task
+  useEffect(() => {
+    const want = linkedComment.current
+    if (!want || !commentsLoaded || !taskReady) return
+    linkedComment.current = null
     setShowComments(true)
     if (!comments.some(c => c.id === want)) { setMissingComment(true); return }
     setFlashComment(want)
-    window.setTimeout(() => document.getElementById(`comment-${want}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
-    window.setTimeout(() => setFlashComment(''), 3000)
-  }, [id, comments, commentsLoaded])
+    // Wait for it to be drawn (the comments may have just been unfolded), then scroll.
+    let tries = 0
+    const seek = () => {
+      const el = document.getElementById(`comment-${want}`)
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      else if (++tries < 120) requestAnimationFrame(seek)
+    }
+    requestAnimationFrame(seek)
+    window.setTimeout(() => setFlashComment(f => f === want ? '' : f), 3500)
+  }, [commentsLoaded, taskReady, comments])
   useEffect(() => onSnapshot(collection(db, 'tasks', id, 'links'), snap =>
     setLinks(snap.docs.map(d => ({ id: d.id, ...d.data() } as TaskLink)).sort((a, b) => a.at - b.at))), [id])
   useEffect(() => onSnapshot(collection(db, 'tasks', id, 'history'), snap =>

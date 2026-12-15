@@ -142,7 +142,8 @@ test('a comment has its own link: it opens the task at that comment, and says so
   await expect(mgr.getByTestId('task-comment')).toHaveAttribute('data-highlighted', 'true')
   await expect(mgr.getByTestId('task-comment')).toBeInViewport()
   // The comment comes off the address, so it does not light up again.
-  await expect.poll(() => mgr.evaluate(() => location.search)).toBe(`?go=tasks&task=${id}`)
+  // (A manager's home clears the address as it loads; the comment is read before that.)
+  await expect.poll(() => mgr.evaluate(() => location.search)).not.toContain('comment')
 
   // Deleted, the link still opens the task and says the comment is gone.
   await comment.getByRole('button', { name: 'Comment actions' }).click()
