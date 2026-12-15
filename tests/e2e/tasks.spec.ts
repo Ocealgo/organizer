@@ -127,6 +127,36 @@ test('a manager gives their reportee a task, and it lands on their day', async (
   await expect(sana.getByText(/Manoj Manager gave you a task for .*: Diwali poster/)).toBeVisible()
 })
 
+test('a comment can be read in full while typed, and its writer edits it afterwards', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())
+  await reportsTo('staff', 'manager')
+  const id = await task('staff', 'manager', dayFromToday(0), 'Price list update')
+  await loginAs('staff')
+  await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Price list update/ }).click()
+  const box = page.getByLabel('Comment', { exact: true })
+  const before = (await box.boundingBox())!.height
+  await box.fill(Array.from({ length: 8 }, (_, i) => `Point ${i + 1} to check`).join('\n'))
+  // The box grows with the text: all of it is in view, nothing to scroll.
+  await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(before + 60)
+  expect(await box.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+  await box.fill('First price is 120')
+  await page.getByRole('button', { name: 'Post' }).click()
+
+  const comments = page.getByTestId('task-comments')
+  await comments.getByRole('button', { name: 'Edit comment' }).click()
+  await comments.getByLabel('Edit comment text').fill('First price is 125')
+  await comments.getByRole('button', { name: 'Save' }).click()
+  await expect(comments.getByTestId('task-comment')).toContainText('First price is 125')
+  await expect(comments.getByTestId('task-comment')).toContainText('edited')
+  await expect(comments).not.toContainText('First price is 120')
+
+  // Nobody else can change it.
+  const mgr = await asAlso('manager')
+  await mgr.goto(`/?go=tasks&task=${id}`)
+  await expect(mgr.getByTestId('task-comment')).toContainText('First price is 125')
+  await expect(mgr.getByRole('button', { name: 'Edit comment' })).toHaveCount(0)
+})
+
 test('the person a task is for moves it, whoever set it, and whoever set it hears about In review', async ({ page, loginAs, asAlso }) => {
   await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
@@ -672,9 +702,9 @@ test('naming someone on the task with @ tells them they were mentioned', async (
   const id = await task('staff', 'staff', dayFromToday(0), 'Festival poster')
   await loginAs('staff')
   await page.goto(`/?go=tasks&task=${id}`)
-  await page.getByLabel('Comment').fill('Can you check this @Man')
+  await page.getByLabel('Comment', { exact: true }).fill('Can you check this @Man')
   await page.getByTestId('mention-suggestions').getByRole('button', { name: '@Manoj Manager' }).click()
-  await expect(page.getByLabel('Comment')).toHaveValue('Can you check this @Manoj Manager ')
+  await expect(page.getByLabel('Comment', { exact: true })).toHaveValue('Can you check this @Manoj Manager ')
   await page.getByRole('button', { name: 'Post' }).click()
   await expect(page.getByTestId('task-comments')).toContainText('@Manoj Manager')
 
@@ -892,7 +922,7 @@ test('mentioning someone not on a task adds them to it; they find it under Share
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await page.locator('[data-testid^="card-"]').filter({ hasText: 'Stall layout' }).click()
-  await page.getByLabel('Comment').fill('Need your sign-off @Asha')
+  await page.getByLabel('Comment', { exact: true }).fill('Need your sign-off @Asha')
   await page.getByTestId('mention-suggestions').getByRole('button', { name: /Asha Admin · not on it yet/ }).click()
   await expect(page.getByTestId('mention-joining')).toContainText('Posting adds Asha Admin')
   await page.getByRole('button', { name: 'Post' }).click()

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { collection, doc } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
@@ -8,7 +8,7 @@ import { isAdminRole } from '../../auth/permissions'
 import type { Team } from '../../data/team'
 import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
-  moveTask, editTask, reassignTask, addComment, addLink, removeLink, hostOf, normaliseUrl,
+  moveTask, editTask, reassignTask, addComment, editComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
   checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN, shareTask, useTaskSharing } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
@@ -60,6 +60,8 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const [linkUrl, setLinkUrl] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
   const [comment, setComment] = useState('')
+  /** The comment being edited, and its text so far. */
+  const [editingComment, setEditingComment] = useState<{ id: string; text: string } | null>(null)
   const [editing, setEditing] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [draft, setDraft] = useState({ title: '', date: '', targetDate: '', priority: 'medium' as TaskPriority, notes: '', estimate: '' })
@@ -594,12 +596,44 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
               Also on it, by a mention: {addedNames.join(', ')}
             </div>
           )}
-          {comments.map(c => (
-            <div key={c.id} style={{ borderTop: `0.5px solid ${t.border}`, padding: '10px 0' }}>
-              <div style={{ fontSize: 12, color: t.text3 }}>{c.byName} · {when(c.at)}</div>
-              <div style={{ fontSize: 14, color: t.text2, marginTop: 3, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{withMentions(c.text)}</div>
-            </div>
-          ))}
+          {comments.map(c => {
+            const mine = c.byUid === appUser.uid
+            const edit = editingComment?.id === c.id ? editingComment : null
+            const open = !!edit
+            return (
+              <div key={c.id} data-testid="task-comment" style={{ borderTop: `0.5px solid ${t.border}`, padding: '10px 0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: t.text3 }}>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    {c.byName} · {when(c.at)}{c.editedAt ? ' · edited' : ''}
+                  </span>
+                  {mine && !open && c.id && (
+                    <button type="button" className="oc-action" onClick={() => setEditingComment({ id: c.id!, text: c.text })}
+                      aria-label="Edit comment"
+                      style={{ background: 'none', border: 'none', padding: '2px 4px', cursor: 'pointer',
+                               color: t.accent, fontSize: 12, fontWeight: 600 }}>
+                      Edit
+                    </button>
+                  )}
+                </div>
+                {edit ? (
+                  <div style={{ marginTop: 6 }}>
+                    <GrowingTextarea value={edit.text} autoFocus aria-label="Edit comment text"
+                      onChange={v => setEditingComment({ id: c.id!, text: v })}
+                      style={{ ...inputStyle(t), fontFamily: 'inherit', width: '100%' }} />
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8, justifyContent: 'flex-end' }}>
+                      <GhostButton onClick={() => setEditingComment(null)}>Cancel</GhostButton>
+                      <GhostButton disabled={busy || !edit.text.trim() || edit.text.trim() === c.text}
+                        onClick={() => run(async () => {
+                          await editComment(appUser, task.id!, c.id!, edit.text); setEditingComment(null)
+                        })}>Save</GhostButton>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 14, color: t.text2, marginTop: 3, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{withMentions(c.text)}</div>
+                )}
+              </div>
+            )
+          })}
           {suggestions.length > 0 && (
             <div data-testid="mention-suggestions" role="listbox" aria-label="People on this task"
               style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
@@ -620,9 +654,9 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
             </div>
           )}
           <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'flex-start' }}>
-            <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} aria-label="Comment"
+            <GrowingTextarea value={comment} onChange={setComment} aria-label="Comment"
               placeholder={mentionable.length || outsiders.length ? 'Write a comment — type @ to mention someone' : 'Write a comment'}
-              style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit', flex: 1 }} />
+              style={{ ...inputStyle(t), fontFamily: 'inherit', flex: 1 }} />
             <GhostButton disabled={busy || !comment.trim() || joining.length > MAX_BRING_IN} onClick={() => run(async () => {
               await addComment(appUser, task, comment, mentionable, outsiders); setComment('')
             })}>Post</GhostButton>
@@ -648,5 +682,26 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * A text box that grows with what is typed, so the whole comment can be read
+ * before it is posted. Past half the screen it scrolls instead.
+ */
+function GrowingTextarea({ value, onChange, style, ...rest }: {
+  value: string; onChange: (v: string) => void; style?: CSSProperties
+  placeholder?: string; autoFocus?: boolean; 'aria-label'?: string
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`
+  }, [value])
+  return (
+    <textarea ref={ref} rows={2} value={value} onChange={e => onChange(e.target.value)} {...rest}
+      style={{ ...style, resize: 'none', overflowY: 'auto', maxHeight: '50vh', minHeight: 64, boxSizing: 'border-box' }} />
   )
 }
