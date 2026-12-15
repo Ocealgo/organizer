@@ -56,6 +56,8 @@ export function useShellNav(build: () => NavSpec | null) {
   useEffect(() => () => { lastKey.current = ''; setNav(null) }, [setNav])
 }
 
+const SIDEBAR_KEY = 'oc-sidebar-closed'
+
 export function AppShell({ children, onAccount, onSignOut, onLeaveOverlay, overlayOpen }: {
   children: ReactNode
   onAccount: () => void
@@ -69,12 +71,20 @@ export function AppShell({ children, onAccount, onSignOut, onLeaveOverlay, overl
   const shortcut = (id: string) => { onLeaveOverlay(); nav?.onShortcut?.(id); window.scrollTo(0, 0) }
   const active = overlayOpen ? null : nav?.active ?? null
   const activeShortcut = overlayOpen ? null : nav?.activeShortcut ?? null
+  // On a computer the sidebar folds down to its icons; the choice is kept on this device.
+  const [sideClosed, setSideClosed] = useState(() => {
+    try { return localStorage.getItem(SIDEBAR_KEY) === '1' } catch { return false }
+  })
+  const toggleSide = () => setSideClosed(c => {
+    try { localStorage.setItem(SIDEBAR_KEY, c ? '0' : '1') } catch { /* private mode */ }
+    return !c
+  })
 
   return (
     <Ctx.Provider value={{ setNav }}>
-      <div className={`oc-shell${nav ? ' oc-has-nav' : ''}`}>
+      <div className={`oc-shell${nav ? ' oc-has-nav' : ''}${sideClosed ? ' oc-side-closed' : ''}`}>
         {nav && <Sidebar nav={nav} active={active} activeShortcut={activeShortcut}
-          onSelect={select} onShortcut={shortcut} />}
+          onSelect={select} onShortcut={shortcut} collapsed={sideClosed} onToggle={toggleSide} />}
         <div className="oc-shell-body">
           <TopBar onAccount={onAccount} onSignOut={onSignOut} accountOpen={overlayOpen} />
           <main className="oc-shell-main">{children}</main>
@@ -185,41 +195,65 @@ function Badge({ n }: { n: number }) {
   )
 }
 
-function Sidebar({ nav, active, activeShortcut, onSelect, onShortcut }: {
+function Sidebar({ nav, active, activeShortcut, onSelect, onShortcut, collapsed, onToggle }: {
   nav: NavSpec; active: string | null; activeShortcut: string | null
   onSelect: (id: string) => void; onShortcut: (id: string) => void
+  /** Folded down to a strip of icons; each icon names itself on hover. */
+  collapsed: boolean; onToggle: () => void
 }) {
   const { t } = useTheme()
   // Links, not buttons: they move between screens. It also keeps them apart from
   // the page's own buttons of the same name (a module row and its shortcut).
   const row = (it: NavItem, on: boolean, go: () => void, small = false) => (
     <button key={it.id} role="link" className="oc-navitem" onClick={go} aria-current={on ? 'page' : undefined}
+      aria-label={collapsed ? it.label : undefined} title={collapsed ? it.label : undefined}
       style={{
         display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left',
+        justifyContent: collapsed ? 'center' : undefined, position: 'relative',
         border: 'none', borderRadius: 12, cursor: 'pointer',
-        padding: small ? '8px 12px' : '11px 12px',
+        padding: collapsed ? (small ? '9px 0' : '11px 0') : small ? '8px 12px' : '11px 12px',
         background: on ? t.bg3 : 'transparent', color: on ? t.text : t.text2,
         fontSize: small ? 14 : 15, fontWeight: on ? 600 : 500,
       }}>
       <span style={{ color: on ? t.accent : t.text3 }}><Icon name={it.icon} size={small ? 18 : 21} /></span>
-      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {it.label}
-      </span>
-      {!!it.badge && (
-        <span style={{ fontSize: 12, fontWeight: 600, color: t.danger }}>{it.badge}</span>
+      {!collapsed && (
+        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {it.label}
+        </span>
+      )}
+      {!!it.badge && (collapsed
+        ? <span aria-hidden style={{ position: 'absolute', top: 7, right: 14, width: 7, height: 7,
+                                     borderRadius: 4, background: t.danger }} />
+        : <span style={{ fontSize: 12, fontWeight: 600, color: t.danger }}>{it.badge}</span>
       )}
     </button>
   )
   return (
     <aside className="oc-sidebar oc-no-print" aria-label="Sections">
-      <div style={{ padding: '24px 22px 18px' }}><Logo size={14} /></div>
+      <div style={{
+        padding: collapsed ? '14px 12px 10px' : '14px 12px 10px 22px', minHeight: 60,
+        display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'space-between', gap: 8,
+      }}>
+        {!collapsed && <Logo size={14} />}
+        <button className="oc-action" onClick={onToggle}
+          aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} title={collapsed ? 'Expand menu' : 'Collapse menu'}
+          aria-expanded={!collapsed}
+          style={{
+            background: 'none', border: 'none', borderRadius: 12, padding: 8,
+            color: t.text2, cursor: 'pointer', display: 'inline-flex',
+          }}>
+          <Icon name={collapsed ? 'menu' : 'chevronLeft'} size={22} />
+        </button>
+      </div>
       <div style={{ padding: '0 12px', display: 'flex', flexDirection: 'column', gap: 2 }}>
         {nav.items.map(it => row(it, active === it.id, () => onSelect(it.id)))}
       </div>
       {(nav.shortcuts ?? []).map(g => (
         <div key={g.label} style={{ padding: '18px 12px 0' }}>
-          <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.12em', textTransform: 'uppercase',
-                        color: t.text3, padding: '0 12px 6px' }}>{g.label}</div>
+          {collapsed
+            ? <div aria-hidden style={{ borderTop: `1px solid ${t.cardBorder}`, margin: '0 8px 8px' }} />
+            : <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.12em', textTransform: 'uppercase',
+                            color: t.text3, padding: '0 12px 6px' }}>{g.label}</div>}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
             {g.items.map(it => row(it, activeShortcut === it.id, () => onShortcut(it.id), true))}
           </div>
