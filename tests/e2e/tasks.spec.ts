@@ -141,6 +141,7 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   expect(await box.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
   await box.fill('First price is 120')
   await page.getByRole('button', { name: 'Post' }).click()
+  await expect(box).toHaveValue('')  // cleared as soon as it is posted
 
   const comments = page.getByTestId('task-comments')
   await comments.getByRole('button', { name: 'Edit comment' }).click()
@@ -150,11 +151,47 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   await expect(comments.getByTestId('task-comment')).toContainText('edited')
   await expect(comments).not.toContainText('First price is 120')
 
+  // Written with the usual shorthand, it shows formatted, and the alert reads plain.
+  await page.getByLabel('Comment', { exact: true }).fill('**Leave**\n- 12 EL\n- 12 SL\n\nSee *the proposal*')
+  await page.getByRole('button', { name: 'Post' }).click()
+  const formatted = comments.getByTestId('task-comment').last()
+  await expect(formatted.locator('strong')).toHaveText('Leave')
+  await expect(formatted.locator('li')).toHaveText(['12 EL', '12 SL'])
+  await expect(formatted.locator('em')).toHaveText('the proposal')
+  await expect(formatted).not.toContainText('**')
+
+  // Its writer deletes it, after a confirm; the other stays.
+  await page.getByLabel('Comment', { exact: true }).fill('Posted on the wrong task')
+  await page.getByRole('button', { name: 'Post' }).click()
+  await expect(comments.getByTestId('task-comment')).toHaveCount(3)
+  await comments.getByTestId('task-comment').last().getByRole('button', { name: 'Delete comment' }).click()
+  await page.getByRole('button', { name: 'Delete comment', exact: true }).last().click()
+  await expect(comments.getByTestId('task-comment')).toHaveCount(2)
+  await expect(comments).not.toContainText('Posted on the wrong task')
+  await expect(comments).toContainText('Comments · 2')
+  // Both are on the record, without the deleted words.
+  await page.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
+  await expect(page.getByTestId('task-history')).toContainText('Sana Staff edited a comment')
+  await expect(page.getByTestId('task-history')).toContainText('Sana Staff deleted a comment')
+  await expect(page.getByTestId('task-history')).not.toContainText('Posted on the wrong task')
+
+  // Comments fold away and come back, and stay as left.
+  await page.getByRole('button', { name: 'Hide comments' }).click()
+  await expect(comments.getByTestId('task-comment')).toHaveCount(0)
+  await expect(page.getByLabel('Comment', { exact: true })).toHaveCount(0)
+  await expect(comments).toContainText('Comments · 2')
+  await page.goto(`/?go=tasks&task=${id}`)
+  await page.getByRole('button', { name: 'Show comments' }).click()
+  await expect(comments.getByTestId('task-comment')).toHaveCount(2)
+
   // Nobody else can change it.
   const mgr = await asAlso('manager')
   await mgr.goto(`/?go=tasks&task=${id}`)
-  await expect(mgr.getByTestId('task-comment')).toContainText('First price is 125')
+  await expect(mgr.getByTestId('task-comment').first()).toContainText('First price is 125')
   await expect(mgr.getByRole('button', { name: 'Edit comment' })).toHaveCount(0)
+  await expect(mgr.getByRole('button', { name: 'Delete comment' })).toHaveCount(0)
+  await mgr.getByRole('button', { name: /^Notifications/ }).click()
+  await expect(mgr.getByText(/Sana Staff on "Price list update": Leave/)).toBeVisible()
 })
 
 test('the person a task is for moves it, whoever set it, and whoever set it hears about In review', async ({ page, loginAs, asAlso }) => {

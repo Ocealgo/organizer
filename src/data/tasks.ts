@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField, deleteDoc, updateDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, query, where, writeBatch, increment, orderBy, deleteField, deleteDoc } from 'firebase/firestore'
 import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../firebase'
 import { onSnapshot } from './live'
@@ -7,6 +7,7 @@ import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
 import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem, TaskKind } from '../types'
 import { TASK_KIND_LABEL, MAX_MEETING_PEOPLE } from '../types'
 import { localDateStr } from '../utils/date'
+import { plainText } from '../utils/plainText'
 
 /**
  * Tasks: Office work, dated to the day it shows up on.
@@ -440,14 +441,28 @@ export async function addComment(by: AppUser, t: Task, text: string, people: { u
   }
   for (const uid of mentions) {
     alertTo(batch, uid, 'task_mention', newcomers.includes(uid)
-      ? `${by.name} added you to "${t.title}": ${body.slice(0, 120)}`
-      : `${by.name} mentioned you on "${t.title}": ${body.slice(0, 120)}`, t.id!)
+      ? `${by.name} added you to "${t.title}": ${plainText(body).slice(0, 120)}`
+      : `${by.name} mentioned you on "${t.title}": ${plainText(body).slice(0, 120)}`, t.id!)
   }
   for (const uid of new Set([t.assigneeUid, t.reporterUid])) {
     if (uid !== by.uid && !mentions.includes(uid)) {
-      alertTo(batch, uid, 'task_comment', `${by.name} on "${t.title}": ${body.slice(0, 120)}`, t.id!)
+      alertTo(batch, uid, 'task_comment', `${by.name} on "${t.title}": ${plainText(body).slice(0, 120)}`, t.id!)
     }
   }
+  await batch.commit()
+}
+
+/**
+ * Delete a comment: its writer, or an admin. The task's comment count goes
+ * down with it. Alerts already sent stay sent.
+ */
+export async function deleteComment(by: AppUser, t: Task, commentId: string, writerName: string) {
+  const now = Date.now()
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'tasks', t.id!, 'comments', commentId))
+  batch.update(doc(db, 'tasks', t.id!), { commentCount: increment(-1), updatedAt: now })
+  // History keeps that it happened and whose it was, not what it said.
+  historyLine(batch, t.id!, { action: 'comment_deleted', ...(writerName !== by.name ? { to: writerName } : {}), by: by.uid, byName: by.name, at: now })
   await batch.commit()
 }
 
@@ -460,7 +475,11 @@ export async function editComment(by: AppUser, taskId: string, commentId: string
   const body = text.trim()
   if (!body) throw new Error('A comment cannot be empty.')
   if (!by.uid) throw new Error('Sign in again.')
-  await updateDoc(doc(db, 'tasks', taskId, 'comments', commentId), { text: body, editedAt: Date.now() })
+  const now = Date.now()
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'tasks', taskId, 'comments', commentId), { text: body, editedAt: now })
+  historyLine(batch, taskId, { action: 'comment_edited', by: by.uid, byName: by.name, at: now })
+  await batch.commit()
 }
 
 /**

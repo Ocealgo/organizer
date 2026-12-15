@@ -8,7 +8,7 @@ import { isAdminRole } from '../../auth/permissions'
 import type { Team } from '../../data/team'
 import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
-  moveTask, editTask, reassignTask, addComment, editComment, addLink, removeLink, hostOf, normaliseUrl,
+  moveTask, editTask, reassignTask, addComment, editComment, deleteComment, addLink, removeLink, hostOf, normaliseUrl,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
   checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN, shareTask, useTaskSharing } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
@@ -16,6 +16,7 @@ import { useConfirm } from '../../hooks/useConfirm'
 import type { Task, TaskCallBack, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
 import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
+import RichText from '../../components/RichText'
 import CustomSelect from '../../components/CustomSelect'
 import TaskForm, { assignableFor, ESTIMATE_OPTIONS } from './TaskForm'
 import { useTaskGate } from '../../data/taskGate'
@@ -64,6 +65,14 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const [editingComment, setEditingComment] = useState<{ id: string; text: string } | null>(null)
   const [editing, setEditing] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  // Comments fold away like History; the choice is kept on this device.
+  const [showComments, setShowComments] = useState(() => {
+    try { return localStorage.getItem('oc-comments-hidden') !== '1' } catch { return true }
+  })
+  const toggleComments = () => setShowComments(v => {
+    try { localStorage.setItem('oc-comments-hidden', v ? '1' : '0') } catch { /* private mode */ }
+    return !v
+  })
   const [draft, setDraft] = useState({ title: '', date: '', targetDate: '', priority: 'medium' as TaskPriority, notes: '', estimate: '' })
   const [step, setStep] = useState('')
   const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
@@ -175,6 +184,8 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
       case 'assigned': return `gave it to ${h.to} (was ${h.from})`
       case 'edited': return `changed the ${h.to}`
       case 'commented': return 'commented'
+      case 'comment_edited': return 'edited a comment'
+      case 'comment_deleted': return h.to ? `deleted a comment by ${h.to}` : 'deleted a comment'
       case 'linked': return `added a link: ${h.to}`
       case 'unlinked': return `removed a link: ${h.to}`
       case 'attached': return `attached ${h.to}`
@@ -590,7 +601,18 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
         </div>
 
         <div data-testid="task-comments">
-          <div style={{ marginBottom: 10 }}><Eyebrow>Comments · {comments.length}</Eyebrow></div>
+          {/* Not a <button>: the day lock disables every button in this fieldset,
+              and showing or hiding comments is reading, which stays open. */}
+          <div role="button" tabIndex={0} className="oc-action" aria-expanded={showComments}
+            aria-label={showComments ? 'Hide comments' : 'Show comments'}
+            onClick={toggleComments}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleComments() } }}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 44, cursor: 'pointer',
+                     marginBottom: showComments ? 2 : 0, width: 'fit-content' }}>
+            <span style={{ fontSize: 12, color: t.text3 }}>{showComments ? '▾' : '▸'}</span>
+            <Eyebrow>{`Comments · ${comments.length}`}</Eyebrow>
+          </div>
+          {showComments && (<>
           {addedNames.length > 0 && (
             <div data-testid="task-added" style={{ fontSize: 13, color: t.text2, marginBottom: 10 }}>
               Also on it, by a mention: {addedNames.join(', ')}
@@ -614,6 +636,21 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                       Edit
                     </button>
                   )}
+                  {/* Its writer, or an admin keeping the thread clean. */}
+                  {(mine || isAdminRole(appUser)) && !open && c.id && (
+                    <button type="button" className="oc-action" aria-label="Delete comment"
+                      onClick={async () => {
+                        if (!await showDanger('Delete this comment?',
+                          mine ? 'It goes for good. This cannot be undone.'
+                               : `${c.byName}’s comment goes for good. This cannot be undone.`,
+                          'Delete comment')) return
+                        await run(() => deleteComment(appUser, task, c.id!, c.byName))
+                      }}
+                      style={{ background: 'none', border: 'none', padding: '2px 4px', cursor: 'pointer',
+                               color: t.danger, fontSize: 12, fontWeight: 600 }}>
+                      Delete
+                    </button>
+                  )}
                 </div>
                 {edit ? (
                   <div style={{ marginTop: 6 }}>
@@ -629,7 +666,9 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                     </div>
                   </div>
                 ) : (
-                  <div style={{ fontSize: 14, color: t.text2, marginTop: 3, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{withMentions(c.text)}</div>
+                  <div style={{ fontSize: 14, color: t.text2, marginTop: 3, lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+                    <RichText text={c.text} decorate={withMentions} />
+                  </div>
                 )}
               </div>
             )
@@ -658,9 +697,14 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
               placeholder={mentionable.length || outsiders.length ? 'Write a comment — type @ to mention someone' : 'Write a comment'}
               style={{ ...inputStyle(t), fontFamily: 'inherit', flex: 1 }} />
             <GhostButton disabled={busy || !comment.trim() || joining.length > MAX_BRING_IN} onClick={() => run(async () => {
-              await addComment(appUser, task, comment, mentionable, outsiders); setComment('')
+              // Cleared on the press, not when the server answers; put back if it fails.
+              const text = comment
+              setComment('')
+              try { await addComment(appUser, task, text, mentionable, outsiders) }
+              catch (e) { setComment(c => c || text); throw e }
             })}>Post</GhostButton>
           </div>
+          </>)}
         </div>
 
         {modal}
