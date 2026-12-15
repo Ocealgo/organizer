@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { isAdminRole, isManagement } from '../auth/permissions'
 import { useCanSee } from '../data/team'
 import { useTheme } from '../context/ThemeContext'
+import { Icon } from './icons'
 
 export default function NotificationBell() {
   const { appUser } = useAuth()
@@ -87,21 +88,27 @@ export default function NotificationBell() {
         className="oc-action"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
+        aria-label={unread > 0 ? `Notifications ${unread > 99 ? '99+' : unread}` : 'Notifications'}
         style={{
-          background: 'none', border: 'none', padding: 0,
-          fontSize: 13, fontWeight: 400, color: t.text2,
-          cursor: 'pointer', whiteSpace: 'nowrap',
+          background: open ? t.bg3 : 'none', border: 'none', borderRadius: 12, padding: 8,
+          color: t.text, cursor: 'pointer', position: 'relative', display: 'inline-flex',
         }}
       >
-        Notifications
+        <Icon name="bell" size={24} />
+        {/* A dot, with the count on it — the PDF's badge. */}
         {unread > 0 && (
-          <span style={{ color: t.warn, marginLeft: 5 }}>{unread > 99 ? '99+' : unread}</span>
+          <span aria-hidden style={{
+            position: 'absolute', top: 3, right: 2, minWidth: 17, height: 17, padding: '0 4px',
+            borderRadius: 9, background: t.brand, color: t.onBrand, fontSize: 10.5, fontWeight: 700,
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+            boxShadow: `0 0 0 2px ${t.bg}`,
+          }}>{unread > 99 ? '99+' : unread}</span>
         )}
       </button>
 
       {open && (
         <div className="oc-popover" style={{
-          background: t.bg2, border: `0.5px solid ${t.border}`, borderRadius: 8,
+          background: t.bg2, border: `0.5px solid ${t.border}`, borderRadius: 18, boxShadow: '0 12px 40px rgba(20,18,50,0.18)',
           overflow: 'hidden', zIndex: 1000,
         }}>
           <div style={{

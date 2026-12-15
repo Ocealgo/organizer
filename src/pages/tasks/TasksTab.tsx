@@ -1,4 +1,4 @@
-import { useTaskGate, TASK_GATE_TEXT } from '../../data/taskGate'
+import { useTaskGate } from '../../data/taskGate'
 import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
@@ -62,7 +62,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   focusUid?: string
 }) {
   const { appUser } = useAuth()
-  const { locked } = useTaskGate(appUser)
+  const { locked, text: gateText } = useTaskGate(appUser)
   const { t } = useTheme()
   const team = useTeam()
   const today = localDateStr()
@@ -303,7 +303,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
         right={<GhostButton disabled={locked} onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'New task'}</GhostButton>} />
 
       <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {locked && <Note tone="warn"><span data-testid="task-gate">{TASK_GATE_TEXT}</span></Note>}
+        {locked && <Note tone="warn"><span data-testid="task-gate">{gateText}</span></Note>}
         {adding && !locked && (
           <TaskForm team={team} defaultDate={today}
             defaultAssignee={who !== 'all' ? who : undefined}

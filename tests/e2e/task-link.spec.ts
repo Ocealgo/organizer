@@ -33,6 +33,7 @@ test.beforeEach(async () => {
 })
 
 test('Share copies the task\'s link on a computer, and hands it to the share sheet on a phone', async ({ page, loginAs }, info) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   const id = await task('staff', 'manager', todayLocal(), 'Packaging mock-up')
   await recordSharing(page)
   await loginAs('staff')
@@ -89,11 +90,12 @@ test('a field rep is told tasks are not part of the field app', async ({ page, l
   await loginAs('rep')
   await page.goto(link(id))
   await expect(page.getByTestId('task-link-field')).toContainText('Tasks aren’t part of the field app')
-  await page.getByRole('button', { name: '← Back' }).click()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(page.getByTestId('field-greeting')).toBeVisible()
 })
 
 test('a super admin switches Share off for every task, and a link sent before still opens', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   const id = await task('staff', 'manager', todayLocal(), 'Banner resize')
   await makeSuperAdmin('admin')
   await loginAs('admin')

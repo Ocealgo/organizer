@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { signInWithEmailAndPassword } from "firebase/auth";
 import { auth } from "../../firebase";
-import { useTheme } from "../../context/ThemeContext";
+import { useTheme, DISPLAY_FONT } from "../../context/ThemeContext";
 import { readIdentifier, emailForLogin } from "../../auth/resolveLogin";
 import { Eyebrow, Field, Note, PrimaryButton, inputStyle } from "../../components/ui";
+import { WaveMark } from "../../components/AppShell";
 
 interface Props {
   onSwitch: () => void;
@@ -151,11 +152,12 @@ export default function LoginPage({ onSwitch, onForgot, notice }: Props) {
         padding: "40px 24px",
       }}
     >
-      <div style={{ width: "100%", maxWidth: 340, margin: "0 auto" }}>
+      <div className="oc-login-card" style={{ width: "100%", maxWidth: 340, margin: "0 auto" }}>
+        <div style={{ color: t.accent, marginBottom: 28 }}><WaveMark height={30} /></div>
         <div style={{ marginBottom: 6 }}>
           <Eyebrow>Welcome back</Eyebrow>
         </div>
-        <h1 style={{ fontSize: 26, fontWeight: 500, color: t.text, margin: 0, letterSpacing: "-0.01em" }}>
+        <h1 style={{ fontFamily: DISPLAY_FONT, fontSize: 32, fontWeight: 600, color: t.text, margin: 0, letterSpacing: "-0.02em" }}>
           Ocealgo
         </h1>
         <div style={{ fontSize: 14, fontWeight: 400, color: t.text3, marginTop: 5, marginBottom: 36 }}>
@@ -246,7 +248,7 @@ export default function LoginPage({ onSwitch, onForgot, notice }: Props) {
                       style={{
                         flex: 1, minWidth: 0, textAlign: "left", cursor: "pointer",
                         background: "none", border: `0.5px solid ${t.border2}`,
-                        borderRadius: 6, padding: "10px 12px", minHeight: 44,
+                        borderRadius: 12, padding: "10px 12px", minHeight: 44,
                         opacity: loading ? 0.5 : 1,
                       }}
                     >

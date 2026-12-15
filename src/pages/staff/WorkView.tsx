@@ -17,6 +17,7 @@ import TaskForm from '../tasks/TaskForm'
 import { minutesLabel, isFinished, isOverdue, checklistProgress, timeLabel } from '../../data/tasks'
 import { useConfirm } from '../../hooks/useConfirm'
 import OfficeDay from './OfficeDay'
+import { useTaskGate } from '../../data/taskGate'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
 import { usePlan, PLAN_STATUS_LABEL } from '../../data/plans'
@@ -38,6 +39,8 @@ export default function WorkView({ primary }: {
   const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
   const [adding, setAdding] = useState(false)
+  // Before Start the day the tasks are for reading only.
+  const { locked } = useTaskGate(appUser)
   const { modal, showConfirm } = useConfirm()
   const team = useTeam()
   const today = localDateStr()
@@ -136,20 +139,27 @@ export default function WorkView({ primary }: {
         {!isClosed ? (
           <button type="button" className="oc-action" aria-pressed={isDone}
             aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
+            disabled={locked} title={locked ? 'Start your day first' : undefined}
             onClick={async () => {
+              // Ticking is one tap on a small circle, so it always asks first —
+              // and says so when checklist steps are still open.
               const left = (x.checklist ?? []).filter(i => !i.done).length
-              if (!isDone && left > 0 && !await showConfirm('Mark it done?',
-                `${left} of ${x.checklist!.length} checklist steps are not ticked.`, 'Mark done')) return
+              if (!isDone && !await showConfirm('Mark it done?',
+                left > 0
+                  ? `“${x.title}” moves to Done, though ${left} of ${x.checklist!.length} checklist steps are not ticked.`
+                  : `“${x.title}” moves to Done, ready for your manager to close.`,
+                'Mark done')) return
               await moveTask(appUser, x, isDone ? 'todo' : 'done')
             }}
-            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, cursor: 'pointer',
+            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 12,
+              cursor: locked ? 'not-allowed' : 'pointer', opacity: locked ? 0.45 : 1,
               border: `0.5px solid ${isDone ? t.text2 : t.border2}`, background: isDone ? t.text2 : 'transparent',
               color: t.bg, fontSize: 14, lineHeight: '24px', padding: 0 }}>
             {isDone ? '✓' : ''}
           </button>
         ) : (
           <span aria-label={`"${x.title}" is closed`} title={`Closed by ${x.closedByName ?? 'your manager'}`}
-            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 6, display: 'inline-flex', alignItems: 'center',
+            style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 12, display: 'inline-flex', alignItems: 'center',
               justifyContent: 'center', border: `0.5px dashed ${t.border2}`, color: t.text3, fontSize: 13,
               background: isDone ? t.tint : 'transparent' }}>
             {isDone ? '✓' : ''}
@@ -189,6 +199,13 @@ export default function WorkView({ primary }: {
               todayLeave={leaves.find((l) => l.date === today
                 && (l.status === 'active' || l.status === 'unmark_requested' || l.status === 'pending_approval')) ?? null} />
 
+            {/* Said once, above both lists, since both wait for the day. */}
+            {locked && (
+              <div data-testid="task-gate" style={{ fontSize: 13, color: t.warn, marginTop: -4 }}>
+                Start your day first. Until then your tasks can be read, not changed.
+              </div>
+            )}
+
             {earlier.length > 0 && (
               <div data-testid="earlier-tasks">
                 <div style={{ fontSize: 14, fontWeight: 500, color: t.text, marginBottom: 6 }}>
@@ -197,7 +214,7 @@ export default function WorkView({ primary }: {
                     {earlier.some(x => isOverdue(x, today)) ? ` · ${earlier.filter(x => isOverdue(x, today)).length} overdue` : ''}
                   </span>
                 </div>
-                <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
+                <div className="oc-cardbox oc-tasklist" style={{ padding: "0 14px" }}>
                   {earlier.map(x => taskRow(x, 'earlier'))}
                 </div>
               </div>
@@ -213,9 +230,9 @@ export default function WorkView({ primary }: {
                   </span>
                 </span>
                 {/* Work that was never a task is logged when ending the day. */}
-                <GhostButton onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'Add a task'}</GhostButton>
+                <GhostButton disabled={locked} onClick={() => setAdding(a => !a)}>{adding ? 'Close' : 'Add a task'}</GhostButton>
               </div>
-              {adding && (
+              {adding && !locked && (
                 <div style={{ margin: '8px 0 14px' }}>
                   <TaskForm team={team} defaultDate={today} onCancel={() => setAdding(false)} onDone={() => setAdding(false)} />
                 </div>
@@ -225,7 +242,7 @@ export default function WorkView({ primary }: {
                   Nothing planned for today. Add a task, or plan your month.
                 </div>
               ) : (
-                <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
+                <div className="oc-cardbox oc-tasklist" style={{ padding: "0 14px" }}>
                   {mine.map(x => taskRow(x, 'today'))}
                 </div>
               )}

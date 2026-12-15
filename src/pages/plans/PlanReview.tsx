@@ -119,7 +119,7 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
                owner.designation].filter(Boolean).join(' · ')
             : 'Not started'}
           onBack={back} />
-        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 22, maxWidth: 860 }}>
+        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 22 }}>
           {!plan || plan.status === 'draft' || plan.status === 'returned' ? (
             <EmptyState title={plan?.status === 'returned' ? 'Sent back, waiting for changes' : 'Nothing sent yet'}
               body={`${owner.name} has not sent a plan for this month${plan?.status === 'returned' ? ' since it was sent back' : ''}.`} />
@@ -214,7 +214,7 @@ export default function PlanReview({ onBack, initialUid, initialPlanId }: {
     <div data-testid="plans-list" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow="Plans" title="Team plans"
         subtitle={waiting > 0 ? `${waiting} waiting on you` : 'Nothing waiting on you'} onBack={onBack} />
-      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 860 }}>
+      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
         {pendingShown.length > 0 && (
           <div data-testid="plans-waiting">
             <div style={{ marginBottom: 6 }}><Eyebrow>Waiting on you · {pendingShown.length}</Eyebrow></div>
@@ -329,14 +329,14 @@ function TeamBoard({ tasks, label, onOpen }: { tasks: Task[]; label: string; onO
       {board.cols.map(s => {
         const col = tasks.filter(x => x.status === s).sort((a, b) => a.date.localeCompare(b.date))
         return (
-          <div key={s} data-testid={`board-col-${s}`} style={{ background: t.tint, borderRadius: 6, padding: '10px 10px 12px', minHeight: 140 }}>
+          <div key={s} data-testid={`board-col-${s}`} style={{ background: t.bg3, borderRadius: 18, padding: '10px 10px 12px', minHeight: 140 }}>
             <div style={{ fontSize: 12, color: t.text3, marginBottom: 8 }}>{STATUS_LABEL[s]} · {col.length}</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {col.map(x => {
                 const late = isOverdue(x, today)
                 return (
                   <button key={x.id} type="button" className="oc-row" data-testid={`card-${x.id}`} onClick={() => onOpen(x.id!)}
-                    style={{ textAlign: 'left', background: t.bg, border: `0.5px solid ${t.border}`, borderRadius: 6,
+                    style={{ textAlign: 'left', background: t.bg, border: `0.5px solid ${t.border}`, borderRadius: 12,
                       padding: '9px 10px', cursor: 'pointer' }}>
                     <span style={{ display: 'block', fontSize: 13, color: t.text, lineHeight: 1.4 }}>{x.title}</span>
                     <span style={{ display: 'block', fontSize: 12, color: late ? t.warn : t.text3, marginTop: 4 }}>

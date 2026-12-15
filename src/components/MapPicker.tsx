@@ -206,7 +206,7 @@ export default function MapPicker({ value, near, onChange, search = false, heigh
       )}
 
       <div ref={host} style={{
-        height, width: '100%', borderRadius: 6,
+        height, width: '100%', borderRadius: 12,
         border: `0.5px solid ${t.border}`, overflow: 'hidden',
         // Leaflet's own panes sit above everything unless told otherwise, and
         // this map lives inside panels that have their own stacking.

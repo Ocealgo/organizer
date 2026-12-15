@@ -30,7 +30,7 @@ interface Props {
   onBack: () => void
   /** Open already filtered to one person — used by the dashboard's day rows. */
   initialWho?: string
-  /** Shown as a tab of Monitor reps: no page header of its own. */
+  /** Shown as a tab of Monitor field reps: no page header of its own. */
   embedded?: boolean
 }
 
@@ -78,7 +78,7 @@ function StoragePhoto({ path, label, unverified }: {
     <a href={url} target="_blank" rel="noopener noreferrer"
       style={{ display: 'inline-block', textDecoration: 'none' }}>
       <img src={url} alt={label}
-        style={{ width: 74, height: 74, objectFit: 'cover', borderRadius: 6,
+        style={{ width: 74, height: 74, objectFit: 'cover', borderRadius: 12,
                  border: `0.5px solid ${unverified ? t.warn : t.border}`, display: 'block' }} />
       <span style={{ fontSize: 11, color: t.text3, display: 'block', marginTop: 4 }}>{label}</span>
       {unverified && (
@@ -236,7 +236,7 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
 
   return (
     <div style={embedded ? undefined : { minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
-      {/* Inside Monitor reps the header and back button are that screen's. */}
+      {/* Inside Monitor field reps the header and back button are that screen's. */}
       {!embedded && <PageHeader
         eyebrow="Reports"
         title="Field activity"

@@ -870,7 +870,7 @@ export default function OutletVisitScreen({ appUser, session, onBack }: Props) {
           <div>
             <div style={{ marginBottom: 10 }}><Eyebrow>Money</Eyebrow></div>
 
-            <div style={{ background: t.tint, borderRadius: 6, padding: '13px 15px' }}>
+            <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '13px 15px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between',
                             alignItems: 'baseline', gap: 12 }}>
                 <span style={{ fontSize: 13, color: t.text3 }}>Outstanding</span>

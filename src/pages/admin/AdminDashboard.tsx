@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, ReactNode } from "react";
 import DateInput from "../../components/DateInput";
 import {
   collection,
@@ -36,8 +36,10 @@ import Planner from "../planner/Planner";
 import ManagerLog from "../planner/ManagerLog";
 import {
   Eyebrow, PageHeader, Section, StatGrid, StatCard, EmptyState, Note, ChipGroup,
-  Field, GhostButton, PrimaryButton, inputStyle,
+  Field, GhostButton, PrimaryButton, inputStyle, Hero, Card, BigNumber,
 } from "../../components/ui";
+import { useShellNav, NavItem } from "../../components/AppShell";
+import { Icon, IconName } from "../../components/icons";
 import StockManager from "../stock/StockManager";
 import WorkspaceDashboard from "../workspace/WorkspaceDashboard";
 import PartyManager from "../distributors/PartyManager";
@@ -66,7 +68,8 @@ import { localDateStr, localMonthStr } from "../../utils/date";
 
 const MONTH = "2026-05";
 
-type MainTab = "overview" | "sales" | "marketing" | "workspace";
+/** "overview" is the Today tab; the id predates the name. */
+type MainTab = "overview" | "sales" | "marketing" | "workspace" | "modules";
 type SalesTab = "offline" | "online";
 type MarketingTab = "offline" | "online";
 type SubScreen =
@@ -96,14 +99,29 @@ type SubScreen =
   | "managerLog"
   | "people";
 
-/** Overview sections: who does the work (field, office), what the business owns, and the team as a whole. */
-type ModuleGroup = "field" | "office" | "business" | "team";
+/** Overview sections: checking up on people, who does the work (field, office), what the business owns, and the team as a whole. */
+type ModuleGroup = "monitor" | "field" | "office" | "business" | "team";
 const MODULE_GROUPS: { key: ModuleGroup; label: string }[] = [
+  { key: "monitor", label: "Monitor" },
   { key: "field", label: "Field work" },
   { key: "office", label: "Office work" },
   { key: "business", label: "Business" },
   { key: "team", label: "Team" },
 ];
+
+/** The icon each module wears in the sidebar and on the Modules tab. */
+const SCREEN_ICON: Partial<Record<SubScreen, IconName>> = {
+  monitor: "pin", opportunities: "trend", beats: "route", planner: "calendar",
+  stock: "box", parties: "share", allocations: "truck", products: "bag",
+  credits: "card", reportsHome: "chart", expenses: "file", leaves: "clock",
+  people: "users", managerLog: "users", designations: "tag", settings: "settings",
+  plans: "calendar", tasks: "check", toClose: "check", officeMonitor: "users",
+  officeReport: "chart",
+};
+
+const TAB_ICON: Record<MainTab, IconName> = {
+  overview: "home", sales: "trend", marketing: "calendar", workspace: "check", modules: "grid",
+};
 
 function isValidUrl(url: string): boolean {
   try { return ['http:', 'https:'].includes(new URL(url).protocol) }
@@ -550,6 +568,35 @@ export default function AdminDashboard() {
     };
   });
 
+  // ── The shell's navigation ──────────────────────────────────────────────
+  // Tabs along the bottom of a phone (a sidebar on a wide screen): Today,
+  // Sales, Marketing, Workspace, Modules. Pressing one always comes back to
+  // the top of that tab, out of whatever module was open. The sidebar also
+  // lists every module, filled in from the same list the Modules tab draws
+  // (navModules is set further down, once the permissions are worked out).
+  const navModules = useRef<{ screen: SubScreen; name: string; group: ModuleGroup }[]>([]);
+  const navTabs: { id: MainTab; label: string }[] = [
+    { id: "overview", label: "Today" },
+    { id: "sales", label: "Sales" },
+    ...(isAdminRole(appUser) ? [{ id: "marketing" as MainTab, label: "Marketing" }] : []),
+    ...(can(appUser, "view_workspace") ? [{ id: "workspace" as MainTab, label: "Workspace" }] : []),
+    { id: "modules", label: "Modules" },
+  ];
+  useShellNav(() => ({
+    items: navTabs.map((x): NavItem => ({ id: x.id, label: x.label, icon: TAB_ICON[x.id] })),
+    active: subScreen === "dashboard" ? mainTab : "modules",
+    onSelect: (id) => { setSubScreen("dashboard"); setMainTab(id as MainTab); },
+    shortcuts: MODULE_GROUPS
+      .map((g) => ({
+        label: g.label,
+        items: navModules.current.filter((m) => m.group === g.key)
+          .map((m): NavItem => ({ id: m.screen, label: m.name, icon: SCREEN_ICON[m.screen] ?? "grid" })),
+      }))
+      .filter((g) => g.items.length > 0),
+    activeShortcut: subScreen === "dashboard" ? null : subScreen,
+    onShortcut: (id) => { setDetailBack("dashboard"); setSubScreen(id as SubScreen); },
+  }));
+
   if (subScreen === "settings") return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 40 }}>
       {/* The confirm dialog lives wherever it might be asked for. It was
@@ -752,7 +799,7 @@ export default function AdminDashboard() {
                           style={{
                             background: on ? t.tint : 'none',
                             border: `0.5px solid ${on ? (cannotPunchIn ? t.warn : t.text2) : t.border2}`,
-                            borderRadius: 6, padding: '8px 13px', fontSize: 13,
+                            borderRadius: 12, padding: '8px 13px', fontSize: 13,
                             fontWeight: on ? 500 : 400,
                             color: on ? (cannotPunchIn ? t.warn : t.text) : t.text2,
                             cursor: 'pointer',
@@ -777,7 +824,7 @@ export default function AdminDashboard() {
                 >
                   <div style={{
                     maxHeight: 260, overflowY: 'auto',
-                    border: `0.5px solid ${t.border}`, borderRadius: 6,
+                    border: `0.5px solid ${t.border}`, borderRadius: 12,
                   }}>
                     {allUsers.filter(u => attRoles.includes(u.role)).length === 0 ? (
                       <div style={{ padding: '16px 13px', fontSize: 13, color: t.text3 }}>
@@ -870,7 +917,7 @@ export default function AdminDashboard() {
                       style={{
                         background: 'none',
                         border: `1px solid ${t.border2}`,
-                        borderRadius: 6,
+                        borderRadius: 12,
                         padding: '12px 18px',
                         minHeight: 44,
                         fontSize: 14,
@@ -961,7 +1008,7 @@ export default function AdminDashboard() {
               <div style={{ fontSize: 13, fontWeight: 500, color: t.warn, marginBottom: 4 }}>
                 Reset one person
               </div>
-              <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 16, lineHeight: 1.5 }}>
+              <div style={{ fontSize: 12, color: t.text2, marginBottom: 16, lineHeight: 1.5 }}>
                 Erases everything a rep has ever done and puts back what it moved — stock returns to
                 the company, locked packets are released, and bills they settled are owed again.
                 Meant for handing a test account back clean.
@@ -972,13 +1019,13 @@ export default function AdminDashboard() {
               </div>
 
               {resetError && (
-                <div style={{ background: 'rgba(220,38,38,0.12)', border: '1px solid rgba(220,38,38,0.4)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: '#f87171', lineHeight: 1.5 }}>
+                <div style={{ background: 'rgba(220,38,38,0.12)', border: '1px solid rgba(220,38,38,0.4)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: t.danger, lineHeight: 1.5 }}>
                   {resetError}
                 </div>
               )}
 
               {resetDone && (
-                <div style={{ background: 'rgba(22,163,74,0.1)', border: '1px solid rgba(22,163,74,0.25)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: '#6ee7b7', lineHeight: 1.6 }}>
+                <div style={{ background: 'rgba(22,163,74,0.1)', border: '1px solid rgba(22,163,74,0.25)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: t.good, lineHeight: 1.6 }}>
                   Done — {resetDone.join(' · ')}
                 </div>
               )}
@@ -1001,7 +1048,7 @@ export default function AdminDashboard() {
               {resetSurvey && (
                 <div style={{ background: 'rgba(220,38,38,0.08)', border: '1.5px solid rgba(220,38,38,0.3)', borderRadius: 12, padding: 16 }}>
                   {resetSurvey.unreadable.length > 0 && (
-                    <div style={{ background: 'rgba(220,38,38,0.15)', borderRadius: 8, padding: '10px 12px', marginBottom: 10, fontSize: 12, color: '#fca5a5', lineHeight: 1.6 }}>
+                    <div style={{ background: 'rgba(220,38,38,0.15)', borderRadius: 14, padding: '10px 12px', marginBottom: 10, fontSize: 12, color: t.danger, lineHeight: 1.6 }}>
                       <strong>Could not read: {resetSurvey.unreadable.join(', ')}.</strong> The
                       deployed rules refuse it, so those are not counted below and the reset will
                       not clear them. Deploy the current firestore.rules and try again.
@@ -1009,12 +1056,12 @@ export default function AdminDashboard() {
                   )}
 
                   {resetSurvey.total === 0 && resetSurvey.unreadable.length === 0 ? (
-                    <div style={{ fontSize: 13, color: '#94a3b8' }}>
+                    <div style={{ fontSize: 13, color: t.text2 }}>
                       {person?.name} has no records. Nothing to reset.
                     </div>
                   ) : (
                     <>
-                      <div style={{ fontSize: 12, color: '#f87171', marginBottom: 10, lineHeight: 1.7 }}>
+                      <div style={{ fontSize: 12, color: t.danger, marginBottom: 10, lineHeight: 1.7 }}>
                         <strong>{person?.name}</strong> — {resetSurvey.total} records will be
                         permanently deleted:
                         <br />
@@ -1022,7 +1069,7 @@ export default function AdminDashboard() {
                       </div>
 
                       {resetSurvey.collected > 0 && (
-                        <div style={{ fontSize: 12, color: '#f87171', marginBottom: 10, lineHeight: 1.6 }}>
+                        <div style={{ fontSize: 12, color: t.danger, marginBottom: 10, lineHeight: 1.6 }}>
                           ₹{resetSurvey.collected.toLocaleString('en-IN')} of collections will be
                           undone
                           {resetSurvey.foreignBillsTouched > 0
@@ -1032,7 +1079,7 @@ export default function AdminDashboard() {
                       )}
 
                       {Object.keys(resetSurvey.stockReturned).length > 0 && (
-                        <div style={{ fontSize: 12, color: '#f87171', marginBottom: 10, lineHeight: 1.6 }}>
+                        <div style={{ fontSize: 12, color: t.danger, marginBottom: 10, lineHeight: 1.6 }}>
                           {Object.entries(resetSurvey.stockReturned)
                             .map(([pid, n]) => `${n} packets of ${products.find(p => p.id === pid)?.name || 'a product'}`)
                             .join(', ')} will be taken back off the shops and returned to company stock.
@@ -1040,7 +1087,7 @@ export default function AdminDashboard() {
                       )}
 
                       {resetSurvey.partiesUsedByOthers.length > 0 && (
-                        <div style={{ background: 'rgba(220,38,38,0.15)', borderRadius: 8, padding: '10px 12px', marginBottom: 10, fontSize: 12, color: '#fca5a5', lineHeight: 1.6 }}>
+                        <div style={{ background: 'rgba(220,38,38,0.15)', borderRadius: 14, padding: '10px 12px', marginBottom: 10, fontSize: 12, color: t.danger, lineHeight: 1.6 }}>
                           <strong>{resetSurvey.partiesUsedByOthers.length} of their shops are used
                           by other people</strong> and will still be deleted:
                           <br />
@@ -1048,25 +1095,25 @@ export default function AdminDashboard() {
                         </div>
                       )}
 
-                      <div style={{ fontSize: 12, color: '#f87171', marginBottom: 10 }}>
+                      <div style={{ fontSize: 12, color: t.danger, marginBottom: 10 }}>
                         Type <strong>{person?.name}</strong> to confirm.
                       </div>
                       <input
                         value={resetConfirm}
                         onChange={e => setResetConfirm(e.target.value)}
                         placeholder={person?.name}
-                        style={{ width: '100%', boxSizing: 'border-box', background: 'rgba(255,255,255,0.06)', border: '1.5px solid rgba(220,38,38,0.4)', borderRadius: 10, padding: '12px 14px', fontSize: 16, minHeight: 44, color: '#fff', outline: 'none', marginBottom: 10 }}
+                        style={{ width: '100%', boxSizing: 'border-box', background: t.card, border: '1.5px solid rgba(220,38,38,0.4)', borderRadius: 10, padding: '12px 14px', fontSize: 16, minHeight: 44, color: t.text, outline: 'none', marginBottom: 10 }}
                       />
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button
                           onClick={() => { setResetSurvey(null); setResetConfirm('') }}
-                          style={{ flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', borderRadius: 10, padding: '12px', fontSize: 13, fontWeight: 500, minHeight: 44, cursor: 'pointer' }}>
+                          style={{ flex: 1, background: t.card, border: `1px solid ${t.border2}`, color: t.text2, borderRadius: 10, padding: '12px', fontSize: 13, fontWeight: 500, minHeight: 44, cursor: 'pointer' }}>
                           Cancel
                         </button>
                         <button
                           onClick={runReset}
                           disabled={!armed || !!resetBusy}
-                          style={{ flex: 2, background: armed ? '#dc2626' : 'rgba(220,38,38,0.2)', border: 'none', color: '#fff', borderRadius: 10, padding: '12px', fontSize: 13, fontWeight: 500, minHeight: 44, cursor: armed ? 'pointer' : 'not-allowed', opacity: resetBusy ? 0.6 : 1 }}>
+                          style={{ flex: 2, background: armed ? t.danger : 'rgba(220,38,38,0.12)', border: 'none', color: armed ? t.bg : t.danger, borderRadius: 10, padding: '12px', fontSize: 13, fontWeight: 500, minHeight: 44, cursor: armed ? 'pointer' : 'not-allowed', opacity: resetBusy ? 0.6 : 1 }}>
                           {resetBusy || `Erase everything ${person?.name} has done`}
                         </button>
                       </div>
@@ -1208,7 +1255,7 @@ export default function AdminDashboard() {
           return (
             <div style={{ background: 'rgba(220,38,38,0.05)', borderRadius: 16, padding: 20, border: '1.5px solid rgba(220,38,38,0.25)' }}>
               <div style={{ fontSize: 13, fontWeight: 500, color: t.warn, marginBottom: 4 }}>Danger zone</div>
-              <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 16, lineHeight: 1.5 }}>
+              <div style={{ fontSize: 12, color: t.text2, marginBottom: 16, lineHeight: 1.5 }}>
                 Permanently deletes data from Firestore. There is no undo and no backup taken.
                 <br /><br />
                 Clearing <strong>User records</strong> removes the account record — the role, the
@@ -1219,13 +1266,13 @@ export default function AdminDashboard() {
               </div>
 
               {dangerError && (
-                <div style={{ background: 'rgba(220,38,38,0.12)', border: '1px solid rgba(220,38,38,0.4)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: '#f87171', lineHeight: 1.5 }}>
+                <div style={{ background: 'rgba(220,38,38,0.12)', border: '1px solid rgba(220,38,38,0.4)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: t.danger, lineHeight: 1.5 }}>
                   {dangerError}
                 </div>
               )}
 
               {dangerDone.length > 0 && (
-                <div style={{ background: 'rgba(22,163,74,0.1)', border: '1px solid rgba(22,163,74,0.25)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: '#6ee7b7' }}>
+                <div style={{ background: 'rgba(22,163,74,0.1)', border: '1px solid rgba(22,163,74,0.25)', borderRadius: 10, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: t.good }}>
                   Cleared: {dangerDone.join(', ')}
                 </div>
               )}
@@ -1238,8 +1285,8 @@ export default function AdminDashboard() {
                   <input type="checkbox"
                     checked={dangerSelected.size === CLEARABLE.length}
                     onChange={e => toggleAll(e.target.checked)}
-                    style={{ width: 20, height: 20, accentColor: '#dc2626' }} />
-                  <span style={{ fontSize: 12, fontWeight: 500, color: '#dc2626' }}>Select all</span>
+                    style={{ width: 20, height: 20, accentColor: t.danger }} />
+                  <span style={{ fontSize: 12, fontWeight: 500, color: t.danger }}>Select all</span>
                 </label>
                 {CLEARABLE.map(c => (
                   <label key={c.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minHeight: 44, paddingTop: 2, cursor: 'pointer' }}>
@@ -1252,10 +1299,10 @@ export default function AdminDashboard() {
                         setDangerStep('idle')
                         setDangerDone([])
                       }}
-                      style={{ width: 20, height: 20, marginTop: 2, accentColor: '#dc2626' }} />
+                      style={{ width: 20, height: 20, marginTop: 2, accentColor: t.danger }} />
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0' }}>{c.label}</div>
-                      <div style={{ fontSize: 11, color: '#64748b' }}>{c.desc}</div>
+                      <div style={{ fontSize: 13, fontWeight: 500, color: t.text }}>{c.label}</div>
+                      <div style={{ fontSize: 11, color: t.text3 }}>{c.desc}</div>
                     </div>
                   </label>
                 ))}
@@ -1264,14 +1311,14 @@ export default function AdminDashboard() {
               {dangerSelected.size > 0 && dangerStep === 'idle' && (
                 <button
                   onClick={() => setDangerStep('confirm')}
-                  style={{ width: '100%', background: 'rgba(220,38,38,0.12)', border: '1.5px solid rgba(220,38,38,0.35)', color: '#dc2626', borderRadius: 12, padding: '12px', fontSize: 14, fontWeight: 500, cursor: 'pointer' }}>
+                  style={{ width: '100%', background: 'rgba(220,38,38,0.12)', border: '1.5px solid rgba(220,38,38,0.35)', color: t.danger, borderRadius: 12, padding: '12px', fontSize: 14, fontWeight: 500, cursor: 'pointer' }}>
  Delete {dangerSelected.size} collection{dangerSelected.size > 1 ?'s' :''} →
                 </button>
               )}
 
               {dangerStep === 'confirm' && (
                 <div style={{ background: 'rgba(220,38,38,0.08)', border: '1.5px solid rgba(220,38,38,0.3)', borderRadius: 12, padding: 16 }}>
-                  <div style={{ fontSize: 12, color: '#f87171', marginBottom: 10, lineHeight: 1.5 }}>
+                  <div style={{ fontSize: 12, color: t.danger, marginBottom: 10, lineHeight: 1.5 }}>
                     You are about to permanently delete all data from:<br />
                     <strong>{Array.from(dangerSelected).join(', ')}</strong><br /><br />
                     Type <strong>DELETE</strong> below to confirm.
@@ -1280,18 +1327,18 @@ export default function AdminDashboard() {
                     value={dangerConfirm}
                     onChange={e => setDangerConfirm(e.target.value)}
                     placeholder="Type DELETE to confirm"
-                    style={{ width: '100%', boxSizing: 'border-box', background: 'rgba(255,255,255,0.06)', border: '1.5px solid rgba(220,38,38,0.4)', borderRadius: 10, padding: '12px 14px', fontSize: 16, minHeight: 44, color: '#fff', outline: 'none', marginBottom: 10 }}
+                    style={{ width: '100%', boxSizing: 'border-box', background: t.card, border: '1.5px solid rgba(220,38,38,0.4)', borderRadius: 10, padding: '12px 14px', fontSize: 16, minHeight: 44, color: t.text, outline: 'none', marginBottom: 10 }}
                   />
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       onClick={() => { setDangerStep('idle'); setDangerConfirm('') }}
-                      style={{ flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', borderRadius: 10, padding: '12px', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>
+                      style={{ flex: 1, background: t.card, border: `1px solid ${t.border2}`, color: t.text2, borderRadius: 10, padding: '12px', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>
                       Cancel
                     </button>
                     <button
                       onClick={handleClear}
                       disabled={dangerConfirm !== 'DELETE' || dangerClearing}
-                      style={{ flex: 2, background: dangerConfirm === 'DELETE' ? '#dc2626' : 'rgba(220,38,38,0.2)', border: 'none', color: '#fff', borderRadius: 10, padding: '12px', fontSize: 13, fontWeight: 500, cursor: dangerConfirm === 'DELETE' ? 'pointer' : 'not-allowed', opacity: dangerClearing ? 0.6 : 1 }}>
+                      style={{ flex: 2, background: dangerConfirm === 'DELETE' ? t.danger : 'rgba(220,38,38,0.12)', border: 'none', color: dangerConfirm === 'DELETE' ? t.bg : t.danger, borderRadius: 10, padding: '12px', fontSize: 13, fontWeight: 500, cursor: dangerConfirm === 'DELETE' ? 'pointer' : 'not-allowed', opacity: dangerClearing ? 0.6 : 1 }}>
                       {dangerClearing ? 'Clearing…' : 'Confirm delete'}
                     </button>
                   </div>
@@ -1322,11 +1369,6 @@ export default function AdminDashboard() {
       <ReportsHome
         onBack={() => setSubScreen("dashboard")}
         onOpenSales={fromReports("reports")}
-        onOpenOpportunities={fromReports("opportunities")}
-        onOpenMonitor={fromReports("monitor")}
-        onOpenOfficeMonitor={fromReports("officeMonitor")}
-        onOpenOfficeReport={fromReports("officeReport")}
-        onOpenManagers={isAdminRole(appUser) ? fromReports("managerLog") : undefined}
         onOpenCalls={fromReports("calls")}
       />
     );
@@ -1342,7 +1384,7 @@ export default function AdminDashboard() {
     return (
       <RepMonitor
         initialTab="field"
-        // Field activity now lives as a tab of Monitor reps; this opens it there.
+        // Field activity now lives as a tab of Monitor field reps; this opens it there.
         // Remounts when the person changes. initialWho seeds useState, which
         // only runs on mount — without this, opening one rep and then another
         // would leave the first one's filter in place.
@@ -1563,8 +1605,8 @@ export default function AdminDashboard() {
   const showOfficeWork = (screen: SubScreen) => hasOfficeTeam || screen === "tasks";
   const modules = [
     {
-      name: "Monitor reps",
-      group: "field" as ModuleGroup,
+      name: "Monitor field reps",
+      group: "monitor" as ModuleGroup,
       desc: "Who is out, every visit, and their end of day",
       screen: "monitor" as SubScreen,
       value: fieldOutNow > 0 ? `${fieldOutNow} out now` : `${visitsThisMonth} visits this month`,
@@ -1699,7 +1741,7 @@ export default function AdminDashboard() {
     },
     {
       name: "Monitor office staff",
-      group: "office" as ModuleGroup,
+      group: "monitor" as ModuleGroup,
       desc: "Their day, tasks, plans and end-of-day notes",
       screen: "officeMonitor" as SubScreen,
       value: officeTeamSize === 0 ? ""
@@ -1727,7 +1769,7 @@ export default function AdminDashboard() {
     ...(isAdminRole(appUser)
       ? [{
           name: "Monitor managers",
-          group: "team" as ModuleGroup,
+          group: "monitor" as ModuleGroup,
           desc: "What your managers logged, day by day",
           screen: "managerLog" as SubScreen,
           value: logsToday.length > 0 ? `${logsToday.length} logged today` : "Nothing logged today",
@@ -1757,6 +1799,7 @@ export default function AdminDashboard() {
     (m) => m.screen === "settings" || m.screen === "designations" || m.screen === "tasks" || m.screen === "plans" || m.screen === "toClose"
       || can(appUser, SCREEN_PERMISSION[m.screen]),
   );
+  navModules.current = modules.map((m) => ({ screen: m.screen, name: m.name, group: m.group }));
 
   const allocWord = (s: string) =>
     ({ pending: "Pending", sent: "Sent", paid: "Paid", overdue: "Overdue", cancelled: "Cancelled" } as Record<string, string>)[s] ?? s;
@@ -1776,150 +1819,139 @@ export default function AdminDashboard() {
     whiteSpace: "nowrap" as const,
   });
 
-  // An inline link on a number in the attention line.
-  const numLink = (label: ReactNode, to: SubScreen) => (
-    <button
-      className="oc-action"
-      onClick={() => setSubScreen(to)}
-      style={{
-        background: "none",
-        border: "none",
-        padding: 0,
-        font: "inherit",
-        color: t.warn,
-        textDecoration: "underline",
-        textUnderlineOffset: 3,
-        cursor: "pointer",
-      }}
-    >
-      {label}
-    </button>
+  // ── Today: what is waiting on you ───────────────────────────────────────
+  // Each item is a count with somewhere to go. The headline adds them up —
+  // "5 things need you today" — and only things this viewer can open count:
+  // a manager without the credit book is not told about payments in it.
+  const canOpen = (screen: SubScreen) => modules.some((m) => m.screen === screen);
+  const attention = ([
+    { key: "alloc", screen: "allocations", n: readyToSend, title: "Allocations to send",
+      desc: "Packed, and past their planned dispatch date", danger: true },
+    { key: "pay", screen: "credits", n: pendingPayments.length, title: "Payments to approve",
+      desc: "Collected by sales, waiting on your confirmation" },
+    { key: "leave", screen: "leaves", n: pendingLeaveCount, title: "Leave to approve",
+      desc: "Requests waiting on you" },
+    { key: "signup", screen: "people", n: signUpsWaiting, title: "Sign-ups to approve",
+      desc: "New accounts asking to come in" },
+    { key: "close", screen: "toClose", n: hasOfficeTeam ? toCloseCount : 0, title: "Work to close",
+      desc: "Done by the team, waiting for you to close" },
+    { key: "plans", screen: "plans", n: hasOfficeTeam ? plansWaiting : 0, title: "Plans to review",
+      desc: "Monthly plans sent for approval" },
+    { key: "requests", screen: "tasks", n: requestsForMe.length, title: "Requests to answer",
+      desc: "Your managers asked you for something" },
+  ] as { key: string; screen: SubScreen; n: number; title: string; desc: string; danger?: boolean }[])
+    .filter((x) => x.n > 0 && canOpen(x.screen));
+  const attentionTotal = attention.reduce((s, x) => s + x.n, 0);
+
+  const todaysVisits = outletVisits.filter((v: any) => v.date === todayStr && v.status !== "abandoned");
+  const ordersToday = todaysVisits.filter((v: any) => v.orderPlaced).length;
+  const alsoToday = ([
+    canOpen("credits") && owedTotal > 0
+      ? { key: "credit", label: "Credit due", value: inr(owedTotal), go: () => setSubScreen("credits") } : null,
+    canOpen("monitor")
+      ? { key: "sales", label: "Sales", go: () => { setDetailBack("dashboard"); setSubScreen("monitor"); },
+          value: `${todaysVisits.length} ${todaysVisits.length === 1 ? "visit" : "visits"}, ${ordersToday} ${ordersToday === 1 ? "order" : "orders"}` }
+      : null,
+    isAdminRole(appUser)
+      ? { key: "marketing", label: "Marketing", value: `${done} of ${MAY_POSTS.length} posts`, go: () => setMainTab("marketing") }
+      : null,
+  ].filter(Boolean)) as { key: string; label: string; value: string; go: () => void }[];
+
+  const firstName = (appUser?.name || "").trim().split(/\s+/)[0] || "there";
+  const dateLine = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+
+  /** The module list, as cards under section labels. Today and Modules both draw it. */
+  const moduleGroups = (
+    <div style={{ display: "flex", flexDirection: "column", gap: 26 }}>
+      {MODULE_GROUPS
+        .map((g) => ({ ...g, items: modules.filter((m) => m.group === g.key) }))
+        .filter((g) => g.items.length > 0).map((g) => (
+        <div key={g.key} data-testid={`modules-${g.key}`}>
+          <div style={{ marginBottom: 12, paddingLeft: 4 }}><Eyebrow>{g.label}</Eyebrow></div>
+          <div className="oc-cardbox oc-modules">
+            {g.items.map((m) => (
+              <button
+                key={m.screen}
+                className="oc-row"
+                onClick={() => { setDetailBack("dashboard"); setSubScreen(m.screen); }}
+                style={{
+                  display: "flex", alignItems: "center", gap: 14, width: "100%", textAlign: "left",
+                  background: "none", border: "none", padding: "15px 18px", cursor: "pointer",
+                }}
+              >
+                <span aria-hidden style={{
+                  width: 42, height: 42, borderRadius: 13, background: t.bg3, color: t.accent,
+                  display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+                }}>
+                  <Icon name={SCREEN_ICON[m.screen] ?? "grid"} size={20} />
+                </span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 15.5, fontWeight: 600, color: t.text }}>
+                    {m.name}
+                  </span>
+                  <span style={{ display: "block", fontSize: 13, color: t.text2, marginTop: 2, lineHeight: 1.4 }}>
+                    {m.desc}
+                  </span>
+                  {/* The live figure under the words rather than beside them:
+                      beside, it squeezed the description into a column. */}
+                  {m.value && (
+                    <span style={{
+                      display: "block", fontSize: 13, fontWeight: 600, marginTop: 5,
+                      color: (m as any).warn ? t.warn : t.text,
+                    }}>
+                      {m.value}
+                    </span>
+                  )}
+                </span>
+                <span style={{ color: t.text3 }}><Icon name="chevronRight" size={18} /></span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 
-  const attention: ReactNode[] = [];
-  if (readyToSend > 0)
-    attention.push(
-      <span key="alloc">
-        {numLink(readyToSend, "allocations")}
-        {readyToSend === 1 ? " allocation is" : " allocations are"} packed and
-        waiting to go out
-      </span>,
-    );
-  if (owedTotal > 0)
-    attention.push(
-      <span key="credit">
-        {numLink(inr(owedTotal), "credits")} is still owed across {owedAccounts}{" "}
-        {owedAccounts === 1 ? "account" : "accounts"}
-      </span>,
-    );
-  if (attention.length < 2 && pendingPayments.length > 0)
-    attention.push(
-      <span key="pay">
-        {numLink(pendingPayments.length, "credits")}
-        {pendingPayments.length === 1
-          ? " collected payment needs"
-          : " collected payments need"}{" "}
-        your confirmation
-      </span>,
-    );
-  if (attention.length < 2 && pendingLeaveCount > 0)
-    attention.push(
-      <span key="leave">
-        {numLink(pendingLeaveCount, "leaves")}
-        {pendingLeaveCount === 1
-          ? " leave request is"
-          : " leave requests are"}{" "}
-        waiting on you
-      </span>,
-    );
+  const networkStats = (
+    <div className="oc-stats">
+      {[
+        { n: distCount, label: "Distributors",
+          ctx: districts > 0 ? `Across ${districts} ${districts === 1 ? "district" : "districts"}` : "No districts recorded yet" },
+        { n: retailCount, label: "Retailers", ctx: `${linkedRetailers} linked to a distributor` },
+        { n: activeCount, label: "Active accounts", ctx: `${prospectCount} still prospects` },
+      ].map((s) => (
+        <div key={s.label} className="oc-cardbox" style={{ padding: "16px 18px 15px" }}>
+          <BigNumber size={28}>{s.n}</BigNumber>
+          <div style={{ fontSize: 13.5, fontWeight: 500, color: t.text2, marginTop: 6 }}>{s.label}</div>
+          <div style={{ fontSize: 12.5, color: t.text3, marginTop: 2 }}>{s.ctx}</div>
+        </div>
+      ))}
+    </div>
+  );
 
-  const tabs = [
-    { id: "overview", label: "Overview" },
-    { id: "sales", label: "Sales" },
-    ...(isAdminRole(appUser) ? [{ id: "marketing", label: "Marketing" }] : []),
-    ...(can(appUser, "view_workspace")
-      ? [{ id: "workspace", label: "Workspace" }]
-      : []),
-  ] as { id: MainTab; label: string }[];
+  const pageTitle: Record<MainTab, string> = {
+    overview: "Today", sales: "Sales", marketing: "Marketing", workspace: "Workspace", modules: "Modules",
+  };
 
   return (
     <div style={{ minHeight: "var(--oc-screen)", background: t.bg }}>
-      {/* Attention line — what is actually waiting, in one sentence */}
-      <div style={{ padding: "30px 20px 10px", maxWidth: 720 }}>
-        {/* Hi, by first name — the same welcome the reps get. */}
-        <div data-testid="admin-greeting"
-          style={{ fontSize: 15, color: t.text, marginBottom: 14 }}>
-          Hi {(appUser?.name || "").trim().split(/\s+/)[0] || "there"}
-          {accountTag(appUser) && (
-            <span style={{ color: t.text3 }}> · {accountTag(appUser)}</span>
-          )}
-        </div>
-        <div
-          style={{
-            fontSize: 11,
-            letterSpacing: "0.09em",
-            textTransform: "uppercase",
-            color: t.text3,
-            marginBottom: 10,
-          }}
-        >
-          Needs you today
-        </div>
-        <p
-          style={{
-            fontSize: 21,
-            lineHeight: 1.5,
-            fontWeight: 400,
-            color: t.text,
-            margin: 0,
-          }}
-        >
-          {attention.length === 0 ? (
-            "Nothing is waiting on you. The team's activity is up to date."
-          ) : (
-            <>
-              {attention[0]}
-              {attention[1] && <>, and {attention[1]}</>}.
-            </>
-          )}
-        </p>
-      </div>
-
-      {/* Tabs */}
-      <div
-        style={{
-          padding: "0 20px",
-          borderBottom: `0.5px solid ${t.border}`,
-        }}
-      >
-        <div className="oc-scroll-x" style={{ display: "flex", gap: 24 }}>
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              className="oc-action"
-              onClick={() => setMainTab(tab.id)}
-              style={{
-                background: "none",
-                border: "none",
-                padding: "15px 0 13px",
-                fontSize: 14,
-                fontWeight: mainTab === tab.id ? 500 : 400,
-                color: mainTab === tab.id ? t.text : t.text2,
-                borderBottom: `2px solid ${mainTab === tab.id ? t.text : "transparent"}`,
-                marginBottom: "-0.5px",
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {mainTab === "overview" ? (
+        <Hero
+          eyebrow={<span data-testid="admin-greeting">{dateLine} · Hi {firstName}{accountTag(appUser) ? ` · ${accountTag(appUser)}` : ""}</span>}
+          lead={attentionTotal > 0 ? attentionTotal : undefined}
+          rest={attentionTotal === 0 ? "Nothing needs you today"
+            : attentionTotal === 1 ? "thing needs you today" : "things need you today"}
+        />
+      ) : (
+        <PageHeader
+          eyebrow={mainTab === "workspace" ? "Yours" : accountTag(appUser) || "Ocealgo"}
+          title={pageTitle[mainTab]}
+        />
+      )}
 
       <div
         style={{
-          padding: "26px 20px 56px",
+          padding: "18px 20px 56px",
           display: "flex",
           flexDirection: "column",
           gap: 12,
@@ -1928,152 +1960,80 @@ export default function AdminDashboard() {
         {/* ── WORKSPACE ── */}
         {mainTab === "workspace" && <WorkspaceDashboard />}
 
+        {/* ── MODULES ───────────────────────────────────────────────────── */}
+        {mainTab === "modules" && (
+          <div className="fade-in" style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+            {networkStats}
+            {moduleGroups}
+          </div>
+        )}
 
-        {/* ── OVERVIEW ────────────────────────────────────────────────────── */}
+        {/* ── TODAY ─────────────────────────────────────────────────────── */}
         {mainTab === "overview" && (
           <div
             className="fade-in"
             style={{ display: "flex", flexDirection: "column", gap: 30 }}
           >
+            {/* What is waiting on you, each with its count and a way in. */}
+            <div>
+              <div style={{ marginBottom: 12, paddingLeft: 4 }}><Eyebrow>Needs you today</Eyebrow></div>
+              {attention.length === 0 ? (
+                <Card>
+                  <div style={{ fontSize: 15, color: t.text2, lineHeight: 1.5 }}>
+                    Nothing is waiting on you. The team&rsquo;s activity is up to date.
+                  </div>
+                </Card>
+              ) : (
+                <div className="oc-cardbox" data-testid="needs-you">
+                  {attention.map((x) => (
+                    <button key={x.key} className="oc-row"
+                      onClick={() => { setDetailBack("dashboard"); setSubScreen(x.screen); }}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 14, width: "100%", textAlign: "left",
+                        background: "none", border: "none", padding: "17px 20px", cursor: "pointer",
+                      }}>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: "block", fontSize: 16, fontWeight: 600, color: t.text }}>{x.title}</span>
+                        <span style={{ display: "block", fontSize: 13.5, color: t.text2, marginTop: 3 }}>{x.desc}</span>
+                      </span>
+                      <BigNumber size={26} color={x.danger ? t.danger : t.text}>{x.n}</BigNumber>
+                      <span style={{ color: t.text3 }}><Icon name="chevronRight" size={18} /></span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* The rest of the day at a glance: plain rows, no card. */}
+            {alsoToday.length > 0 && (
+              <div>
+                <div style={{ marginBottom: 4, paddingLeft: 4 }}><Eyebrow>Also today</Eyebrow></div>
+                <div style={{ padding: "0 4px" }}>
+                  {alsoToday.map((x, i) => (
+                    <button key={x.key} className="oc-row" onClick={x.go}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
+                        background: "none", border: "none", cursor: "pointer", padding: "15px 0",
+                        borderTop: i === 0 ? "none" : `0.5px solid ${t.border}`,
+                      }}>
+                      <span style={{ flex: 1, fontSize: 15.5, color: t.text2 }}>{x.label}</span>
+                      <span style={{ fontSize: 15.5, fontWeight: 500, color: t.text }}>{x.value}</span>
+                      <span style={{ color: t.text3 }}><Icon name="chevronRight" size={18} /></span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* The people who report to you. Renders nothing if nobody does. */}
             <MyTeam todayDuty={todayDuty} outletVisits={outletVisits} leaveRecords={leaveRecords}
               tasksToday={tasksToday}
               onOpenField={(uid) => { setFieldReportWho(uid); setSubScreen("field"); }}
               onOpenTasks={(uid) => { setTasksFor(uid); setSubScreen("tasks"); }} />
 
-            {/* Stats */}
-            <div className="oc-stats">
-              {[
-                {
-                  n: distCount,
-                  label: "Distributors",
-                  ctx:
-                    districts > 0
-                      ? `Across ${districts} ${districts === 1 ? "district" : "districts"}`
-                      : "No districts recorded yet",
-                },
-                {
-                  n: retailCount,
-                  label: "Retailers",
-                  ctx: `${linkedRetailers} linked to a distributor`,
-                },
-                {
-                  n: activeCount,
-                  label: "Active accounts",
-                  ctx: `${prospectCount} still prospects`,
-                },
-              ].map((s) => (
-                <div
-                  key={s.label}
-                  style={{
-                    background: t.tint,
-                    borderRadius: 6,
-                    padding: "16px 16px 14px",
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: 26,
-                      fontWeight: 500,
-                      color: t.text,
-                      lineHeight: 1.1,
-                    }}
-                  >
-                    {s.n}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 400,
-                      color: t.text,
-                      marginTop: 6,
-                    }}
-                  >
-                    {s.label}
-                  </div>
-                  <div style={{ fontSize: 12, color: t.text3, marginTop: 2 }}>
-                    {s.ctx}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Modules — the nav doubles as a status board, in four sections:
-                field work, office work, business, team. */}
-            {MODULE_GROUPS
-              .map((g) => ({ ...g, items: modules.filter((m) => m.group === g.key) }))
-              .filter((g) => g.items.length > 0).map((g) => (
-            <div key={g.key} data-testid={`modules-${g.key}`}>
-            {g.label && (
-              <div style={{
-                fontSize: 11, letterSpacing: "0.09em", textTransform: "uppercase",
-                color: t.text3, margin: "8px 0 12px",
-              }}>
-                {g.label}
-              </div>
-            )}
-            <div
-              className="oc-modules"
-              style={{ borderBottom: `0.5px solid ${t.border}` }}
-            >
-              {g.items.map((m) => (
-                <button
-                  key={m.screen}
-                  className="oc-row"
-                  onClick={() => { setDetailBack("dashboard"); setSubScreen(m.screen); }}
-                  style={{
-                    display: "flex",
-                    alignItems: "baseline",
-                    gap: 16,
-                    width: "100%",
-                    textAlign: "left",
-                    background: "none",
-                    border: "none",
-                    borderTop: `0.5px solid ${t.border}`,
-                    padding: "16px 14px",
-                    cursor: "pointer",
-                  }}
-                >
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <span
-                      style={{
-                        display: "block",
-                        fontSize: 15,
-                        fontWeight: 500,
-                        color: t.text,
-                      }}
-                    >
-                      {m.name}
-                    </span>
-                    <span
-                      style={{
-                        display: "block",
-                        fontSize: 13,
-                        fontWeight: 400,
-                        color: t.text3,
-                        marginTop: 3,
-                      }}
-                    >
-                      {m.desc}
-                    </span>
-                  </span>
-                  {m.value && (
-                  <span
-                    style={{
-                      fontSize: 14,
-                      fontWeight: 400,
-                      color: (m as any).warn ? t.warn : t.text2,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {m.value}
-                  </span>
-                  )}
-                </button>
-              ))}
-            </div>
-            </div>
-            ))}
+            {/* Every module, a tap away. The Modules tab has them too, with the
+                network's figures; here they sit under the day's business. */}
+            {moduleGroups}
 
             {/* Logs today — what the managers put down.
                 Admins only. A manager reads their own back from their day
@@ -2081,25 +2041,20 @@ export default function AdminDashboard() {
                 here at all. */}
             {isAdminRole(appUser) && logsToday.length > 0 && (
               <div>
-                <div style={{
-                  fontSize: 11, letterSpacing: "0.09em", textTransform: "uppercase",
-                  color: t.text3, marginBottom: 12,
-                }}>
-                  Logs today
-                </div>
-                <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
+                <div style={{ marginBottom: 12, paddingLeft: 4 }}><Eyebrow>Logs today</Eyebrow></div>
+                <div className="oc-cardbox">
                   {logsToday
                     .slice()
                     .sort((a: any, b: any) =>
                       String(a.name).localeCompare(String(b.name)) || a.createdAt - b.createdAt)
-                    .map((m: any) => (
+                    .map((m: any, i: number) => (
                       <div key={m.id} style={{
-                        borderTop: `0.5px solid ${t.border}`, padding: "11px 0",
+                        borderTop: i === 0 ? "none" : `0.5px solid ${t.border}`, padding: "13px 20px",
                       }}>
-                        <div style={{ fontSize: 14, color: t.text }}>
+                        <div style={{ fontSize: 15, fontWeight: 600, color: t.text }}>
                           {m.name} — {m.title}
                         </div>
-                        <div style={{ fontSize: 12, color: t.text3, marginTop: 2, lineHeight: 1.6 }}>
+                        <div style={{ fontSize: 13, color: t.text2, marginTop: 2, lineHeight: 1.6 }}>
                           {[
                             MANAGER_ACTIVITY_LABEL[m.kind as ManagerActivityKind],
                             m.withNames?.length ? m.withNames.join(", ") : null,
@@ -2116,40 +2071,21 @@ export default function AdminDashboard() {
             {/* Online marketing */}
             {isAdminRole(appUser) && (
               <div>
-                <div
-                  style={{
-                    fontSize: 11,
-                    letterSpacing: "0.09em",
-                    textTransform: "uppercase",
-                    color: t.text3,
-                    marginBottom: 12,
-                  }}
-                >
-                  Online marketing
-                </div>
-                <div style={{ fontSize: 15, fontWeight: 400, color: t.text }}>
-                  {done} of {MAY_POSTS.length} posts published
-                  {missed > 0 && (
-                    <span style={{ color: t.warn }}> · {missed} missed</span>
-                  )}
-                </div>
-                <div
-                  style={{
-                    background: t.tint,
-                    borderRadius: 99,
-                    height: 2,
-                    marginTop: 12,
-                    overflow: "hidden",
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${pct}%`,
-                      height: "100%",
-                      background: t.text2,
-                    }}
-                  />
-                </div>
+                <div style={{ marginBottom: 12, paddingLeft: 4 }}><Eyebrow>Online marketing</Eyebrow></div>
+                <Card>
+                  <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
+                    <Ring pct={pct} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 15, color: t.text2 }}>
+                        <BigNumber size={22}>{done}</BigNumber> of {MAY_POSTS.length} posts published
+                      </div>
+                      <div style={{ fontSize: 13.5, marginTop: 4, color: t.text3 }}>
+                        {missed > 0 && <span style={{ color: t.danger, fontWeight: 600 }}>{missed} missed · </span>}
+                        {MAY_POSTS.length - done - missed} still to go
+                      </div>
+                    </div>
+                  </div>
+                </Card>
               </div>
             )}
           </div>
@@ -2663,7 +2599,7 @@ export default function AdminDashboard() {
                         style={{
                           background: 'none',
                           border: `0.5px solid ${t.border2}`,
-                          borderRadius: 6,
+                          borderRadius: 12,
                           padding: '9px 14px',
                           fontSize: 13,
                           fontWeight: 400,
@@ -2697,7 +2633,7 @@ export default function AdminDashboard() {
                           <div key={date} style={{ background: t.card, borderRadius: 16, border: `1px solid ${isToday ? 'rgba(16,185,129,0.35)' : t.border}`, overflow: 'hidden' }}>
                             <button onClick={() => toggleDay(date)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', background: 'none', border: 'none', cursor: 'pointer' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                {isToday && <span style={{ background: 'rgba(16,185,129,0.15)', color: '#10b981', fontSize: 10, fontWeight: 500, padding: '2px 8px', borderRadius: 99 }}>TODAY</span>}
+                                {isToday && <span style={{ background: 'rgba(16,185,129,0.15)', color: t.good, fontSize: 10, fontWeight: 500, padding: '2px 8px', borderRadius: 99 }}>TODAY</span>}
                                 <span style={{ fontSize: 15, fontWeight: 500, color: t.text }}>{dFmt(date)}</span>
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -2770,7 +2706,7 @@ export default function AdminDashboard() {
                                                         const liveAlloc = action.allocationId ? allocations.find((a: any) => a.id === action.allocationId) : null
                                                         const livePay = action.transactionId ? allAdminPayments.find((p: any) => p.id === action.transactionId) : null
                                                         if (action.type === 'stock_update') return (
-                                                          <div key={ai} style={{ background: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)', borderRadius: 8, padding: '10px 12px', border: `1px solid ${t.border}` }}>
+                                                          <div key={ai} style={{ background: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)', borderRadius: 14, padding: '10px 12px', border: `1px solid ${t.border}` }}>
                                                             <div style={{ fontSize: 13, fontWeight: 500, color: t.text, marginBottom: 4 }}>Stock update · {action.productName}</div>
                                                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 16px' }}>
                                                               {([['Opening', action.openingQty], ['Purchased', action.purchasedQty], ['Sold', action.soldQty], ['Balance', `${action.balanceQty} pkts`]] as [string,any][]).map(([lbl, val]) => (
@@ -2784,7 +2720,7 @@ export default function AdminDashboard() {
                                                           const displayTotal = liveAlloc ? liveAlloc.totalAmount : (action.totalAmount || 0)
                                                           const s = liveAlloc ? aStyle(liveAlloc.status) : null
                                                           return (
-                                                            <div key={ai} style={{ background: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)', borderRadius: 8, padding: '10px 12px', border: `1px solid ${t.border}` }}>
+                                                            <div key={ai} style={{ background: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)', borderRadius: 14, padding: '10px 12px', border: `1px solid ${t.border}` }}>
                                                               <div style={{ fontSize: 13, fontWeight: 500, color: t.text, marginBottom: 4 }}>New order · {action.productName}</div>
                                                               <div style={{ fontSize: 12, color: t.text2 }}>{displayPkts} pkts · ₹{displayTotal.toLocaleString('en-IN')} · <span style={{ color: t.text3 }}>{action.paymentType}</span></div>
                                                               {s && <span style={{ marginTop: 6, display: 'inline-block', fontSize: 11, fontWeight: 500, color: s.color, borderRadius: 0, padding: 0 }}>{s.label}</span>}
@@ -2795,7 +2731,7 @@ export default function AdminDashboard() {
                                                           const displayAmt = livePay?.amount ?? action.amount
                                                           const displayStatus = livePay?.status ?? action.status
                                                           return (
-                                                            <div key={ai} style={{ background: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)', borderRadius: 8, padding: '10px 12px', border: `1px solid ${t.border}` }}>
+                                                            <div key={ai} style={{ background: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.02)', borderRadius: 14, padding: '10px 12px', border: `1px solid ${t.border}` }}>
                                                               <div style={{ fontSize: 13, fontWeight: 500, color: t.text, marginBottom: 4 }}>Payment collected · {rl.partyName}</div>
                                                               <div style={{ fontSize: 12, color: t.text2 }}>₹{displayAmt?.toLocaleString('en-IN')} · <span style={{ color: displayStatus === 'pending_approval' ? t.warn : t.text3 }}>{displayStatus === 'pending_approval' ? 'Pending' : 'Approved'}</span></div>
                                                             </div>
@@ -2890,7 +2826,7 @@ export default function AdminDashboard() {
                                       )}
 
                                       {data.visitLog?.endOfDayNote && (
-                                        <div style={{ background: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.03)', borderRadius: 8, padding: '8px 10px', marginTop: 4 }}>
+                                        <div style={{ background: theme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.03)', borderRadius: 14, padding: '8px 10px', marginTop: 4 }}>
                                           <div style={{ fontSize: 11, color: t.text3, marginBottom: 2 }}>End of day note</div>
                                           <div style={{ fontSize: 13, color: t.text2 }}>{data.visitLog.endOfDayNote}</div>
                                         </div>
@@ -2949,7 +2885,7 @@ export default function AdminDashboard() {
                       marketingTab === val
                         ? `1px solid ${t.border2}`
                         : "1px solid transparent",
-                    borderRadius: 8,
+                    borderRadius: 14,
                     padding: "9px",
                     fontSize: 13,
                     fontWeight: 500,
@@ -2980,7 +2916,7 @@ export default function AdminDashboard() {
                   style={{
                     background: "none",
                     border: `0.5px solid ${t.border2}`,
-                    borderRadius: 6,
+                    borderRadius: 12,
                     padding: "9px 14px",
                     fontSize: 13,
                     fontWeight: 400,
@@ -3020,7 +2956,7 @@ export default function AdminDashboard() {
                       style={{
                         fontSize: 24,
                         fontWeight: 500,
-                        color: "#16a34a",
+                        color: t.good,
                       }}
                     >
                       {done}/{MAY_POSTS.length}
@@ -3043,7 +2979,7 @@ export default function AdminDashboard() {
                       style={{
                         fontSize: 24,
                         fontWeight: 500,
-                        color: missed > 0 ? "#dc2626" : "#16a34a",
+                        color: missed > 0 ? t.danger : t.good,
                       }}
                     >
                       {missed}
@@ -3084,7 +3020,7 @@ export default function AdminDashboard() {
                             <span
                               style={{
                                 fontSize: 12,
-                                color: "#dc2626",
+                                color: t.danger,
                                 background: "#dc262220",
                                 padding: "2px 8px",
                                 borderRadius: 99,
@@ -3095,7 +3031,7 @@ export default function AdminDashboard() {
                           )}
                           <span
                             style={{
-                              color: "#6ee7b7",
+                              color: t.good,
                               fontWeight: 500,
                               fontSize: 13,
                             }}
@@ -3118,7 +3054,7 @@ export default function AdminDashboard() {
                             height: "100%",
                             background:
                               wp === 100
-                                ? "#22c55e"
+                                ? t.good
                                 : t.text2,
                             borderRadius: 99,
                           }}
@@ -3180,5 +3116,25 @@ export default function AdminDashboard() {
       <div style={{ height: 40 }} />
       {adminLeaveModal}
     </div>
+  );
+}
+
+/** A progress ring: the share done, drawn in the brand colour on a recessed track. */
+function Ring({ pct, size = 64 }: { pct: number; size?: number }) {
+  const { t } = useTheme();
+  const r = (size - 8) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <span style={{ position: "relative", width: size, height: size, flexShrink: 0, display: "inline-block" }}>
+      <svg width={size} height={size} style={{ transform: "rotate(-90deg)", display: "block" }} aria-hidden>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={t.bg3} strokeWidth={7} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={t.mark} strokeWidth={7}
+          strokeLinecap="round" strokeDasharray={`${(c * Math.min(100, pct)) / 100} ${c}`} />
+      </svg>
+      <span className="oc-num" style={{
+        position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
+        fontSize: 13, fontWeight: 600, color: t.text,
+      }}>{pct}%</span>
+    </span>
   );
 }

@@ -64,7 +64,7 @@ export default function ToClose({ onBack }: { onBack: () => void }) {
       <PageHeader eyebrow="Tasks" title="To close"
         subtitle={shown.length ? `${shown.length} done and waiting on you, oldest first` : 'Nothing waiting on you'}
         onBack={onBack} />
-      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 860 }}>
+      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <ScopePicker scopes={scopes} value={scope} onChange={setScope} testId="to-close-scope" />
         {shown.length > 1 && (
           <div>

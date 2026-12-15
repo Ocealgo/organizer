@@ -796,7 +796,7 @@ function SalesView({ onBack, appUser, onLogVisit, defaultToDay }: { onBack: () =
                     leave are skipped.
                   </div>
 
-                  <label style={{ display: 'block', border: `0.5px dashed ${t.border2}`, borderRadius: 6,
+                  <label style={{ display: 'block', border: `0.5px dashed ${t.border2}`, borderRadius: 12,
                                   padding: 18, cursor: 'pointer' }}>
                     <input type="file" accept=".csv,.xlsx,.xls,text/csv" style={{ display: 'none' }}
                       onChange={e => {

@@ -125,7 +125,7 @@ export default function CallsReport({ onBack }: { onBack: () => void }) {
       <PageHeader eyebrow="Reports" title="Calls" onBack={onBack}
         subtitle="Calls made to orders, per person, against the targets set for them. Every call counts, answered or not." />
 
-      <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 980 }}>
+      <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-end' }}>
           <div style={{ width: 180 }}>
             <Field label="Month">

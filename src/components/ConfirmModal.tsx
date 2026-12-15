@@ -21,7 +21,7 @@ export default function ConfirmModal({ message, detail, confirmLabel, cancelLabe
         onClick={isAlert ? onConfirm : onCancel} />
 
       <div style={{
-        position: 'relative', zIndex: 1, background: t.bg2, borderRadius: 8,
+        position: 'relative', zIndex: 1, background: t.bg2, borderRadius: 14,
         padding: '24px 22px 22px', maxWidth: 380, width: '100%',
         border: `0.5px solid ${t.border2}`,
       }}>
@@ -49,7 +49,7 @@ export default function ConfirmModal({ message, detail, confirmLabel, cancelLabe
         <div style={{ display: 'flex', gap: 10 }}>
           <button onClick={onConfirm}
             style={{
-              background: t.text, border: 'none', borderRadius: 6,
+              background: t.text, border: 'none', borderRadius: 12,
               padding: '11px 16px', fontSize: 13, fontWeight: 500, color: t.bg, cursor: 'pointer',
             }}>
             {confirmLabel || (isAlert ? 'OK' : isDanger ? 'Delete' : 'Confirm')}
@@ -57,7 +57,7 @@ export default function ConfirmModal({ message, detail, confirmLabel, cancelLabe
           {!isAlert && (
             <button className="oc-action" onClick={onCancel}
               style={{
-                background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 6,
+                background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 12,
                 padding: '11px 16px', fontSize: 13, fontWeight: 400, color: t.text, cursor: 'pointer',
               }}>
               {cancelLabel || 'Cancel'}

@@ -23,7 +23,7 @@ const addDays = (s: string, n: number) => { const d = new Date(s + 'T00:00:00');
 const mondayOf = (s: string) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return localDateStr(d) }
 
 /**
- * Monitor office staff, beside Monitor reps: one row per Office worker the
+ * Monitor office staff, beside Monitor field reps: one row per Office worker the
  * viewer may see, for a day, a week, a month or a custom range (today, this
  * week and this month by default, and any other one picked): in/out, tasks
  * done, open and overdue, and how their monthly plan stands. A manager sees

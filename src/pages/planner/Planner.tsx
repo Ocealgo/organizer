@@ -758,7 +758,7 @@ export default function Planner({ onBack }: Props) {
         ]}
       />
 
-      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 760 }}>
+      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {tab !== 'targets' && weekNav}
         {tab !== 'targets' && readError && <Note tone="warn">{readError}</Note>}
 
@@ -812,7 +812,7 @@ export default function Planner({ onBack }: Props) {
 
                         {openRep === rep.uid ? (
                           <div style={{
-                            marginTop: 14, background: t.tint, borderRadius: 6, padding: 16,
+                            marginTop: 14, background: t.bg3, borderRadius: 14, padding: 16,
                             display: 'flex', flexDirection: 'column', gap: 16,
                           }}>
                             <Field label="Beat">
@@ -839,7 +839,7 @@ export default function Planner({ onBack }: Props) {
                                       style={{
                                         background: on ? t.bg2 : 'none',
                                         border: `0.5px solid ${on ? t.text2 : t.border2}`,
-                                        borderRadius: 6, padding: '8px 12px', fontSize: 13,
+                                        borderRadius: 12, padding: '8px 12px', fontSize: 13,
                                         fontWeight: on ? 500 : 400,
                                         color: off ? t.text3 : on ? t.text : t.text2,
                                         cursor: off ? 'not-allowed' : 'pointer',
@@ -1052,7 +1052,7 @@ export default function Planner({ onBack }: Props) {
                     {/* A card per rep, so where one rep ends and the next begins
                         is never a question — the rows used to run together. */}
                     <div data-testid={`target-card-${r.uid}`} style={{
-                      background: t.card, border: `0.5px solid ${t.border2}`, borderRadius: 8,
+                      background: t.card, border: `0.5px solid ${t.border2}`, borderRadius: 14,
                       padding: '16px 16px 14px', display: 'flex', flexDirection: 'column', gap: 12,
                     }}>
                       {isMgr && (
@@ -1299,7 +1299,7 @@ export default function Planner({ onBack }: Props) {
                                             {dayNo}
                                           </span>
                                           <div style={{
-                                            border: `1px solid ${t.off}`, borderRadius: 6,
+                                            border: `1px solid ${t.off}`, borderRadius: 12,
                                             // The height of the input beside it, so a week is one even row.
                                             height: 44, boxSizing: 'border-box', display: 'flex', alignItems: 'center',
                                             padding: '0 6px', fontSize: 11, color: t.off, lineHeight: 1.3,

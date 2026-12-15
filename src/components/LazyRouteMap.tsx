@@ -16,7 +16,7 @@ export default function LazyRouteMap(props: ComponentProps<typeof RouteMapType>)
   return (
     <Suspense fallback={
       <div style={{
-        height: props.height ?? 300, borderRadius: 6,
+        height: props.height ?? 300, borderRadius: 12,
         border: `0.5px solid ${t.border}`, display: 'flex',
         alignItems: 'center', justifyContent: 'center',
         fontSize: 13, color: t.text3,

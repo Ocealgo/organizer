@@ -104,7 +104,7 @@ export default function RankedBars({ rows, format, emptyText, showRank }: Props)
             onFocus={() => setActive(r.id)}
             onBlur={() => setActive(a => (a === r.id ? null : a))}
             style={{
-              padding: '6px 8px', margin: '0 -8px', borderRadius: 6, outline: 'none',
+              padding: '6px 8px', margin: '0 -8px', borderRadius: 12, outline: 'none',
               background: on ? t.hover : 'transparent', cursor: r.detail ? 'default' : undefined,
             }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 5 }}>
@@ -125,24 +125,25 @@ export default function RankedBars({ rows, format, emptyText, showRank }: Props)
               {/* The number, always, in text ink rather than the bar's colour.
                   Never make anybody measure a bar. */}
               <span style={{ fontSize: 14, color: on ? t.text : t.text2, whiteSpace: 'nowrap',
-                             fontWeight: on ? 500 : 400, fontVariantNumeric: 'tabular-nums' }}>
+                             fontVariantNumeric: 'tabular-nums' }}>
                 {fmt(r.value)}
               </span>
             </div>
             {/* A track so a short bar still reads as a short bar rather than as
-                a missing one. Square where it starts, rounded only at the data
-                end — the end that means something. */}
-            <div style={{ height: 6, background: t.tint, borderRadius: 3, overflow: 'hidden' }}>
+                a missing one. */}
+            <div style={{ height: 8, background: t.bg3, borderRadius: 4, overflow: 'hidden' }}>
               <div style={{
                 width: `${width}%`, height: '100%', background: t.mark,
-                borderRadius: '0 3px 3px 0',
+                borderRadius: 4,
                 // The hovered bar lifts, so the reader sees it respond.
                 filter: on ? 'brightness(1.15)' : undefined,
               }} />
             </div>
-            {/* The readout. Detail only — the value is already on the row. */}
-            {on && r.detail && (
-              <div style={{ fontSize: 12, color: t.text3, marginTop: 6, lineHeight: 1.45 }}>
+            {/* The readout. Detail only — the value is already on the row. Always
+                there rather than on hover: a line that appeared under the pointer
+                pushed every row below it down and back, and a phone has no hover. */}
+            {r.detail && (
+              <div style={{ fontSize: 12, color: t.text3, marginTop: 5, lineHeight: 1.45 }}>
                 {r.detail}
               </div>
             )}

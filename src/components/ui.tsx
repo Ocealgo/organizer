@@ -1,15 +1,18 @@
 import { ReactNode, CSSProperties, useState } from 'react'
-import { useTheme } from '../context/ThemeContext'
+import { useTheme, DISPLAY_FONT } from '../context/ThemeContext'
+import { Icon } from './icons'
 
 /**
- * Shared minimal UI primitives.
+ * Shared UI primitives.
  *
  * House rules these encode so every screen does not have to remember them:
- *   · two font weights only — 400 and 500
- *   · hairlines at 0.5px, small radii, no shadows, no gradients
+ *   · content sits on cards — white (or raised in dark) on a tinted page,
+ *     18px corners, a soft shadow in light mode and a hairline in dark
+ *   · headings and big numbers in the display face (Space Grotesk), the rest
+ *     in Inter; weights 400, 500 and 600
  *   · sentence case everywhere except the small uppercase eyebrow
- *   · colour only carries meaning: accent for links, warn for needs-action
- *   · whitespace separates, not boxes
+ *   · colour carries meaning: accent for the brand and what is active, warn
+ *     for needs-action, danger for overdue, good for achieved
  */
 
 // ── Eyebrow ──────────────────────────────────────────────────────────────────
@@ -27,8 +30,8 @@ export function Eyebrow({ children, required, missing }: {
   const needed = required && missing
   return (
     <div style={{
-      fontSize: 11, letterSpacing: '0.09em', textTransform: 'uppercase',
-      color: needed ? t.warn : t.text3, fontWeight: needed ? 500 : 400,
+      fontSize: 11.5, letterSpacing: '0.12em', textTransform: 'uppercase',
+      color: needed ? t.warn : t.text3, fontWeight: 600,
     }}>
       {children}
       {needed && <RequiredTag />}
@@ -41,38 +44,98 @@ function RequiredTag() {
   return <span data-required-mark style={{ marginLeft: 6, textTransform: 'none', letterSpacing: 0 }}>· Required</span>
 }
 
+// ── Card ─────────────────────────────────────────────────────────────────────
+/** The surface everything sits on. `pad` false for a list of rows, which pad themselves. */
+export function Card({ children, pad = true, style, testId, className }: {
+  children: ReactNode; pad?: boolean; style?: CSSProperties; testId?: string; className?: string
+}) {
+  return (
+    <div data-testid={testId} className={`oc-cardbox${className ? ` ${className}` : ''}`}
+      style={{ padding: pad ? '18px 20px' : 0, ...style }}>
+      {children}
+    </div>
+  )
+}
+
+/** A number set big, in the display face. */
+export function BigNumber({ children, size = 28, color, style }: {
+  children: ReactNode; size?: number; color?: string; style?: CSSProperties
+}) {
+  const { t } = useTheme()
+  return (
+    <span className="oc-num" style={{
+      fontSize: size, fontWeight: 600, lineHeight: 1.1, color: color ?? t.text, ...style,
+    }}>{children}</span>
+  )
+}
+
+/** A coloured dot and a word: a status that does not lean on colour alone. */
+export function StatusDot({ tone = 'neutral', children }: {
+  tone?: 'good' | 'warn' | 'danger' | 'accent' | 'neutral'; children: ReactNode
+}) {
+  const { t } = useTheme()
+  const c = { good: t.good, warn: t.warn, danger: t.danger, accent: t.accent, neutral: t.text3 }[tone]
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14,
+                   fontWeight: 500, color: t.text, whiteSpace: 'nowrap' }}>
+      <span aria-hidden style={{ width: 8, height: 8, borderRadius: '50%', background: c, flexShrink: 0 }} />
+      {children}
+    </span>
+  )
+}
+
 // ── Page header ──────────────────────────────────────────────────────────────
-export function PageHeader({ eyebrow, title, subtitle, onBack, right, divider = true }: {
+/**
+ * A home screen's header is an eyebrow over a big display title. A screen you
+ * drilled into has a back chevron beside a smaller title instead — the same
+ * pair the phone's own apps use, so "where am I and how do I get out" is
+ * answered in one glance.
+ */
+export function PageHeader({ eyebrow, title, subtitle, onBack, right }: {
   eyebrow?: string
   title: string
   subtitle?: ReactNode
   onBack?: () => void
   right?: ReactNode
-  /** Set false when a TabBar follows — the tab strip draws the rule instead,
-   *  otherwise the tabs sit squeezed between two hairlines. */
+  /** No longer drawn — cards separate the page now. Kept so call sites compile. */
   divider?: boolean
 }) {
   const { t } = useTheme()
   return (
-    <div style={{ padding: '22px 20px 20px', borderBottom: divider ? `0.5px solid ${t.border}` : 'none' }}>
-      {onBack && (
-        <button className="oc-action" onClick={onBack}
-          style={{ background: 'none', border: 'none', padding: 0, marginBottom: 16,
-                   fontSize: 13, fontWeight: 400, color: t.text2, cursor: 'pointer' }}>
-          ← Back
-        </button>
-      )}
+    <div style={{ padding: onBack ? '16px 20px 6px' : '26px 20px 8px' }}>
       {/* Wraps rather than squeezing: a long title next to an action button has
           to stack on a phone. */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start',
-                    justifyContent: 'space-between', gap: 16 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: onBack ? 'center' : 'flex-end',
+                    justifyContent: 'space-between', gap: 14 }}>
         <div style={{ minWidth: 0, flex: '1 1 240px' }}>
-          {eyebrow && <div style={{ marginBottom: 6 }}><Eyebrow>{eyebrow}</Eyebrow></div>}
-          <h1 style={{ fontSize: 21, fontWeight: 500, color: t.text, margin: 0, lineHeight: 1.3 }}>
-            {title}
-          </h1>
+          {eyebrow && !onBack && <div style={{ marginBottom: 8 }}><Eyebrow>{eyebrow}</Eyebrow></div>}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {onBack && (
+              <button className="oc-action" onClick={onBack} aria-label="Back"
+                style={{ background: 'none', border: 'none', padding: '6px 6px 6px 0',
+                         marginLeft: -2, color: t.text, cursor: 'pointer',
+                         display: 'inline-flex', alignItems: 'center' }}>
+                <Icon name="chevronLeft" size={24} stroke={2} />
+                <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Back</span>
+              </button>
+            )}
+            <div style={{ minWidth: 0 }}>
+              {eyebrow && onBack && (
+                <div style={{ fontSize: 11.5, letterSpacing: '0.1em', textTransform: 'uppercase',
+                              color: t.text3, fontWeight: 600, marginBottom: 2 }}>{eyebrow}</div>
+              )}
+              <h1 className={onBack ? undefined : 'oc-display'} style={{
+                fontFamily: onBack ? undefined : DISPLAY_FONT,
+                fontSize: onBack ? 21 : 30, fontWeight: 600, color: t.text, margin: 0,
+                lineHeight: 1.2, letterSpacing: onBack ? '-0.01em' : '-0.02em',
+              }}>
+                {title}
+              </h1>
+            </div>
+          </div>
           {subtitle && (
-            <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 5, lineHeight: 1.5 }}>
+            <div style={{ fontSize: 14, fontWeight: 400, color: t.text2, marginTop: 8, lineHeight: 1.5,
+                          maxWidth: 640 }}>
               {subtitle}
             </div>
           )}
@@ -83,30 +146,74 @@ export function PageHeader({ eyebrow, title, subtitle, onBack, right, divider = 
   )
 }
 
-// ── Tabs ─────────────────────────────────────────────────────────────────────
-export function TabBar<T extends string>({ tabs, value, onChange }: {
-  tabs: { id: T; label: string }[]
-  value: T
-  onChange: (id: T) => void
+/**
+ * The big headline on a home screen: "5 things need you today", the number in
+ * the brand colour. `lead` is the number (or any short emphasis) and `rest`
+ * the words after it.
+ */
+export function Hero({ eyebrow, lead, rest, testId }: {
+  eyebrow?: ReactNode; lead?: ReactNode; rest: ReactNode; testId?: string
 }) {
   const { t } = useTheme()
   return (
-    <div style={{ padding: '0 20px', borderBottom: `0.5px solid ${t.border}` }}>
-      <div className="oc-scroll-x" style={{ display: 'flex', gap: 24 }}>
-        {tabs.map(tab => (
-          <button key={tab.id} className="oc-action" onClick={() => onChange(tab.id)}
+    <div data-testid={testId} style={{ padding: '26px 20px 8px' }}>
+      {eyebrow && <div style={{ marginBottom: 10 }}><Eyebrow>{eyebrow}</Eyebrow></div>}
+      <h1 className="oc-display" style={{
+        fontSize: 34, lineHeight: 1.12, fontWeight: 600, color: t.text, margin: 0, maxWidth: 560,
+      }}>
+        {lead !== undefined && lead !== null && <span style={{ color: t.accent }}>{lead} </span>}
+        {rest}
+      </h1>
+    </div>
+  )
+}
+
+// ── Tabs ─────────────────────────────────────────────────────────────────────
+/**
+ * A segmented control: a recessed track with the chosen option lifted out of
+ * it as a card. Scrolls sideways rather than squeezing when the options do
+ * not fit.
+ */
+export function TabBar<T extends string>({ tabs, value, onChange, inset = true }: {
+  tabs: { id: T; label: string }[]
+  value: T
+  onChange: (id: T) => void
+  /** Pad 20px either side, as a full-width strip under a header. */
+  inset?: boolean
+}) {
+  return (
+    <div style={{ padding: inset ? '8px 20px 4px' : 0 }}>
+      <Segmented options={tabs} value={value} onChange={onChange} />
+    </div>
+  )
+}
+
+export function Segmented<T extends string>({ options, value, onChange, testId }: {
+  options: readonly { id: T; label: string }[]
+  value: T
+  onChange: (id: T) => void
+  testId?: string
+}) {
+  const { t, theme } = useTheme()
+  return (
+    <div className="oc-scroll-x" data-testid={testId} style={{
+      display: 'flex', gap: 4, padding: 4, borderRadius: 14, background: t.bg3,
+    }}>
+      {options.map(o => {
+        const on = value === o.id
+        return (
+          <button key={o.id} className="oc-action" onClick={() => onChange(o.id)} aria-pressed={on}
             style={{
-              // Symmetric vertical padding so the strip has room to breathe.
-              background: 'none', border: 'none', padding: '15px 0 13px',
-              fontSize: 14, fontWeight: value === tab.id ? 500 : 400,
-              color: value === tab.id ? t.text : t.text2,
-              borderBottom: `2px solid ${value === tab.id ? t.text : 'transparent'}`,
-              marginBottom: '-0.5px', cursor: 'pointer', whiteSpace: 'nowrap',
+              flex: '1 0 auto', minHeight: 40, padding: '9px 16px', borderRadius: 11, border: 'none',
+              background: on ? t.card : 'transparent',
+              boxShadow: on && theme === 'light' ? '0 1px 3px rgba(20,18,50,0.10)' : 'none',
+              fontSize: 14, fontWeight: on ? 600 : 500, color: on ? t.text : t.text2,
+              cursor: 'pointer', whiteSpace: 'nowrap',
             }}>
-            {tab.label}
+            {o.label}
           </button>
-        ))}
-      </div>
+        )
+      })}
     </div>
   )
 }
@@ -137,7 +244,7 @@ export function ExplainDot({ label, text, open, onToggle }: {
       style={{
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         width: 16, height: 16, marginLeft: 6, borderRadius: '50%',
-        border: `0.5px solid ${open ? t.text3 : t.border2}`,
+        border: `1px solid ${open ? t.text3 : t.border2}`,
         color: t.text3, fontSize: 10, lineHeight: 1,
         verticalAlign: 'middle', cursor: 'help', flexShrink: 0,
       }}
@@ -157,16 +264,16 @@ export function StatCard({ value, label, context, explain }: {
   const { t } = useTheme()
   const [open, setOpen] = useState(false)
   return (
-    <div style={{ background: t.tint, borderRadius: 6, padding: '16px 16px 14px' }}>
-      <div style={{ fontSize: 26, fontWeight: 500, color: t.text, lineHeight: 1.1 }}>{value}</div>
-      <div style={{ fontSize: 13, fontWeight: 400, color: t.text, marginTop: 6 }}>
+    <div className="oc-cardbox" style={{ padding: '16px 18px 15px' }}>
+      <BigNumber size={27}>{value}</BigNumber>
+      <div style={{ fontSize: 13.5, fontWeight: 500, color: t.text2, marginTop: 6 }}>
         {label}
         {explain && <ExplainDot label={label} text={explain} open={open} onToggle={() => setOpen(v => !v)} />}
       </div>
-      {context && <div style={{ fontSize: 12, color: t.text3, marginTop: 2 }}>{context}</div>}
+      {context && <div style={{ fontSize: 12.5, color: t.text3, marginTop: 2 }}>{context}</div>}
       {explain && open && (
         <div style={{
-          fontSize: 12, color: t.text2, marginTop: 10, lineHeight: 1.55,
+          fontSize: 12.5, color: t.text2, marginTop: 10, lineHeight: 1.55,
           borderTop: `0.5px solid ${t.border}`, paddingTop: 10,
         }}>
           {explain}
@@ -177,49 +284,59 @@ export function StatCard({ value, label, context, explain }: {
 }
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
+/** A card of rows. Two columns on a wide screen when asked, one on a phone. */
 export function RowGroup({ children, columns = 1 }: { children: ReactNode; columns?: 1 | 2 }) {
-  const { t } = useTheme()
   return (
-    <div className={columns === 2 ? 'oc-modules' : undefined}
-      style={{ borderBottom: `0.5px solid ${t.border}` }}>
+    <div className={columns === 2 ? 'oc-cardbox oc-modules' : 'oc-cardbox'}>
       {children}
     </div>
   )
 }
 
-export function ListRow({ title, desc, value, warn, onClick, disabled }: {
+export function ListRow({ title, desc, value, warn, onClick, disabled, icon }: {
   title: string
   desc?: string
   value?: ReactNode
   warn?: boolean
   onClick?: () => void
   disabled?: boolean
+  /** A small icon in a tinted circle, before the title. */
+  icon?: import('./icons').IconName
 }) {
   const { t } = useTheme()
+  const opens = !!onClick && !disabled
   return (
-    <button className={disabled ? undefined : 'oc-row'} onClick={disabled ? undefined : onClick}
+    <button className={disabled ? 'oc-row-off' : 'oc-row'} onClick={disabled ? undefined : onClick}
       disabled={disabled}
       style={{
-        display: 'flex', alignItems: 'baseline', gap: 16, width: '100%', textAlign: 'left',
-        background: 'none', border: 'none', borderTop: `0.5px solid ${t.border}`,
-        padding: '16px 14px', cursor: disabled ? 'default' : 'pointer',
-        opacity: disabled ? 0.5 : 1,
+        display: 'flex', alignItems: 'center', gap: 14, width: '100%', textAlign: 'left',
+        background: 'none', border: 'none',
+        padding: '16px 18px', cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.5 : 1, minHeight: 64,
       }}>
+      {icon && (
+        <span aria-hidden style={{ width: 40, height: 40, borderRadius: 12, background: t.bg3,
+                                   color: t.accent, display: 'inline-flex', alignItems: 'center',
+                                   justifyContent: 'center', flexShrink: 0 }}>
+          <Icon name={icon} size={20} />
+        </span>
+      )}
       <span style={{ flex: 1, minWidth: 0 }}>
-        <span style={{ display: 'block', fontSize: 15, fontWeight: 500, color: t.text }}>
+        <span style={{ display: 'block', fontSize: 15.5, fontWeight: 600, color: t.text }}>
           {title}
         </span>
         {desc && (
-          <span style={{ display: 'block', fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
+          <span style={{ display: 'block', fontSize: 13.5, fontWeight: 400, color: t.text2, marginTop: 3, lineHeight: 1.45 }}>
             {desc}
           </span>
         )}
       </span>
       {value !== undefined && (
-        <span style={{ fontSize: 14, fontWeight: 400, color: warn ? t.warn : t.text2, whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: 14, fontWeight: 500, color: warn ? t.warn : t.text, whiteSpace: 'nowrap' }}>
           {value}
         </span>
       )}
+      {opens && <span style={{ color: t.text3 }}><Icon name="chevronRight" size={18} /></span>}
     </button>
   )
 }
@@ -265,8 +382,8 @@ export function EmptyState({ title, body, actionLabel, onAction }: {
   // No top padding — the surrounding container owns the space above.
   return (
     <div style={{ padding: '0 0 40px', maxWidth: 420 }}>
-      <div style={{ fontSize: 17, fontWeight: 500, color: t.text, marginBottom: 6 }}>{title}</div>
-      <div style={{ fontSize: 14, fontWeight: 400, color: t.text3, lineHeight: 1.6 }}>{body}</div>
+      <div className="oc-display" style={{ fontSize: 19, fontWeight: 600, color: t.text, marginBottom: 6 }}>{title}</div>
+      <div style={{ fontSize: 14, fontWeight: 400, color: t.text2, lineHeight: 1.6 }}>{body}</div>
       {actionLabel && onAction && (
         <div style={{ marginTop: 18 }}>
           <GhostButton onClick={onAction}>{actionLabel}</GhostButton>
@@ -287,6 +404,7 @@ function capFullWidth(style?: CSSProperties): CSSProperties | undefined {
   return { ...style, maxWidth: FULL_WIDTH_CAP }
 }
 
+/** The outlined button: a card-coloured face with a firm edge. */
 export function GhostButton({ onClick, children, disabled, style, ariaLabel }: {
   onClick?: () => void; children: ReactNode; disabled?: boolean; style?: CSSProperties
   /**
@@ -301,8 +419,8 @@ export function GhostButton({ onClick, children, disabled, style, ariaLabel }: {
   return (
     <button className="oc-action" onClick={onClick} disabled={disabled} aria-label={ariaLabel}
       style={{
-        background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 6,
-        padding: '9px 14px', fontSize: 13, fontWeight: 400, color: t.text,
+        background: t.card, border: `1px solid ${t.border2}`, borderRadius: 14,
+        padding: '10px 18px', minHeight: 44, fontSize: 14, fontWeight: 600, color: t.text,
         cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1,
         ...capFullWidth(style),
       }}>
@@ -311,6 +429,7 @@ export function GhostButton({ onClick, children, disabled, style, ariaLabel }: {
   )
 }
 
+/** The one filled button on a screen, in the brand colour. */
 export function PrimaryButton({ onClick, children, disabled, style }: {
   onClick?: () => void; children: ReactNode; disabled?: boolean; style?: CSSProperties
 }) {
@@ -318,8 +437,8 @@ export function PrimaryButton({ onClick, children, disabled, style }: {
   return (
     <button onClick={onClick} disabled={disabled}
       style={{
-        background: t.text, border: 'none', borderRadius: 6,
-        padding: '11px 16px', fontSize: 13, fontWeight: 500, color: t.bg,
+        background: t.brand, border: 'none', borderRadius: 14,
+        padding: '12px 22px', minHeight: 46, fontSize: 15, fontWeight: 600, color: t.onBrand,
         cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.45 : 1,
         ...capFullWidth(style),
       }}>
@@ -333,19 +452,18 @@ export function PrimaryButton({ onClick, children, disabled, style }: {
 export function inputStyle(t: ReturnType<typeof useTheme>['t'], opts?: { missing?: boolean }): CSSProperties {
   return {
     width: '100%', boxSizing: 'border-box',
-    background: 'transparent',
-    border: opts?.missing ? `1px solid ${t.warn}` : `0.5px solid ${t.border2}`,
-    borderRadius: 6, padding: '12px 13px',
+    background: t.card,
+    border: opts?.missing ? `1.5px solid ${t.warn}` : `1px solid ${t.border2}`,
+    borderRadius: 14, padding: '12px 15px',
     /**
      * 16px is not a taste decision. Safari on iOS force-zooms the whole page
      * whenever a focused input is smaller than 16px, and there is no way to
      * refuse — the page jumps, the layout reflows, and the field ends up
-     * somewhere other than where the thumb was. This was 14px, which is why
-     * typing on an iPhone felt like fighting the screen.
+     * somewhere other than where the thumb was.
      */
     fontSize: 16, fontWeight: 400, color: t.text, outline: 'none',
-    /** WCAG 2.5.5 and Apple's HIG agree on 44. This landed at about 42. */
-    minHeight: 44,
+    /** WCAG 2.5.5 and Apple's HIG agree on 44; the new look gives a little more. */
+    minHeight: 48,
   }
 }
 
@@ -369,40 +487,40 @@ export function Field({ label, hint, note, error, required, missing, children }:
   return (
     <div>
       <div style={{
-        fontSize: 13, fontWeight: needed ? 500 : 400,
-        color: needed ? t.warn : t.text, marginBottom: hint ? 3 : 7,
+        fontSize: 13.5, fontWeight: needed ? 600 : 500,
+        color: needed ? t.warn : t.text2, marginBottom: hint ? 3 : 8,
       }}>
         {label}
         {needed && <RequiredTag />}
       </div>
-      {hint && <div style={{ fontSize: 12, color: t.text3, marginBottom: 7 }}>{hint}</div>}
+      {hint && <div style={{ fontSize: 12.5, color: t.text3, marginBottom: 8 }}>{hint}</div>}
       {children}
-      {note && <div style={{ fontSize: 12, color: t.text3, marginTop: 6 }}>{note}</div>}
-      {error && <div style={{ fontSize: 12, color: t.warn, marginTop: 6 }}>{error}</div>}
+      {note && <div style={{ fontSize: 12.5, color: t.text3, marginTop: 6 }}>{note}</div>}
+      {error && <div style={{ fontSize: 12.5, color: t.danger, marginTop: 6 }}>{error}</div>}
     </div>
   )
 }
 
 /**
- * A form in a box of its own, titled, so it is plain which piece of the screen
- * the inputs belong to. The same card the field app's Today's expenses uses.
+ * A form in a card of its own, titled, so it is plain which piece of the screen
+ * the inputs belong to.
  */
 export function FormBox({ title, sub, children, testId }: {
   title: string; sub?: string; children: ReactNode; testId?: string
 }) {
   const { t } = useTheme()
   return (
-    <div data-testid={testId} style={{ border: `0.5px solid ${t.border2}`, borderRadius: 6, padding: '14px 16px' }}>
-      <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>{title}</div>
-      {sub && <div style={{ fontSize: 13, color: t.text3, marginTop: 4, lineHeight: 1.5 }}>{sub}</div>}
-      <div style={{ marginTop: 14 }}>{children}</div>
+    <div data-testid={testId} className="oc-cardbox" style={{ padding: '18px 20px' }}>
+      <div style={{ fontSize: 15.5, fontWeight: 600, color: t.text }}>{title}</div>
+      {sub && <div style={{ fontSize: 13.5, color: t.text2, marginTop: 4, lineHeight: 1.5 }}>{sub}</div>}
+      <div style={{ marginTop: 16 }}>{children}</div>
     </div>
   )
 }
 
 // ── Chip selector ────────────────────────────────────────────────────────────
-/** A short list of mutually exclusive choices. Selection is shown by weight and
- *  border, never by a filled colour block. */
+/** A short list of mutually exclusive choices, as pills. The chosen one is
+ *  filled in the text colour — dark on light, light on dark. */
 export function ChipGroup<T extends string>({ options, value, onChange }: {
   options: readonly { id: T; label: string }[] | readonly T[]
   value: T
@@ -418,10 +536,11 @@ export function ChipGroup<T extends string>({ options, value, onChange }: {
         return (
           <button key={o.id} className="oc-action" onClick={() => onChange(o.id)} aria-pressed={on}
             style={{
-              background: on ? t.tint : 'none',
-              border: `0.5px solid ${on ? t.text2 : t.border2}`,
-              borderRadius: 6, padding: '8px 13px', fontSize: 13,
-              fontWeight: on ? 500 : 400, color: on ? t.text : t.text2, cursor: 'pointer',
+              background: on ? t.text : t.card,
+              border: `1px solid ${on ? t.text : t.border}`,
+              borderRadius: 999, padding: '9px 17px', fontSize: 14,
+              fontWeight: on ? 600 : 500, color: on ? t.bg : t.text, cursor: 'pointer',
+              boxShadow: on ? 'none' : 'var(--oc-shadow)',
             }}>
             {o.label}
           </button>
@@ -438,9 +557,10 @@ export function Note({ children, tone = 'plain' }: { children: ReactNode; tone?:
   const { t } = useTheme()
   return (
     <div style={{
-      background: t.tint, borderRadius: 6, padding: '11px 13px',
-      fontSize: 13, fontWeight: 400, lineHeight: 1.5,
+      background: t.tint, borderRadius: 14, padding: '12px 15px',
+      fontSize: 13.5, fontWeight: 400, lineHeight: 1.5,
       color: tone === 'warn' ? t.warn : t.text2,
+      border: tone === 'warn' ? `1px solid ${t.border}` : 'none',
     }}>
       {children}
     </div>

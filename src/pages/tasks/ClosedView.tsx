@@ -100,12 +100,20 @@ export default function ClosedView({ range, periodLabel, inScope, onOpen, approv
         <EmptyState title={W.none}
           body={totals.waiting ? `${totals.waiting} done and waiting to be closed.` : W.noneBody} />
       ) : (
-        <div className="oc-scroll-x">
+        // A fixed height, the same as the board's, so a long month scrolls inside
+        // the box rather than pushing the page; the headings stay pinned on top.
+        <div data-testid="closed-scroll" style={{
+          height: 'clamp(360px, calc(var(--oc-screen, 100vh) - 260px), 760px)',
+          overflow: 'auto', WebkitOverflowScrolling: 'touch',
+          background: t.card, borderRadius: 18, boxShadow: t.shadow,
+          border: `1px solid ${t.cardBorder}`, padding: '0 16px',
+        }}>
           <table data-testid="closed-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14, minWidth: 820 }}>
             <thead>
               <tr style={{ color: t.text3, fontSize: 12, textAlign: 'left' }}>
                 {['Person', 'Task', 'Planned', 'Done', '', W.by, 'Source', 'Reopened'].map((h, i) => (
-                  <th key={i} style={{ fontWeight: 400, padding: '8px 10px 8px 0', borderBottom: `0.5px solid ${t.border}` }}>{h}</th>
+                  <th key={i} style={{ fontWeight: 400, padding: '12px 10px 8px 0', borderBottom: `0.5px solid ${t.border}`,
+                                       position: 'sticky', top: 0, background: t.card, zIndex: 1 }}>{h}</th>
                 ))}
               </tr>
             </thead>

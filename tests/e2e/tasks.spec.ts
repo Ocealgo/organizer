@@ -34,7 +34,32 @@ test('Field staff have no tasks', async ({ page, loginAs }) => {
   await expect(page.getByText(/Today's tasks/)).toHaveCount(0)
 })
 
+test('before Start day an Office worker can read their tasks but not change them', async ({ page, loginAs }) => {
+  const id = await task('staff', 'staff', dayFromToday(0), 'Price sheet')
+  await loginAs('staff')
+  const today = page.getByTestId('today-tasks')
+  await expect(page.getByTestId('task-gate')).toContainText('Start your day first')
+  await expect(today.getByRole('button', { name: 'Add a task' })).toBeDisabled()
+  await expect(today.getByRole('button', { name: 'Mark "Price sheet" done' })).toBeDisabled()
+
+  // The task opens, to read; nothing on it moves, and there is no commenting.
+  await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Price sheet/ }).click()
+  await expect(page.getByTestId('task-detail').getByTestId('task-gate')).toBeVisible()
+  const move = page.getByTestId('move-to')
+  await expect(move.getByRole('button', { name: 'In progress', exact: true })).toBeDisabled()
+  await expect(move.getByRole('button', { name: 'Done', exact: true })).toBeDisabled()
+  await expect(page.getByPlaceholder('Write a comment')).toBeDisabled()
+  await page.goto('/')
+
+  // Once the day is started it all opens up.
+  await page.getByTestId('office-day').getByRole('button', { name: 'Start day' }).click()
+  await expect(page.getByTestId('task-gate')).toHaveCount(0)
+  await expect(today.getByRole('button', { name: 'Add a task' })).toBeEnabled()
+  await expect(today.getByRole('button', { name: 'Mark "Price sheet" done' })).toBeEnabled()
+})
+
 test('an Office worker adds a task for today and ticks it off', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // tasks are added and ticked Done only in a started day
   await loginAs('staff')
   const today = page.getByTestId('today-tasks')
   await today.getByRole('button', { name: 'Add a task' }).click()
@@ -42,10 +67,12 @@ test('an Office worker adds a task for today and ticks it off', async ({ page, l
   await page.getByRole('button', { name: 'Add task' }).click()
   await expect(today).toContainText("Today's tasks · 1")
   await today.getByRole('button', { name: 'Mark "Write the newsletter" done' }).click()
+  await page.getByRole('button', { name: 'Mark done', exact: true }).click()
   await expect(today).toContainText('all done')
 })
 
 test('the work screen shows only today; All my tasks shows all open work whatever its day, and the last fortnight\'s finished work', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await task('staff', 'staff', dayFromToday(0), 'Due today')
   await task('staff', 'staff', dayFromToday(7), 'Due next week')
   await task('staff', 'staff', dayFromToday(40), 'Due later on')
@@ -81,6 +108,7 @@ test('the work screen shows only today; All my tasks shows all open work whateve
 })
 
 test('a manager gives their reportee a task, and it lands on their day', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   await loginAs('manager')
   await openDashboardTasks(page)
@@ -100,6 +128,7 @@ test('a manager gives their reportee a task, and it lands on their day', async (
 })
 
 test('the person a task is for moves it, whoever set it, and whoever set it hears about In review', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Brochure redesign')
   await loginAs('staff')
@@ -145,6 +174,7 @@ test('another manager sees none of it, and cannot pick that reportee', async ({ 
 })
 
 test('only whoever set it edits it; the person it is for moves it and adds links', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Diwali carousel')
   await loginAs('staff')
@@ -176,11 +206,13 @@ test('only whoever set it edits it; the person it is for moves it and adds links
 // already counts as finished, so nothing waits on the manager.
 
 test('a manager closes their reportee\'s Done work from To close, and they are told', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // tasks are added and ticked Done only in a started day
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Press release')
   await loginAs('staff')
   const today = page.getByTestId('today-tasks')
   await today.getByRole('button', { name: 'Mark "Press release" done' }).click()
+  await page.getByRole('button', { name: 'Mark done', exact: true }).click()
   await expect(today).toContainText('all done')
   // She cannot close her own work.
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Press release/ }).click()
@@ -206,6 +238,7 @@ test('a manager closes their reportee\'s Done work from To close, and they are t
 })
 
 test('a closer reopens work with a note; the note is required, counted, and reaches the worker', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   const id = await finishedTask('staff', 'manager', dayFromToday(0), 'Instagram carousel', { closedBy: 'manager' })
   await loginAs('manager')
@@ -289,7 +322,6 @@ test('Monitor office staff shows closing totals per person', async ({ page, logi
   await finishedTask('staff', 'staff', dayFromToday(0), 'Closed one', { closedBy: 'manager', reopens: 2 })
   await finishedTask('staff', 'staff', dayFromToday(0), 'Waiting one')
   await loginAs('manager')
-  await page.getByRole('button', { name: /^Reports/ }).first().click()
   await page.getByRole('button', { name: /^Monitor office/ }).click()
   const row = page.getByTestId('office-row-e2e_staff')
   await expect(row.getByTestId('office-closed')).toHaveText('1')
@@ -324,6 +356,7 @@ test('a manager ticks board columns off, at least one stays, and the choice is r
 })
 
 test('office staff see every column with no chooser, Closed by that name, and an Overview', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   await finishedTask('staff', 'staff', dayFromToday(0), 'Closed story', { closedBy: 'manager', doneDaysLate: 0 })
   await loginAs('staff')
@@ -346,6 +379,7 @@ test('office staff see every column with no chooser, Closed by that name, and an
 })
 
 test('a task can have a target date; it shows on the day and overdue counts from it', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   // Started two days ago with a target of yesterday: overdue since yesterday.
   await task('staff', 'manager', dayFromToday(-2), 'Late brochure', { targetDate: dayFromToday(-1) })
@@ -389,6 +423,7 @@ test('an admin picks Mine, My team or Everyone; a manager only Mine or My team',
 // ── Unfinished work stays in view ───────────────────────────────────────────
 
 test('unfinished work from earlier days stays on the work screen until it is done', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // tasks are added and ticked Done only in a started day
   const old = await task('staff', 'staff', dayFromToday(-3), 'Old brochure')
   await task('staff', 'staff', dayFromToday(-2), 'Long report', { targetDate: dayFromToday(3) })
   await task('staff', 'staff', dayFromToday(-4), 'Finished flyer', { status: 'done', completedAt: Date.now() })
@@ -403,6 +438,8 @@ test('unfinished work from earlier days stays on the work screen until it is don
   await expect(earlier).not.toContainText('Finished flyer')
 
   await earlier.getByRole('button', { name: 'Mark "Old brochure" done' }).click()
+
+  await page.getByRole('button', { name: 'Mark done', exact: true }).click()
   await expect(earlier).toContainText('Still open from earlier · 1')
   await expect(earlier).not.toContainText('Old brochure')
 })
@@ -439,6 +476,7 @@ test('a manager picks one person, and Overdue finds their work from last month',
 })
 
 test('the calendar puts work on its due day and marks what is overdue', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   const lateDay = dayFromToday(-2)
   await task('staff', 'staff', lateDay, 'Late flyer')
   await task('staff', 'staff', dayFromToday(0), 'Done slide', { status: 'done', completedAt: Date.now() })
@@ -498,6 +536,7 @@ test('a rep has no My tasks row', async ({ page, loginAs }) => {
 })
 
 test('List hides closed work until Show closed is ticked', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await finishedTask('staff', 'staff', dayFromToday(0), 'Signed-off brief', { closedBy: 'manager' })
   await task('staff', 'staff', dayFromToday(0), 'Still to write')
   await loginAs('staff')
@@ -513,6 +552,7 @@ test('List hides closed work until Show closed is ticked', async ({ page, loginA
 })
 
 test('the board is the default; a card drags to a column it may go to, and a forbidden column says why', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'staff', dayFromToday(0), 'Drag me along')
   const doneId = await finishedTask('staff', 'staff', dayFromToday(0), 'Finished piece')
@@ -547,6 +587,7 @@ test('the board is the default; a card drags to a column it may go to, and a for
 // ── Checklists, estimates, templates, repeating, mentions ───────────────────
 
 test('a task carries a checklist and an estimate; ticking shows progress, Done asks while steps are open', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // tasks are added and ticked Done only in a started day
   await loginAs('staff')
   await openAllTasks(page)
   await page.getByRole('button', { name: 'New task' }).click()
@@ -579,6 +620,7 @@ test('a task carries a checklist and an estimate; ticking shows progress, Done a
 })
 
 test('a task saved as a template starts the next one', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // tasks are added and ticked Done only in a started day
   await loginAs('staff')
   await openAllTasks(page)
   await page.getByRole('button', { name: 'New task' }).click()
@@ -600,6 +642,7 @@ test('a task saved as a template starts the next one', async ({ page, loginAs })
 })
 
 test('a repeating task makes today\'s task at once when today is one of its days, and can be stopped', async ({ page, loginAs }) => {
+  await openDay('staff', todayLocal())  // tasks are added and ticked Done only in a started day
   await loginAs('staff')
   await openAllTasks(page)
   await page.getByRole('button', { name: 'New task' }).click()
@@ -624,6 +667,7 @@ test('a repeating task makes today\'s task at once when today is one of its days
 })
 
 test('naming someone on the task with @ tells them they were mentioned', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'staff', dayFromToday(0), 'Festival poster')
   await loginAs('staff')
@@ -690,8 +734,9 @@ test('My activity fills in from the manager\'s own task actions that day, with a
 test('office staff see the day\'s task actions when ending the day', async ({ page, loginAs }) => {
   const id = await task('staff', 'staff', dayFromToday(0), 'Brochure layout')
   await loginAs('staff')
-  await page.getByTestId('today-tasks').getByRole('button', { name: 'Mark "Brochure layout" done' }).click()
   await page.getByTestId('office-day').getByRole('button', { name: 'Start day' }).click()
+  await page.getByTestId('today-tasks').getByRole('button', { name: 'Mark "Brochure layout" done' }).click()
+  await page.getByRole('button', { name: 'Mark done', exact: true }).click()
   await page.getByTestId('office-day').getByRole('button', { name: 'End day' }).click()
   await expect(page.getByTestId('end-day-actions').getByTestId('day-line-status_done')).toContainText('Brochure layout')
   expect(id).toBeTruthy()
@@ -726,6 +771,7 @@ test('two tasks with the same name are told apart by their code, and either can 
 })
 
 test('a follow-up from a meeting goes to an office worker, who never sees the meeting', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   await loginAs('manager')
   await page.getByRole('button', { name: 'Your day' }).click()
@@ -750,6 +796,7 @@ test('a follow-up from a meeting goes to an office worker, who never sees the me
 })
 
 test('whoever set a task deletes it after confirming, and the person it was for is told', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   await task('staff', 'manager', dayFromToday(0), 'Throwaway brief')
   await loginAs('manager')
@@ -770,7 +817,7 @@ test('whoever set a task deletes it after confirming, and the person it was for 
   await expect(page.getByText('Throwaway brief')).toHaveCount(0)
 
   const staff = await asAlso('staff')
-  await staff.getByText(/Notifications/).first().click()
+  await staff.getByRole('button', { name: /^Notifications/ }).click()
   await expect(staff.getByText(/deleted the task “Throwaway brief”/)).toBeVisible()
 })
 

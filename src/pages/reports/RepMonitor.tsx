@@ -715,7 +715,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader
         eyebrow="Reports"
-        title="Monitor reps"
+        title="Monitor field reps"
         subtitle={tab === 'eod'
           ? 'The end of each day, one card per person — what they covered and whether it met the target.'
           : tab === 'field'
@@ -733,13 +733,13 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
       />
 
       {tab === 'field' && (
-        <div style={{ maxWidth: 900 }}>
+        <div>
           <FieldReport embedded onBack={onBack} initialWho={initialWho} />
         </div>
       )}
 
       {tab !== 'field' && (
-      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 860 }}>
+      <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {readError && <Note tone="warn">{readError}</Note>}
 
         {tab === 'eod' && (<>
@@ -863,7 +863,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
                     background: t.card,
                     border: `0.5px solid ${missed ? t.border2 : t.border}`,
                     borderLeft: `2px solid ${met ? t.good : missed ? t.warn : t.border}`,
-                    borderRadius: 6, padding: '14px 16px',
+                    borderRadius: 12, padding: '14px 16px',
                   }}>
                     {/* Who and when, across the top. They are identity rather
                         than figures, so they head the card instead of taking a
@@ -1104,7 +1104,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
         </div>
 
         {/* ── THE GRAPH ─────────────────────────────────────────────────── */}
-        <div style={{ border: `0.5px solid ${t.border}`, borderRadius: 6, padding: '16px 18px' }}>
+        <div style={{ border: `0.5px solid ${t.border}`, borderRadius: 12, padding: '16px 18px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
             <div style={{ flex: 1, minWidth: 180 }}>
               <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>
@@ -1154,7 +1154,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
         {/* ── THE TABLE: the same reps, in the graph's order ────────────── */}
         {report.length > 0 && (
           <>
-          <div className="oc-scroll-x oc-stack-wrap" style={{ border: `0.5px solid ${t.border}`, borderRadius: 6 }}>
+          <div className="oc-scroll-x oc-stack-wrap" style={{ border: `0.5px solid ${t.border}`, borderRadius: 12 }}>
             <table className="oc-stack" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 820 }}>
               <thead>
                 <tr>

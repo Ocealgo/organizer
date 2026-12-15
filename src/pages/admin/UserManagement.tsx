@@ -405,7 +405,7 @@ export default function UserManagement({ onBack }: Props) {
           on this screen where a person is currently unable to work. */}
       {shownRequests.length > 0 && (
         <div style={{ padding: '16px 20px 0' }}>
-          <div style={{ background: t.tint, borderRadius: 6, padding: '13px 15px' }}>
+          <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '13px 15px' }}>
             <div style={{ fontSize: 14, fontWeight: 500, color: t.warn }}>
               {shownRequests.length === 1
                 ? 'Somebody cannot sign in'
@@ -429,7 +429,7 @@ export default function UserManagement({ onBack }: Props) {
 
       {viewerIsAdmin && onOldRoles.length > 0 && (
         <div style={{ padding: '16px 20px 0' }} data-testid="old-roles">
-          <div style={{ background: t.tint, borderRadius: 6, padding: '13px 15px' }}>
+          <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '13px 15px' }}>
             <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>
               {onOldRoles.length} {onOldRoles.length === 1 ? 'person is' : 'people are'} on an old role
             </div>
@@ -674,7 +674,7 @@ function PermissionEditor({ user, onChange, onApplyNewDefaults }: {
 
       {missingDefaults.length > 0 && (
         <div style={{
-          marginTop: 10, background: t.tint, borderRadius: 6, padding: '11px 13px',
+          marginTop: 10, background: t.bg3, borderRadius: 14, padding: '11px 13px',
           fontSize: 13, color: t.text2, lineHeight: 1.55,
         }}>
           <strong style={{ color: t.text, fontWeight: 500 }}>
@@ -686,7 +686,7 @@ function PermissionEditor({ user, onChange, onApplyNewDefaults }: {
           <div style={{ marginTop: 9 }}>
             <button className="oc-action" onClick={() => onApplyNewDefaults(user.uid, perms, missingDefaults)}
               style={{
-                background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 6,
+                background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 12,
                 padding: '8px 13px', fontSize: 13, color: t.text, cursor: 'pointer', minHeight: 44,
               }}>
               Grant {missingDefaults.length > 1 ? 'them' : 'it'}

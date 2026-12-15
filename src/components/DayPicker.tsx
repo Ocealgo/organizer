@@ -63,7 +63,7 @@ export default function DayPicker({ value, onChange, ariaLabel, min, max }: Prop
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
   }
   const nav: React.CSSProperties = {
-    background: 'none', border: `0.5px solid ${t.border}`, borderRadius: 6, color: t.text,
+    background: 'none', border: `0.5px solid ${t.border}`, borderRadius: 12, color: t.text,
     width: 32, height: 32, cursor: 'pointer', fontSize: 16, lineHeight: 1,
   }
 
@@ -78,7 +78,7 @@ export default function DayPicker({ value, onChange, ariaLabel, min, max }: Prop
         onTouchStart={e => { e.preventDefault(); setOpen(o => !o) }}
         style={{
           width: '100%', background: 'transparent', border: `0.5px solid ${off ? t.off : t.border2}`,
-          borderRadius: 6, padding: '12px 13px', fontSize: 16, minHeight: 44, boxSizing: 'border-box',
+          borderRadius: 12, padding: '12px 13px', fontSize: 16, minHeight: 44, boxSizing: 'border-box',
           color: off ? t.off : value ? t.text : t.text3, outline: 'none', cursor: 'pointer',
           colorScheme: theme === 'dark' ? 'dark' : 'light',
         }} />
@@ -90,7 +90,7 @@ export default function DayPicker({ value, onChange, ariaLabel, min, max }: Prop
         <div role="dialog" aria-label="Choose a day" style={{
           position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 50,
           width: 'min(320px, calc(100vw - 32px))', boxSizing: 'border-box',
-          background: t.bg2, border: `0.5px solid ${t.border2}`, borderRadius: 8,
+          background: t.bg2, border: `0.5px solid ${t.border2}`, borderRadius: 14,
           padding: 12, boxShadow: '0 8px 24px rgba(0,0,0,.25)',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -119,7 +119,7 @@ export default function DayPicker({ value, onChange, ariaLabel, min, max }: Prop
                   disabled={!!blocked}
                   onClick={() => { onChange(d); setOpen(false) }}
                   style={{
-                    height: 36, border: 'none', borderRadius: 6, cursor: blocked ? 'default' : 'pointer',
+                    height: 36, border: 'none', borderRadius: 12, cursor: blocked ? 'default' : 'pointer',
                     fontSize: 13, fontVariantNumeric: 'tabular-nums', opacity: blocked ? 0.35 : 1,
                     background: chosen ? `${t.mark}40` : 'transparent',
                     color: red ? t.off : t.text, fontWeight: chosen || d === today ? 600 : 400,

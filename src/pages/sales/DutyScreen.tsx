@@ -468,7 +468,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
                     display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
         <div style={{ textAlign: 'center', maxWidth: 420 }}>
           <div aria-hidden style={{ width: 72, height: 72, borderRadius: '50%', margin: '0 auto 18px',
-                        background: t.good, color: '#fff', fontSize: 38, lineHeight: '72px' }}>✓</div>
+                        background: t.good, color: t.bg, fontSize: 38, lineHeight: '72px' }}>✓</div>
           <div style={{ fontSize: 26, fontWeight: 600, color: t.text }}>Done for the day</div>
           <div style={{ fontSize: 15, color: t.text2, marginTop: 8, lineHeight: 1.6 }}>
             Your day ended at {new Date(done.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
@@ -581,7 +581,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
                   style={{
                     background: 'none',
                     border: `0.5px solid ${odoStatus === s ? t.text2 : t.border}`,
-                    borderRadius: 6, padding: '11px 14px', textAlign: 'left',
+                    borderRadius: 12, padding: '11px 14px', textAlign: 'left',
                     fontSize: 14, fontWeight: 400,
                     color: odoStatus === s ? t.text : t.text3, cursor: 'pointer',
                   }}>
@@ -632,7 +632,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
               {photoUrl ? (
                 <div>
                   <img src={photoUrl} alt="Odometer"
-                    style={{ width: '100%', maxWidth: 300, borderRadius: 6, display: 'block', border: `0.5px solid ${t.border}` }} />
+                    style={{ width: '100%', maxWidth: 300, borderRadius: 12, display: 'block', border: `0.5px solid ${t.border}` }} />
                   <div style={{ marginTop: 10 }}><GhostButton onClick={takePhoto}>Retake</GhostButton></div>
                 </div>
               ) : (

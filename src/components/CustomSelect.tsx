@@ -131,7 +131,7 @@ export default function CustomSelect({
         style={{
           width: '100%', background: 'transparent',
           border: `0.5px solid ${error ? t.warn : open ? t.text2 : t.border2}`,
-          borderRadius: 6, padding: '12px 13px', fontSize: 16, minHeight: 44, fontWeight: 400,
+          borderRadius: 12, padding: '12px 13px', fontSize: 16, minHeight: 44, fontWeight: 400,
           color: hasValue ? t.text : t.text3, cursor: "pointer",
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
           boxSizing: 'border-box',
@@ -149,7 +149,7 @@ export default function CustomSelect({
         <div style={{
           position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 1000,
           background: t.bg2, border: `0.5px solid ${t.border2}`,
-          borderRadius: 6, overflow: 'hidden',
+          borderRadius: 12, overflow: 'hidden',
         }}>
           {searchable && (
             <div style={{ padding: 10, borderBottom: `0.5px solid ${t.border}` }}>
@@ -162,7 +162,7 @@ export default function CustomSelect({
                 style={{
                   width: '100%', background: 'transparent',
                   border: `0.5px solid ${t.border}`,
-                  borderRadius: 6, padding: '11px',
+                  borderRadius: 12, padding: '11px',
                   // A real text input, so the 16px iOS rule applies here too —
                   // and a dropdown that zooms the page as you start typing is
                   // the worst place for it to happen.

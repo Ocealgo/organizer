@@ -118,7 +118,7 @@ export function dayOf(
 }
 
 /**
- * A day in a few words, for a manager scanning the team — Monitor reps' lists
+ * A day in a few words, for a manager scanning the team — Monitor field reps' lists
  * and cards. An absence under appeal says so: it needs a decision, not a
  * verdict.
  */

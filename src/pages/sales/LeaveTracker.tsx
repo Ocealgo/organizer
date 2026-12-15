@@ -503,10 +503,10 @@ export default function LeaveTracker({ onBack }: Props) {
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <button className="oc-action" aria-label="Previous month" onClick={() => stepMonth(-1)}
-                    style={{ background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 6, padding: '4px 10px', color: t.text, cursor: 'pointer' }}>‹</button>
+                    style={{ background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 12, padding: '4px 10px', color: t.text, cursor: 'pointer' }}>‹</button>
                   <span style={{ fontSize: 15, fontWeight: 500, color: t.text, minWidth: 140 }}>{monthName}</span>
                   <button className="oc-action" aria-label="Next month" onClick={() => stepMonth(1)}
-                    style={{ background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 6, padding: '4px 10px', color: t.text, cursor: 'pointer' }}>›</button>
+                    style={{ background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 12, padding: '4px 10px', color: t.text, cursor: 'pointer' }}>›</button>
                 </div>
                 <HolidayNote from={leaveMonth + '-01'} to={monthEnd} />
               </div>
@@ -587,7 +587,7 @@ export default function LeaveTracker({ onBack }: Props) {
             </Section>
             )}
 
-            <div data-testid="records-card" style={{ border: `0.5px solid ${t.border2}`, borderRadius: 8, padding: 16,
+            <div data-testid="records-card" style={{ border: `0.5px solid ${t.border2}`, borderRadius: 14, padding: 16,
                                                      background: t.bg2, display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <div>
@@ -612,7 +612,7 @@ export default function LeaveTracker({ onBack }: Props) {
               {reportPeople.length > 0 && (
                 <div data-testid="leave-report">
                   <div style={{ marginBottom: 8 }}><Eyebrow>Leave report · {periodWords}</Eyebrow></div>
-                  <div className="oc-scroll-x" style={{ border: `0.5px solid ${t.border}`, borderRadius: 6,
+                  <div className="oc-scroll-x" style={{ border: `0.5px solid ${t.border}`, borderRadius: 12,
                                                         ...(reportRows.length > 10 ? { maxHeight: 460, overflowY: 'auto' } : {}) }}>
                     <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, minWidth: 560 }}>
                       <thead>

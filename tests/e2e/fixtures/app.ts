@@ -14,7 +14,12 @@ export interface AppFixtures {
   /** Reset and reseed before each test; see the fixture. */
   world: void
   /** Sign in as one of the seeded accounts and wait for the app to settle. */
-  loginAs: (who: UserKey) => Promise<void>
+  /**
+   * Sign in. A sales manager lands on Your day; the suite was written from Your
+   * team, so that is pressed for them unless `keepLanding` asks to see the
+   * landing itself.
+   */
+  loginAs: (who: UserKey, opts?: { keepLanding?: boolean }) => Promise<void>
   /**
    * A second person, in their own browser context.
    *
@@ -86,7 +91,7 @@ export const test = base.extend<AppFixtures>({
   },
 
   loginAs: async ({ page }, use) => {
-    await use(async (who: UserKey) => {
+    await use(async (who: UserKey, opts?: { keepLanding?: boolean }) => {
       const u = USERS[who]
       await page.goto('/')
       // A fresh browser against the emulators can sit on "Loading Ocealgo" a
@@ -100,6 +105,8 @@ export const test = base.extend<AppFixtures>({
       // The shell only renders once the user document has resolved.
       await expect(page.getByText('Ocealgo').first()).toBeVisible()
       await expect(page.getByText('Loading Ocealgo')).toHaveCount(0)
+      if (u.role === 'sales_manager' && !opts?.keepLanding)
+        await page.getByRole('button', { name: 'Your team', exact: true }).click()
     })
   },
 
@@ -127,6 +134,8 @@ export const test = base.extend<AppFixtures>({
       await p.getByPlaceholder(/password/i).first().fill(PASSWORD)
       await p.getByRole('button', { name: /sign in/i }).click()
       await expect(p.getByText('Loading Ocealgo')).toHaveCount(0)
+      if (u.role === 'sales_manager')
+        await p.getByRole('button', { name: 'Your team', exact: true }).click()
       return p
     })
     for (const ctx of opened) await ctx.close()

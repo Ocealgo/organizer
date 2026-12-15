@@ -55,10 +55,10 @@ export default function TrendChart({
   const { t, theme } = useTheme()
   const fmt = format ?? ((n: number) => String(n))
 
-  // The accent as the app already defines it, per mode. A chart that invented
-  // its own would drift the moment the theme moved.
-  const accent = t.accent
-  const muted = '#94a3b8'
+  // The data colour as the theme defines it, per mode and colour. A chart that
+  // invented its own would drift the moment the theme moved.
+  const accent = t.mark
+  const muted = t.text3
   const hasPrevious = data.some(d => d.previous !== undefined)
   const hasProjected = data.some(d => d.projected !== undefined && d.projected !== null)
 
@@ -109,7 +109,7 @@ export default function TrendChart({
               cursor={{ stroke: t.border2, strokeWidth: 1 }}
               contentStyle={{
                 background: t.bg2, border: `0.5px solid ${t.border2}`,
-                borderRadius: 6, fontSize: 12, color: t.text, padding: '8px 10px',
+                borderRadius: 12, fontSize: 12, color: t.text, padding: '8px 10px',
               }}
               labelStyle={{ color: t.text3, marginBottom: 4 }}
               // Names, not just colours — the relief rule for the light-mode

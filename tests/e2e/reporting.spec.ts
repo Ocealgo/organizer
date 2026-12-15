@@ -81,14 +81,12 @@ test.describe('seeing the line', () => {
   test('a rep sees who they report to on their account', async ({ page, loginAs, isMobile }) => {
     await reportsTo('rep', 'manager')
     await loginAs('rep')
-    if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
     await page.locator('header').getByRole('button', { name: 'Account' }).click()
     await expect(page.getByTestId('account-reports-to')).toHaveValue('Manoj Manager')
   })
 
   test('a sales manager\'s account says they report to the admins', async ({ page, loginAs, isMobile }) => {
     await loginAs('manager')
-    if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
     await page.locator('header').getByRole('button', { name: 'Account' }).click()
     await expect(page.getByTestId('account-reports-to')).toHaveValue('Admins')
   })

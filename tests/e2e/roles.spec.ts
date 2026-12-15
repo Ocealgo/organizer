@@ -82,7 +82,6 @@ test('your own tag shows your job title; only admins see a role', async ({ page,
   await loginAs('rep')
   await expect(page.getByTestId('field-greeting')).toContainText('Ravi Rep · Field Sales Officer')
   await expect(page.getByText('Staff · Field')).toHaveCount(0)
-  if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
   await page.locator('header').getByRole('button', { name: 'Account' }).click()
   await expect(page.getByTestId('account-job-title')).toHaveValue('Field Sales Officer')
   await expect(page.getByTestId('account-role')).toHaveCount(0)
@@ -92,7 +91,6 @@ test('your own tag shows your job title; only admins see a role', async ({ page,
   await expect(priya.getByTestId('field-greeting')).toHaveText('Priya Rep')
 
   const admin = await asAlso('admin')
-  if (isMobile) await admin.getByRole('button', { name: 'Menu' }).click()
   await admin.locator('header').getByRole('button', { name: 'Account' }).click()
   await expect(admin.getByTestId('account-role')).toHaveValue('Admin')
 })

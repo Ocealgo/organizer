@@ -34,6 +34,7 @@ async function storageAs(who: keyof typeof USERS): Promise<{ app: FirebaseApp; s
 }
 
 test('a manager attaches a PDF and a picture to a new task; the worker is told and opens both', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   await loginAs('manager')
   await page.getByRole('button', { name: /^Tasks/ }).first().click()
@@ -77,6 +78,7 @@ test('a manager attaches a PDF and a picture to a new task; the worker is told a
 })
 
 test('the worker adds a file later; whoever set it is told; it can be removed by the one who added it', async ({ page, loginAs, asAlso }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Price sheet')
   await loginAs('staff')
@@ -103,6 +105,7 @@ test('the worker adds a file later; whoever set it is told; it can be removed by
 })
 
 test('Storage itself: only people on the task read a file; no oversized or unlisted files; no removing what is not yours', async ({ loginAs }) => {
+  await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Secret brief')
   await loginAs('staff') // the world is seeded; the screen is not needed here

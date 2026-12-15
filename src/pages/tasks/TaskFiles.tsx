@@ -71,9 +71,9 @@ export default function TaskFiles({ task }: { task: Task }) {
             f.url
               ? <a href={f.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${f.name}`} style={{ flexShrink: 0 }}>
                   <img src={f.url} alt="" loading="lazy"
-                    style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, display: 'block', background: t.bg2 }} />
+                    style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 12, display: 'block', background: t.bg2 }} />
                 </a>
-              : <span style={{ width: 44, height: 44, borderRadius: 6, background: t.bg2, flexShrink: 0 }} />
+              : <span style={{ width: 44, height: 44, borderRadius: 12, background: t.bg2, flexShrink: 0 }} />
           )}
           <span style={{ minWidth: 0, flex: 1 }}>
             {f.url
@@ -107,7 +107,7 @@ export default function TaskFiles({ task }: { task: Task }) {
         </div>
         {staged.length > 0 && (
           <div data-testid="task-files-staged" style={{ display: 'flex', flexDirection: 'column', gap: 8,
-            border: `0.5px solid ${t.border2}`, borderRadius: 8, padding: '10px 12px' }}>
+            border: `0.5px solid ${t.border2}`, borderRadius: 14, padding: '10px 12px' }}>
             <span style={{ fontSize: 12, color: t.text3 }}>Ready to add · {staged.length}</span>
             {staged.map((f, i) => (
               <div key={`${f.name}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>

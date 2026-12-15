@@ -6,13 +6,12 @@ import { testDate } from './fixtures/clock'
 /**
  * Monitor managers: what the managers did, read back by an admin.
  *
- * Its own row in Reports rather than a tab of Monitor reps — other people, an
+ * Its own row in Reports rather than a tab of Monitor field reps — other people, an
  * admin's question about them, and entries only an admin may read. So the row
  * is there for an admin and absent for a manager, and the PDF carries what the
  * screen shows.
  */
 async function openManagers(page: any) {
-  await page.getByRole('button', { name: /^Reports/ }).first().click()
   await page.getByRole('button', { name: /^Monitor managers/ }).click()
   await expect(page.getByRole('heading', { name: 'Monitor managers' })).toBeVisible()
 }
@@ -37,8 +36,7 @@ test('an admin reads it in Reports, and it is no longer a dashboard tile', async
 
 test('a sales manager does not see the row', async ({ page, loginAs }) => {
   await loginAs('manager')
-  await page.getByRole('button', { name: /^Reports/ }).first().click()
-  await expect(page.getByRole('button', { name: /^Monitor reps/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Monitor field reps/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /^Monitor managers/ })).toHaveCount(0)
 })
 
@@ -64,7 +62,7 @@ test('downloads as a PDF of the entries shown', async ({ page, loginAs }) => {
   expect(text).toContain('(240 min)')
 })
 
-/** The same "When" as Monitor reps: a day, a week, a month or a range, and the list follows it. */
+/** The same "When" as Monitor field reps: a day, a week, a month or a range, and the list follows it. */
 test('the When filter narrows the entries to the window picked', async ({ page, loginAs }) => {
   const d = testDate(); d.setDate(d.getDate() - 10)
   const earlier = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

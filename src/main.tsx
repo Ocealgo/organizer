@@ -3,6 +3,9 @@ import './sandbox/dayShift'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
+// Self-hosted, so the installed app has its type offline: Inter for reading,
+// Space Grotesk for headings and big numbers.
+import './fonts.css'
 // Imported for its side effect, and imported here rather than in a component:
 // Chrome fires `beforeinstallprompt` once and early, so the listener has to be
 // registered before React renders or the offer is missed for good.

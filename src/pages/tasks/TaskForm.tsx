@@ -401,7 +401,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
                       const next = on ? base.filter(x => x !== d) : [...base, d]
                       setWeekdays(next.length ? next : base)
                     }}
-                    style={{ minWidth: 44, padding: '8px 10px', borderRadius: 6, fontSize: 13, cursor: 'pointer',
+                    style={{ minWidth: 44, padding: '8px 10px', borderRadius: 12, fontSize: 13, cursor: 'pointer',
                       background: on ? t.tint : 'none', border: `0.5px solid ${on ? t.text2 : t.border2}`,
                       color: on ? t.text : t.text2, fontWeight: on ? 500 : 400 }}>
                     {WEEKDAYS_SHORT[d]}

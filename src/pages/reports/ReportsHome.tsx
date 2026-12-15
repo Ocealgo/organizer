@@ -28,14 +28,6 @@ import {
 interface Props {
   onBack: () => void
   onOpenSales: () => void
-  onOpenOpportunities: () => void
-  onOpenMonitor: () => void
-  /** Office staff's tasks and monthly plans. */
-  onOpenOfficeMonitor?: () => void
-  /** Charts of office work over a period. */
-  onOpenOfficeReport?: () => void
-  /** Admins only; absent for everyone else, and the row with it. */
-  onOpenManagers?: () => void
   /** The calls funnel and call targets. */
   onOpenCalls?: () => void
 }
@@ -78,7 +70,7 @@ const EMPTY: Totals = { visits: 0, outlets: 0, orderValue: 0, collected: 0 }
  * rather than how long anybody stood in a doorway.
  */
 export default function ReportsHome({
-  onBack, onOpenSales, onOpenOpportunities, onOpenMonitor, onOpenOfficeMonitor, onOpenOfficeReport, onOpenManagers, onOpenCalls,
+  onBack, onOpenSales, onOpenCalls,
 }: Props) {
   const { t } = useTheme()
 
@@ -550,7 +542,7 @@ export default function ReportsHome({
 
                 {/* Each rep, the same five figures — the chart says how the team
                     is doing, this says who is carrying it. */}
-                <div className="oc-scroll-x oc-stack-wrap" style={{ marginTop: 18, border: `0.5px solid ${t.border}`, borderRadius: 6 }}>
+                <div className="oc-scroll-x oc-stack-wrap" style={{ marginTop: 18, border: `0.5px solid ${t.border}`, borderRadius: 12 }}>
                   <table className="oc-stack" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 560 }}>
                     <thead>
                       <tr>
@@ -648,7 +640,7 @@ export default function ReportsHome({
               // a small card, so no figure is cut off at the edge.
               <>
               <div data-testid="coverage-scroll" className="oc-scroll-x oc-stack-wrap" style={{
-                border: `0.5px solid ${t.border}`, borderRadius: 6,
+                border: `0.5px solid ${t.border}`, borderRadius: 12,
               }}>
                 <table className="oc-stack" style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, minWidth: 520 }}>
                   <thead>
@@ -807,7 +799,7 @@ export default function ReportsHome({
                 )
               })()}
             </div>
-            <div className="oc-scroll-x oc-stack-wrap" style={{ border: `0.5px solid ${t.border}`, borderRadius: 6 }}>
+            <div className="oc-scroll-x oc-stack-wrap" style={{ border: `0.5px solid ${t.border}`, borderRadius: 12 }}>
               <table className="oc-stack" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 440 }}>
                 <thead>
                   <tr>
@@ -850,34 +842,12 @@ export default function ReportsHome({
         </FilterBox>
         </>)}
 
-        {/* The two screens that already answer everything else */}
+        {/* Only the reports with no other door. Monitor field reps, Monitor office staff,
+            Monitor managers, Office work report and Worth going back to are all on
+            the dashboard already, and a second door to each was just repetition. */}
         <div>
-          <div style={{ marginBottom: 12 }}><Eyebrow>The detail</Eyebrow></div>
+          <div style={{ marginBottom: 12 }}><Eyebrow>More reports</Eyebrow></div>
           <RowGroup>
-            <ListRow title="Worth going back to"
-              desc="Shops that stopped ordering, ran empty, or nobody has visited"
-              onClick={onOpenOpportunities} />
-            {/* Field activity lives inside this, as its first tab — one door, not two. */}
-            <ListRow title="Monitor reps"
-              desc="Field activity, the end of each day, and a report ranking the reps"
-              onClick={onOpenMonitor} />
-            {onOpenOfficeMonitor && (
-              <ListRow title="Monitor office staff"
-                desc="Attendance, tasks done, open and overdue, and each monthly plan, by day, week or month"
-                onClick={onOpenOfficeMonitor} />
-            )}
-            {onOpenOfficeReport && (
-              <ListRow title="Office work report"
-                desc="Planned against finished, on time, who did what, closing speed and blockers, with charts"
-                onClick={onOpenOfficeReport} />
-            )}
-            {/* Its own screen, not a tab of Monitor reps: other people, an admin's
-                question about them, and data only an admin may read. */}
-            {onOpenManagers && (
-              <ListRow title="Monitor managers"
-                desc="Meetings, days out with a rep, and office days — admins only"
-                onClick={onOpenManagers} />
-            )}
             <ListRow title="Sales report"
               desc="Totals per person over any range, with conversion and an Excel export"
               onClick={onOpenSales} />
@@ -914,7 +884,7 @@ function PaceTile({ value, label, sub, tone }: {
 }) {
   const { t } = useTheme()
   return (
-    <div style={{ background: t.tint, borderRadius: 6, padding: '16px 16px 14px' }}>
+    <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '16px 16px 14px' }}>
       <div style={{ fontSize: 24, fontWeight: 500, color: t.text, lineHeight: 1.1 }}>{value}</div>
       <div style={{ fontSize: 13, color: t.text, marginTop: 6 }}>{label}</div>
       <div style={{ fontSize: 12, marginTop: 3,
@@ -941,7 +911,7 @@ function Delta({ label, now, before, fmt, loading, points, note, thin }: {
   const pct = before > 0 ? Math.round((diff / before) * 100) : null
 
   return (
-    <div style={{ background: t.tint, borderRadius: 6, padding: '16px 16px 14px' }}>
+    <div style={{ background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '16px 16px 14px' }}>
       <div style={{ fontSize: 24, fontWeight: 500, color: t.text, lineHeight: 1.1 }}>
         {loading ? '—' : f(now)}
       </div>

@@ -152,7 +152,7 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
       ) : (
         // Wide by nature — a column a day — so it scrolls sideways inside its
         // box, with the names pinned on the left so a row is never lost.
-        <div style={{ overflow: 'auto', maxHeight: 520, border: `0.5px solid ${t.border}`, borderRadius: 6 }}>
+        <div style={{ overflow: 'auto', maxHeight: 520, border: `0.5px solid ${t.border}`, borderRadius: 12 }}>
           <table style={{ borderCollapse: 'separate', borderSpacing: 0, fontSize: 12 }}>
             <thead>
               <tr>
@@ -228,6 +228,6 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
 }
 
 const arrow = (t: any) => ({
-  background: 'none', border: `0.5px solid ${t.border}`, borderRadius: 6, color: t.text,
+  background: 'none', border: `0.5px solid ${t.border}`, borderRadius: 12, color: t.text,
   width: 32, height: 32, cursor: 'pointer', fontSize: 16, lineHeight: 1,
 })

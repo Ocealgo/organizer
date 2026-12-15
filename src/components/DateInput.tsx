@@ -36,7 +36,7 @@ export default function DateInput({
     width: '100%',
     background: 'transparent',
     border: `0.5px solid ${t.border2}`,
-    borderRadius: 6,
+    borderRadius: 12,
     padding: '12px 13px',
     // Matches inputStyle, and for the same reason: under 16px, focusing this
     // makes Safari on iOS zoom the whole page. A date field is one of the most

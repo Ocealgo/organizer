@@ -641,7 +641,7 @@ export default function AllocationManager({
 
   // A party's product balances, as a quiet tinted block.
   const StockBlock = ({ entries }: { entries: { id: string; name: string; qty: number }[] }) => (
-    <div style={{ background: t.tint, borderRadius: 6, padding: '11px 13px', marginTop: 12 }}>
+    <div style={{ background: t.bg3, borderRadius: 14, padding: '11px 13px', marginTop: 12 }}>
       <div style={{ fontSize: 11, letterSpacing: '0.09em', textTransform: 'uppercase', color: t.text3, marginBottom: 7 }}>
         In stock
       </div>
@@ -961,14 +961,14 @@ export default function AllocationManager({
               {canDispatch && (dispatchable.length > 1 || pickedRows.length > 0) && (
                 <div style={{
                   display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12,
-                  background: t.tint, borderRadius: 6, padding: '11px 13px', marginBottom: 14,
+                  background: t.card, borderRadius: 18, boxShadow: t.shadow, border: `1px solid ${t.cardBorder}`, padding: '11px 13px', marginBottom: 14,
                 }}>
                   <button className="oc-action"
                     onClick={() => setPicked(allPicked
                       ? new Set()
                       : new Set(dispatchable.map(a => a.id!)))}
                     style={{
-                      background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 6,
+                      background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 12,
                       padding: '7px 12px', fontSize: 13, color: t.text, cursor: 'pointer',
                     }}>
                     {allPicked ? 'Clear selection' : `Select all ${dispatchable.length} waiting`}
@@ -995,7 +995,7 @@ export default function AllocationManager({
                   not something anybody can act on. */}
               {bulkResults && (
                 <div style={{
-                  border: `0.5px solid ${t.border2}`, borderRadius: 6,
+                  border: `0.5px solid ${t.border2}`, borderRadius: 12,
                   padding: '13px 14px', marginBottom: 14,
                 }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
@@ -1762,7 +1762,7 @@ export default function AllocationManager({
         <div className="oc-overlay" style={{ zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.55)' }}
             onClick={() => setBulkOpen(false)} />
-          <div style={{ position: 'relative', zIndex: 1, background: t.bg2, borderRadius: 8,
+          <div style={{ position: 'relative', zIndex: 1, background: t.bg2, borderRadius: 14,
                         padding: '24px 22px', maxWidth: 420, width: '100%',
                         border: `0.5px solid ${t.border2}` }}>
             <div style={{ fontSize: 17, fontWeight: 500, color: t.text, marginBottom: 6 }}>
@@ -1802,7 +1802,7 @@ export default function AllocationManager({
         <div className="oc-overlay" style={{ zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.55)' }}
             onClick={() => setDispatchDateAlloc(null)} />
-          <div style={{ position: 'relative', zIndex: 1, background: t.bg2, borderRadius: 8,
+          <div style={{ position: 'relative', zIndex: 1, background: t.bg2, borderRadius: 14,
                         padding: '24px 22px', maxWidth: 380, width: '100%',
                         border: `0.5px solid ${t.border2}` }}>
             <div style={{ fontSize: 17, fontWeight: 500, color: t.text, marginBottom: 6 }}>

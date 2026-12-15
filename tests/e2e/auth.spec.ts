@@ -47,7 +47,6 @@ test.describe('signing in', () => {
 
   test('signing out returns to the login screen', async ({ page, loginAs, isMobile }) => {
     await loginAs('rep')
-    if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
     await page.getByRole('button', { name: /^sign out$/i }).click()
     await expect(page.getByPlaceholder('you@example.com')).toBeVisible()
   })
@@ -190,7 +189,6 @@ test.describe('a password reset by somebody else', () => {
    * an admin means actually leaving, not navigating.
    */
   async function signOut(page: import('@playwright/test').Page, isMobile: boolean) {
-    if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
     await page.getByRole('button', { name: /^sign out$/i }).click()
     await expect(page.getByPlaceholder('you@example.com')).toBeVisible()
   }
@@ -267,7 +265,6 @@ test.describe('what each role may open', () => {
     await expect(page.getByTestId('field-greeting')).toBeVisible()
     await expect(page.getByRole('button', { name: /^People/ })).toHaveCount(0)
     // Nor is it in the top bar any more, for anybody.
-    if (isMobile) await page.getByRole('button', { name: 'Menu' }).click()
     await expect(page.locator('header').getByRole('button', { name: 'Team' })).toHaveCount(0)
   })
 

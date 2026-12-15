@@ -43,7 +43,7 @@ export default function SandboxDaySwitch() {
     <>
     {/* Room at the end of the page, so the last row can scroll clear of the bar. */}
     <div aria-hidden style={{ height: 64 }} />
-    <div role="region" aria-label="Sandbox day" style={{
+    <div role="region" aria-label="Sandbox day" className="oc-sandbox-bar" style={{
       position: 'fixed', left: 12, bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', zIndex: 9999,
       display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: 'calc(100vw - 24px)',
       background: '#1f2937', color: '#f9fafb', border: '1px solid #4b5563', borderRadius: 10,

@@ -136,7 +136,7 @@ export default function OfficeReport({ onBack, onOpenPerson }: {
     <div data-testid="office-report" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       <PageHeader eyebrow="Reports" title="Office work report"
         subtitle={`${period.label}${period.range.to > today && period.range.from <= today ? ', so far' : ''} · what got done, on time or not, and what is in the way`} onBack={onBack} />
-      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 30, maxWidth: 1000 }}>
+      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 30 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <ScopePicker scopes={scopes} value={scope} onChange={setScope} testId="office-report-scope" />
           <PeriodPicker p={period} testId="office-report-period" />
