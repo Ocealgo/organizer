@@ -2484,7 +2484,7 @@ export interface TaskFile {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'comment_edited' | 'comment_deleted' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared'
   from?: string
   to?: string
   by: string; byName: string
