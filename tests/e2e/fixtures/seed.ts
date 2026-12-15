@@ -839,6 +839,11 @@ export async function creditBillPaid(bill: number, paid: number): Promise<{ allo
 }
 
 /** One document's field as stored, for checking what a screen wrote. */
+/** The super admin's task labels (Settings → Task labels), as if saved there. */
+export async function taskLabels(list: { id: string; name: string; color: string }[]): Promise<void> {
+  await getFirestore(admin()).doc('config/settings').set({ taskLabels: list }, { merge: true })
+}
+
 export async function storedField(path: string, field: string): Promise<unknown> {
   return (await getFirestore(admin()).doc(path).get()).data()?.[field]
 }

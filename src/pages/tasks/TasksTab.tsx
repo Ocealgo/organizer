@@ -14,6 +14,8 @@ import ScopePicker from '../../components/ScopePicker'
 import { useBoardColumns, BoardColumnPicker } from '../../components/BoardColumns'
 import ClosedView from './ClosedView'
 import type { Task, TaskStatus, TaskCallBack } from '../../types'
+import { useTaskLabels, labelsOf } from '../../data/taskLabels'
+import { LabelChips } from '../../components/TaskLabels'
 import { PageHeader, EmptyState, GhostButton, ChipGroup, Field, Note, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import DayPicker from '../../components/DayPicker'
@@ -88,6 +90,12 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   const [person, setPerson] = useState<string>(focusUid ?? 'all')
   const [calMonth, setCalMonth] = useState(localMonthStr())
   const [search, setSearch] = useState('')
+  const { labels: allLabels } = useTaskLabels()
+  /** The label to narrow to, or 'all'. */
+  const [labelF, setLabelF] = useState('all')
+  const shownLabel = labelF === 'all' || allLabels.some(l => l.id === labelF) ? labelF : 'all'
+  /** The search box and the label filter together. */
+  const matches = (x: Task) => matchesSearch(x, search) && (shownLabel === 'all' || !!x.labels?.includes(shownLabel))
   /**
    * Closed work is finished and signed off: it stays out of List, Board and
    * Calendar until asked for, so what is left to do is what you see. The
@@ -129,11 +137,11 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   const { tasks: openAll, loaded: openLoaded } = useOpenTasks(appUser)
   // The search box narrows every view by name or code; the Person filter's
   // counts still read everything open.
-  const openTasks = useMemo(() => openAll.filter(x => matchesSearch(x, search)), [openAll, search])
+  const openTasks = useMemo(() => openAll.filter(x => matches(x)), [openAll, search, shownLabel])
   const { tasks: recent, loaded: recentLoaded } = useRecentlyFinished(appUser, addDays(today, -RECENT_DAYS))
   const loaded = openLoaded && recentLoaded
-  const tasks = useMemo(() => [...new Map([...openTasks, ...recent.filter(x => matchesSearch(x, search))]
-    .map(x => [x.id, x] as const)).values()], [openTasks, recent, search])
+  const tasks = useMemo(() => [...new Map([...openTasks, ...recent.filter(x => matches(x))]
+    .map(x => [x.id, x] as const)).values()], [openTasks, recent, search, shownLabel])
   const series = useActiveSeries(appUser)
   const [showSeries, setShowSeries] = useState(false)
   // Requests: an admin's are the ones waiting on them; a manager's, all they asked.
@@ -194,7 +202,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   const calMonthStart = `${calMonth}-01`
   /** The calendar's tasks: the month's, plus anything open from before it, once each. */
   const calTasks = view !== 'calendar' ? [] : [...new Map(
-    [...calDayTasks, ...openTasks].filter(x => wanted(x.assigneeUid) && matchesSearch(x, search) && (showClosed || x.status !== 'closed')).map(x => [x.id, x] as const)).values()]
+    [...calDayTasks, ...openTasks].filter(x => wanted(x.assigneeUid) && matches(x) && (showClosed || x.status !== 'closed')).map(x => [x.id, x] as const)).values()]
   const overdue = (x: Task) => isOverdue(x, today)
   const periodLabel = period === 'day' ? dayLabel(day, today)
     : period === 'week' ? (week === mondayOf(today) ? 'This week' : `Week of ${dayLabel(week, today)}`)
@@ -229,6 +237,9 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
             x.reopenCount ? `reopened ${x.reopenCount}×` : '',
           ].filter(Boolean).join(' · ') || ' '}
         </span>
+        {labelsOf(x, allLabels).length > 0 && (
+          <span style={{ display: 'block', marginTop: 5 }}><LabelChips labels={labelsOf(x, allLabels)} /></span>
+        )}
       </span>
       {status && (
         <span style={{ fontSize: 13, color: x.status === 'blocked' ? t.warn : t.text2, whiteSpace: 'nowrap' }}>
@@ -425,6 +436,13 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
           <input data-testid="task-search" type="search" value={search} onChange={e => setSearch(e.target.value)}
             aria-label="Search tasks" placeholder="Search by name or #code"
             style={{ ...inputStyle(t), maxWidth: 360 }} />
+        )}
+
+        {view !== 'closed' && allLabels.length > 0 && (
+          <div data-testid="label-filter">
+            <ChipGroup value={shownLabel} onChange={setLabelF}
+              options={[{ id: 'all', label: 'All labels' }, ...allLabels.map(l => ({ id: l.id, label: l.name }))]} />
+          </div>
         )}
 
         <div data-testid="task-status" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>

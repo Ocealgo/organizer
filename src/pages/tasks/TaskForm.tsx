@@ -12,6 +12,8 @@ import { useTemplates, saveTemplate, deleteTemplate } from '../../data/taskTempl
 import type { AppUser, Party, Task, TaskKind, TaskPriority, TaskRepeat } from '../../types'
 import { TASK_KIND_LABEL, MAX_MEETING_PEOPLE } from '../../types'
 import { Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, inputStyle } from '../../components/ui'
+import { useTaskLabels, MAX_LABELS } from '../../data/taskLabels'
+import { LabelPicker } from '../../components/TaskLabels'
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
 import { localDateStr } from '../../utils/date'
@@ -112,6 +114,8 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   const [assignee, setAssignee] = useState(defaultAssignee || appUser?.uid || '')
   const [checklist, setChecklist] = useState<string[]>([])
   const [estimate, setEstimate] = useState('')
+  const [labels, setLabels] = useState<string[]>([])
+  const { labels: allLabels } = useTaskLabels()
   const [repeat, setRepeat] = useState<RepeatKind>('none')
   const [weekdays, setWeekdays] = useState<number[]>([])
   const [endDate, setEndDate] = useState('')
@@ -241,7 +245,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
       const rule = repeatRule()
       if (rule) {
         const { firstTaskId } = await createSeries(appUser, who, {
-          title, notes, priority, checklist, estimateMins, repeat: rule, startDate: date,
+          title, notes, priority, checklist, estimateMins, labels, repeat: rule, startDate: date,
           endDate: endDate || undefined,
           targetOffset: targetDate ? daysBetween(date, targetDate) : undefined,
         }, localDateStr())
@@ -250,7 +254,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
       }
       const id = await createTask(appUser, who, {
         title, date, priority, notes, targetDate: targetDate || undefined, files: files.length, checklist, estimateMins,
-        followUpOf,
+        followUpOf, labels,
       })
       if (files.length) {
         // The task exists first: storage.rules checks a file against its task.
@@ -384,6 +388,11 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         </Field>
         )}
       </div>
+      {plain && allLabels.length > 0 && (
+        <Field label={`Labels (optional) · up to ${MAX_LABELS}`}>
+          <LabelPicker all={allLabels} value={labels} onChange={setLabels} />
+        </Field>
+      )}
       {plain && !followUpOf && (
       <Field label="Repeat">
         <div data-testid="task-repeat" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

@@ -1065,7 +1065,9 @@ service cloud.firestore {
     function extrasOk(d) {
       return (!('checklist' in d) || (d.checklist is list && d.checklist.size() <= 20))
         && (!('estimateMins' in d) || (d.estimateMins is int && d.estimateMins > 0 && d.estimateMins <= 6000))
-        && (!('spentMins' in d) || (d.spentMins is int && d.spentMins >= 0 && d.spentMins <= 100000));
+        && (!('spentMins' in d) || (d.spentMins is int && d.spentMins >= 0 && d.spentMins <= 100000))
+        // Labels: up to three ids from the super admin's list (config/settings.taskLabels).
+        && (!('labels' in d) || (d.labels is list && d.labels.size() <= 3));
     }
 
     // A task made by a repeating task: its id is the series and the day, so
@@ -1316,6 +1318,17 @@ service cloud.firestore {
             || mayCloseTask(resource.data.assigneeUid))
         && resource.data.status != 'closed'
         && onlyChanged(['checklist', 'updatedAt'])
+        && extrasOk(request.resource.data);
+
+      // Labels: set by the person it is for, whoever set it, and whoever
+      // closes their work (an admin too). Not once it is closed.
+      allow update: if approved()
+        && liveTask(resource.data)
+        && (resource.data.assigneeUid == request.auth.uid
+            || resource.data.reporterUid == request.auth.uid
+            || mayCloseTask(resource.data.assigneeUid))
+        && resource.data.status != 'closed'
+        && onlyChanged(['labels', 'updatedAt'])
         && extrasOk(request.resource.data);
 
       // Time put in: logged by the person it is for, only ever added to.

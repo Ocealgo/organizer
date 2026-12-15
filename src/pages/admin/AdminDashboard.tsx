@@ -1,3 +1,4 @@
+import TaskLabelsEditor from '../../components/TaskLabelsEditor';
 import { useState, useEffect, useMemo, useRef, ReactNode } from "react";
 import DateInput from "../../components/DateInput";
 import {
@@ -681,6 +682,10 @@ export default function AdminDashboard() {
             />
             {taskSharingNote && <div role="status" style={{ fontSize: 13, color: t.text3 }}>{taskSharingNote}</div>}
           </div>
+        </Section>
+
+        <Section label="Task labels">
+          <TaskLabelsEditor />
         </Section>
 
         {/* ── Missed punch-in ── */}

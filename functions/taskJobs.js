@@ -60,6 +60,7 @@ function taskFor(s, seriesId, date, now) {
     ...(s.targetOffset > 0 ? { targetDate: addDays(date, s.targetOffset) } : {}),
     ...(lines.length ? { checklist: lines.map(text => ({ id: newItemId(), text, done: false })) } : {}),
     ...(s.estimateMins > 0 ? { estimateMins: s.estimateMins } : {}),
+    ...(Array.isArray(s.labels) && s.labels.length ? { labels: s.labels.slice(0, 3) } : {}),
     seriesId,
     assigneeUid: s.assigneeUid, assigneeName: s.assigneeName,
     reporterUid: s.reporterUid, reporterName: s.reporterName,

@@ -11,6 +11,8 @@ const shortDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString
 import { PageHeader, RowGroup, ListRow, Section, GhostButton } from '../../components/ui'
 import LeaveHistory from '../sales/LeaveHistory'
 import TasksTab from '../tasks/TasksTab'
+import { useTaskLabels, labelsOf } from '../../data/taskLabels'
+import { LabelChips } from '../../components/TaskLabels'
 import { useTasks, useOpenTasks, moveTask, dueOf, overdueLabel, STATUS_LABEL, PRIORITY_LABEL } from '../../data/tasks'
 import { useTeam } from '../../data/team'
 import TaskForm from '../tasks/TaskForm'
@@ -41,6 +43,7 @@ export default function WorkView({ primary }: {
   const [adding, setAdding] = useState(false)
   // Before Start the day the tasks are for reading only.
   const { locked } = useTaskGate(appUser)
+  const { labels: allLabels } = useTaskLabels()
   const { modal, showConfirm } = useConfirm()
   const team = useTeam()
   const today = localDateStr()
@@ -182,6 +185,9 @@ export default function WorkView({ primary }: {
               x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
               x.notes ? x.notes.slice(0, 80) : ''].filter(Boolean).join(' · ') || ' '}
           </span>
+          {labelsOf(x, allLabels).length > 0 && (
+            <span style={{ display: 'block', marginTop: 5 }}><LabelChips labels={labelsOf(x, allLabels)} /></span>
+          )}
         </button>
       </div>
     )

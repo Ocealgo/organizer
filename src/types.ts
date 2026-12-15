@@ -2372,6 +2372,16 @@ export interface Task {
   requestAt?: number
   /** The day the manager hopes for. A wish, not a deadline: never overdue. */
   neededBy?: string
+  /** Up to three of the labels a super admin keeps (config/settings.taskLabels), by id. */
+  labels?: string[]
+}
+
+/** A label for telling tasks apart: kept by a super admin on Settings → Task labels. */
+export interface TaskLabel {
+  id: string
+  name: string
+  /** One of LABEL_COLORS' keys (data/taskLabels.ts). */
+  color: string
 }
 
 export type TaskRequestState = 'pending' | 'accepted' | 'declined' | 'withdrawn'
@@ -2414,6 +2424,8 @@ export type TaskRepeat =
 export interface TaskSeries {
   id?: string
   title: string
+  /** The labels each task it makes carries. */
+  labels?: string[]
   notes?: string
   priority: TaskPriority
   /** The checklist each task starts with: just the lines. */
@@ -2484,7 +2496,7 @@ export interface TaskFile {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'comment_edited' | 'comment_deleted' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'comment_edited' | 'comment_deleted' | 'labels' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared'
   from?: string
   to?: string
   by: string; byName: string
