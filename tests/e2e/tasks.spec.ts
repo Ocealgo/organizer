@@ -45,10 +45,14 @@ test('before Start day an Office worker can read their tasks but not change them
   // The task opens, to read; nothing on it moves, and there is no commenting.
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Price sheet/ }).click()
   await expect(page.getByTestId('task-detail').getByTestId('task-gate')).toBeVisible()
-  const move = page.getByTestId('move-to')
-  await expect(move.getByRole('button', { name: 'In progress', exact: true })).toBeDisabled()
-  await expect(move.getByRole('button', { name: 'Done', exact: true })).toBeDisabled()
-  await expect(page.getByPlaceholder('Write a comment')).toBeDisabled()
+  // The status shows by Share, but its dropdown is off until the day starts.
+  await expect(page.getByTestId('task-status-control')).toContainText('To do')
+  await expect(page.getByTestId('task-status-control').getByRole('button')).toHaveAttribute('aria-disabled', 'true')
+  // No comments yet, so no Comments section; ⋯ → Add comment is off until the day starts.
+  await expect(page.getByTestId('task-comments')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Add comment' })).toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('Escape')
   await page.goto('/')
 
   // Once the day is started it all opens up.
@@ -133,6 +137,10 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   const id = await task('staff', 'manager', dayFromToday(0), 'Price list update')
   await loginAs('staff')
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Price list update/ }).click()
+  // No comments yet: no Comments section. The box opens from ⋯ → Add comment.
+  await expect(page.getByTestId('task-comments')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add comment' }).click()
   const box = page.getByLabel('Comment', { exact: true })
   const before = (await box.boundingBox())!.height
   await box.fill(Array.from({ length: 8 }, (_, i) => `Point ${i + 1} to check`).join('\n'))
@@ -141,7 +149,7 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   expect(await box.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
   await box.fill('First price is 120')
   await page.getByRole('button', { name: 'Post' }).click()
-  await expect(box).toHaveValue('')  // cleared as soon as it is posted
+  await expect(box).toHaveCount(0)  // cleared and put away as soon as it is posted
 
   const comments = page.getByTestId('task-comments')
   await comments.getByRole('button', { name: 'Comment actions' }).click()
@@ -153,6 +161,8 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   await expect(comments).not.toContainText('First price is 120')
 
   // Written with the usual shorthand, it shows formatted, and the alert reads plain.
+  // The ＋ beside the heading opens it too.
+  await page.getByTestId('task-comments').getByRole('button', { name: 'Add comment' }).click()
   await page.getByLabel('Comment', { exact: true }).fill('**Leave**\n- 12 EL\n- 12 SL\n\nSee *the proposal*')
   await page.getByRole('button', { name: 'Post' }).click()
   const formatted = comments.getByTestId('task-comment').last()
@@ -162,6 +172,8 @@ test('a comment can be read in full while typed, and its writer edits it afterwa
   await expect(formatted).not.toContainText('**')
 
   // Its writer deletes it, after a confirm; the other stays.
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add comment' }).click()
   await page.getByLabel('Comment', { exact: true }).fill('Posted on the wrong task')
   await page.getByRole('button', { name: 'Post' }).click()
   await expect(comments.getByTestId('task-comment')).toHaveCount(3)
@@ -207,12 +219,15 @@ test('the person a task is for moves it, whoever set it, and whoever set it hear
   // Manoj set it, and Sana still ticks it and moves it.
   await expect(page.getByRole('button', { name: 'Mark "Brochure redesign" done' })).toBeVisible()
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Brochure redesign/ }).click()
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add comment' }).click()
   await page.getByPlaceholder('Write a comment').fill('Draft is in the shared folder')
   await page.getByRole('button', { name: 'Post' }).click()
-  const move = page.getByTestId('move-to')
-  // Closed is never hers to pick.
-  await expect(move.getByRole('button', { name: 'Closed', exact: true })).toHaveCount(0)
-  await move.getByRole('button', { name: 'In review', exact: true }).click()
+  // The status dropdown by Share. Closed is never hers to pick.
+  await page.getByTestId('task-status-control').getByRole('button').click()
+  await expect(page.getByRole('menuitem', { name: 'Closed', exact: true })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'In review', exact: true }).click()
+  await expect(page.getByTestId('task-status-control')).toContainText('In review')
   await page.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
   await expect(page.getByTestId('task-history')).toContainText('Sana Staff moved it from To do to In review')
 
@@ -225,8 +240,10 @@ test('the person a task is for moves it, whoever set it, and whoever set it hear
   await mgr.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await mgr.getByRole('button', { name: /Brochure redesign/ }).click()
   // Manoj set it: he edits it, but moving it is Sana's.
-  await expect(mgr.getByTestId('move-to')).toHaveCount(0)
-  await expect(mgr.getByTestId('task-detail').getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
+  await expect(mgr.getByTestId('task-status-control')).toContainText('In review')
+  await expect(mgr.getByTestId('task-status-control').getByRole('button')).toHaveCount(0)
+  await mgr.getByTestId('task-detail').getByRole('button', { name: 'Task actions' }).click()
+  await expect(mgr.getByRole('menuitem', { name: 'Edit task' })).toBeVisible()
 })
 
 test('another manager sees none of it, and cannot pick that reportee', async ({ page, loginAs }) => {
@@ -245,32 +262,47 @@ test('another manager sees none of it, and cannot pick that reportee', async ({ 
   await expect(page.getByTestId('task-form').getByText('Sana Staff')).toHaveCount(0)
 })
 
-test('only whoever set it edits it; the person it is for moves it and adds links', async ({ page, loginAs, asAlso }) => {
+test('only whoever set it edits it; the person it is for moves it and starts a checklist from ⋯', async ({ page, loginAs, asAlso }) => {
   await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   const id = await task('staff', 'manager', dayFromToday(0), 'Diwali carousel')
   await loginAs('staff')
   await page.getByTestId(`today-${id}`).getByRole('button', { name: /^Diwali carousel/ }).click()
   const detail = page.getByTestId('task-detail')
-  // Manoj set it, so only Manoj edits it; Sana moves it, comments and adds links.
-  await expect(detail.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
-  await expect(detail.getByTestId('move-to')).toBeVisible()
+  // Manoj set it, so only Manoj edits it; Sana moves it and adds steps.
+  await detail.getByRole('button', { name: 'Task actions' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Create follow-up' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Edit task' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(detail.getByTestId('task-status-control').getByRole('button')).toBeVisible()
 
-  const links = detail.getByTestId('task-links')
-  await links.getByLabel('Link', { exact: true }).fill('drive.google.com/drive/folders/abc')
-  await links.getByLabel('Link name').fill('Draft slides')
-  await links.getByRole('button', { name: 'Add link' }).click()
-  await expect(links.getByRole('link', { name: 'Draft slides' })).toHaveAttribute('href', 'https://drive.google.com/drive/folders/abc')
-  await detail.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
-  await expect(detail.getByTestId('task-history')).toContainText('added a link: Draft slides')
+  // Empty sections are not drawn: no checklist, labels, files or web links yet.
+  await expect(detail.getByTestId('task-checklist')).toHaveCount(0)
+  await expect(detail.getByTestId('task-label-section')).toHaveCount(0)
+  await expect(detail.getByTestId('task-links')).toHaveCount(0)
+  await expect(detail.getByTestId('task-files')).not.toContainText('Files')
+  await detail.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add checklist' }).click()
+  const checklist = detail.getByTestId('task-checklist')
+  await checklist.getByLabel('New checklist step').fill('Draft slides')
+  await checklist.getByRole('button', { name: 'Add step' }).click()
+  await expect(checklist).toContainText('Checklist · 0/1')
+  // Done puts the box away: the checklist shows only its steps; more come from ⋯.
+  await checklist.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(checklist.getByLabel('New checklist step')).toHaveCount(0)
+  await detail.getByRole('button', { name: 'Task actions' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Add checklist' })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Add a step' })).toBeVisible()
+  await page.keyboard.press('Escape')
 
-  // Manoj, the owner, can edit it and sees the link.
+  // Manoj, the owner, can edit it and sees the step.
   const mgr = await asAlso('manager')
   await mgr.getByRole('button', { name: /^Tasks/ }).first().click()
   await mgr.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await mgr.getByRole('button', { name: /Diwali carousel/ }).click()
-  await expect(mgr.getByTestId('task-detail').getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
-  await expect(mgr.getByTestId('task-links').getByRole('link', { name: 'Draft slides' })).toBeVisible()
+  await mgr.getByTestId('task-detail').getByRole('button', { name: 'Task actions' }).click()
+  await expect(mgr.getByRole('menuitem', { name: 'Edit task' })).toBeVisible()
+  await expect(mgr.getByTestId('task-checklist')).toContainText('Draft slides')
 })
 
 // ── Closing ─────────────────────────────────────────────────────────────────
@@ -681,14 +713,18 @@ test('a task carries a checklist and an estimate; ticking shows progress, Done a
   await expect(page.getByTestId('task-checklist')).toContainText('Checklist · 1/2')
   await expect(page.getByTestId('task-checklist')).toContainText('Sana Staff')
 
+  // Logging time is on ⋯.
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Log time' }).click()
   await page.getByTestId('task-time').getByRole('button', { name: '30m', exact: true }).click()
   await page.getByRole('button', { name: 'Log time' }).click()
   await expect(page.getByTestId('task-time')).toContainText('Estimated 2h · 30m spent')
 
-  await page.getByTestId('move-to').getByRole('button', { name: 'Done', exact: true }).click()
+  await page.getByTestId('task-status-control').getByRole('button').click()
+  await page.getByRole('menuitem', { name: 'Done', exact: true }).click()
   await expect(page.getByText('1 of 2 checklist steps are not ticked.')).toBeVisible()
   await page.getByRole('button', { name: 'Mark done' }).click()
-  await expect(page.getByTestId('task-detail')).toContainText('Task · Done')
+  await expect(page.getByTestId('task-status-control')).toContainText('Done')
 })
 
 test('a task saved as a template starts the next one', async ({ page, loginAs }) => {
@@ -744,6 +780,8 @@ test('naming someone on the task with @ tells them they were mentioned', async (
   const id = await task('staff', 'staff', dayFromToday(0), 'Festival poster')
   await loginAs('staff')
   await page.goto(`/?go=tasks&task=${id}`)
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add comment' }).click()
   await page.getByLabel('Comment', { exact: true }).fill('Can you check this @Man')
   await page.getByTestId('mention-suggestions').getByRole('button', { name: '@Manoj Manager' }).click()
   await expect(page.getByLabel('Comment', { exact: true })).toHaveValue('Can you check this @Manoj Manager ')
@@ -782,7 +820,8 @@ test('My activity fills in from the manager\'s own task actions that day, with a
   await page.getByTestId('task-form').getByPlaceholder('e.g. Design the Diwali poster').fill('Call the distributor')
   await page.getByTestId('task-form').getByRole('button', { name: 'Add task' }).click()
   await page.getByRole('button', { name: /Call the distributor/ }).click()
-  await page.getByTestId('move-to').getByRole('button', { name: 'In progress' }).click()
+  await page.getByTestId('task-status-control').getByRole('button').click()
+  await page.getByRole('menuitem', { name: 'In progress', exact: true }).click()
   await page.getByRole('button', { name: /Back/ }).first().click()
   await page.getByRole('button', { name: /Back/ }).first().click()
 
@@ -854,8 +893,9 @@ test('a follow-up from a meeting goes to an office worker, who never sees the me
   await page.getByTestId('task-form').getByRole('button', { name: 'Add meeting' }).click()
   await page.locator('[data-testid^="card-"]').filter({ hasText: 'Kochi distributor review' }).click()
 
-  await page.getByRole('button', { name: 'Add follow-up' }).click()
-  const form = page.getByTestId('task-followups').getByTestId('task-form')
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add follow-up' }).click()
+  const form = page.getByTestId('task-linked-form').getByTestId('task-form')
   await form.getByPlaceholder('e.g. Design the Diwali poster').fill('Send Kochi the price list')
   await form.getByText(/\(you\)/).click()
   await page.getByRole('option', { name: /Sana Staff/ }).click()
@@ -877,13 +917,15 @@ test('whoever set a task deletes it after confirming, and the person it was for 
   await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await page.locator('[data-testid^="card-"]').filter({ hasText: 'Throwaway brief' }).click()
 
-  // Cancel keeps it.
-  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  // Delete is on the task's ⋯. Cancel keeps it.
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Delete task' }).click()
   await expect(page.getByText('Delete this task?')).toBeVisible()
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByTestId('task-detail')).toBeVisible()
 
-  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Delete task' }).click()
   await page.getByRole('button', { name: 'Delete task' }).click()
   await expect(page.getByTestId('tasks-tab')).toBeVisible()
   await expect(page.getByText('Throwaway brief')).toHaveCount(0)
@@ -964,6 +1006,8 @@ test('mentioning someone not on a task adds them to it; they find it under Share
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await page.locator('[data-testid^="card-"]').filter({ hasText: 'Stall layout' }).click()
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add comment' }).click()
   await page.getByLabel('Comment', { exact: true }).fill('Need your sign-off @Asha')
   await page.getByTestId('mention-suggestions').getByRole('button', { name: /Asha Admin · not on it yet/ }).click()
   await expect(page.getByTestId('mention-joining')).toContainText('Posting adds Asha Admin')

@@ -220,11 +220,14 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
       <span style={{ minWidth: 0 }}>
         <span style={{ display: 'block', fontSize: 14, color: isFinished(x) ? t.text3 : t.text,
           textDecoration: isFinished(x) ? 'line-through' : 'none' }}>{x.title}</span>
-        <span style={{ display: 'block', fontSize: 12, color: overdue(x) || (!isFinished(x) && overEstimate(x)) ? t.warn : t.text3, marginTop: 2 }}>
+        <span style={{ display: 'block', fontSize: 12, color: overdue(x) || (!isFinished(x) && (overEstimate(x) || (x.openBlockers ?? 0) > 0)) ? t.warn : t.text3, marginTop: 2 }}>
           {[
             `#${taskCode(x.id)}`,
             kindLabel(x),
-            x.followUpOf && x.reporterUid === appUser.uid ? 'follow-up' : '',
+            x.followUpOf ? 'follow-up' : '',
+            x.parentId ? 'sub-task' : '',
+            x.subTotal ? `⊞ ${x.subDone ?? 0}/${x.subTotal} sub-tasks` : '',
+            (x.openBlockers ?? 0) > 0 && !isFinished(x) ? `⛔ waiting on ${x.openBlockers}` : '',
             x.callBack ? `call back · from ${x.callBack.fromUid === appUser.uid ? 'your call' : `${x.callBack.fromName.split(' ')[0]}’s call`}` : '',
             scope !== 'mine' ? x.assigneeName : '',
             x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',

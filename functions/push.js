@@ -167,6 +167,7 @@ function titleFor(alert) {
     case 'task_mention': return 'You were mentioned'
     case 'task_due': return 'Due tomorrow'
     case 'task_deleted': return 'Task deleted'
+    case 'task_unblocked': return 'Good to go'
     case 'task_request': return 'A request for you'
     case 'task_request_reply': return 'Your request was answered'
     case 'plan_submitted': return 'Plan to approve'

@@ -4,7 +4,7 @@ import { ref as storageRef, uploadBytes, deleteObject, getDownloadURL } from 'fi
 import { db, storage } from '../firebase'
 import { onSnapshot } from './live'
 import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
-import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem, TaskKind } from '../types'
+import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem, TaskKind, TaskRelationType } from '../types'
 import { TASK_KIND_LABEL, MAX_MEETING_PEOPLE } from '../types'
 import { localDateStr } from '../utils/date'
 import { plainText } from '../utils/plainText'
@@ -214,6 +214,8 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
   ask?: { neededBy?: string }
   /** Label ids, up to three. */
   labels?: string[]
+  /** A sub-task of this one. */
+  parentId?: string
 }): Promise<string> {
   const ref = f.id ? doc(db, 'tasks', f.id) : doc(collection(db, 'tasks'))
   const now = Date.now()
@@ -225,6 +227,7 @@ export async function createTask(by: AppUser, assignee: AppUser, f: {
     ...(f.targetDate ? { targetDate: f.targetDate } : {}),
     ...(checklist.length ? { checklist } : {}),
     ...(f.labels?.length ? { labels: [...new Set(f.labels)].slice(0, 3) } : {}),
+    ...(f.parentId ? { parentId: f.parentId } : {}),
     ...(f.estimateMins && f.estimateMins > 0 ? { estimateMins: Math.min(MAX_ESTIMATE_MINS, Math.round(f.estimateMins)) } : {}),
     ...(f.seriesId ? { seriesId: f.seriesId } : {}),
     ...(f.kind ? {
@@ -851,11 +854,12 @@ export async function attachFiles(
   by: AppUser,
   t: Pick<Task, 'id' | 'title' | 'assigneeUid' | 'reporterUid'>,
   files: File[],
-  opts: { notify: boolean } = { notify: true },
+  opts: { notify: boolean; onFile?: (n: number, of: number) => void } = { notify: true },
 ): Promise<{ attached: number; failed: string[] }> {
   const done: { ref: ReturnType<typeof doc>; data: Omit<TaskFile, 'id'> }[] = []
   const failed: string[] = []
-  for (const file of files) {
+  for (const [i, file] of files.entries()) {
+    opts.onFile?.(i + 1, files.length)
     const contentType = fileTypeOf(file.name)
     if (!contentType) { failed.push(file.name); continue }
     const ref = doc(collection(db, 'tasks', t.id!, 'files'))
@@ -933,6 +937,72 @@ export function kindLabel(t: Pick<Task, 'kind' | 'withNames' | 'partyName'>): st
  * see (they set every one, so they are a viewer); an admin asks for all.
  * Index: (followUpOf, viewerUids CONTAINS).
  */
+/**
+ * A task's sub-tasks that this person can see. Admins see them all.
+ * Index: (parentId, viewerUids CONTAINS).
+ */
+export function useSubTasks(viewer: AppUser | null | undefined, parentId: string | undefined) {
+  const [tasks, setTasks] = useState<Task[]>([])
+  useEffect(() => {
+    setTasks([])
+    if (!viewer || !parentId) return
+    const base = collection(db, 'tasks')
+    const q = isAdminRole(viewer)
+      ? query(base, where('parentId', '==', parentId))
+      : query(base, where('parentId', '==', parentId), where('viewerUids', 'array-contains', viewer.uid))
+    return onSnapshot(q, s => setTasks(s.docs.map(d => ({ id: d.id, ...d.data() } as Task))
+      .sort((a, b) => a.createdAt - b.createdAt)), () => setTasks([]))
+  }, [viewer, parentId])
+  return tasks
+}
+
+/**
+ * Another task, at a glance, for showing a link to it: its name and status if
+ * this person may open it (the rules decide), 'hidden' if not, null while
+ * loading or without an id.
+ */
+export type TaskGlance = { id: string; title: string; status: TaskStatus; assigneeName: string; meeting: boolean }
+export function useTaskGlance(id: string | undefined): TaskGlance | 'hidden' | null {
+  const [g, setG] = useState<TaskGlance | 'hidden' | null>(null)
+  useEffect(() => {
+    setG(null)
+    if (!id) return
+    return onSnapshot(doc(db, 'tasks', id), s => {
+      if (!s.exists()) return setG('hidden')
+      const d = s.data()
+      setG({ id: s.id, title: String(d.title ?? ''), status: d.status, assigneeName: String(d.assigneeName ?? ''), meeting: !!d.kind })
+    }, () => setG('hidden'))
+  }, [id])
+  return g
+}
+
+export const MAX_RELATIONS = 10
+export const RELATION_LABEL: Record<TaskRelationType, string> = {
+  related: 'Related to', blocked_by: 'Blocked by', blocks: 'Blocks',
+}
+
+/**
+ * Link this task to another (or take a link off). Only this end is written
+ * here; the server writes the other end, and moves a task newly blocked by
+ * unfinished work to Blocked (functions/taskLinks.js).
+ */
+export async function setRelation(by: AppUser, t: Task, other: Pick<Task, 'id' | 'title'>, type: TaskRelationType, add: boolean) {
+  const now = Date.now()
+  const current = (t.relations ?? []).filter(r => r.id !== other.id || r.type !== type)
+  // One link between two tasks: a new kind replaces the old one.
+  const kept = add ? current.filter(r => r.id !== other.id) : current
+  const next = add ? [...kept, { id: other.id!, type }] : kept
+  if (add && next.length > MAX_RELATIONS) throw new Error(`At most ${MAX_RELATIONS} links on a task.`)
+  if (add && other.id === t.id) throw new Error('A task cannot be linked to itself.')
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'tasks', t.id!), { relations: next, updatedAt: now })
+  historyLine(batch, t.id!, {
+    action: add ? 'related' : 'unrelated', to: `${RELATION_LABEL[type].toLowerCase()} #${taskCode(other.id)}`,
+    by: by.uid, byName: by.name, at: now,
+  })
+  await batch.commit()
+}
+
 export function useFollowUps(viewer: AppUser | null | undefined, meetingId: string | undefined) {
   const [tasks, setTasks] = useState<Task[]>([])
   useEffect(() => {

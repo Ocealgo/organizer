@@ -14,9 +14,12 @@ import { TASK_KIND_LABEL, MAX_MEETING_PEOPLE } from '../../types'
 import { Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, inputStyle } from '../../components/ui'
 import { useTaskLabels, MAX_LABELS } from '../../data/taskLabels'
 import { LabelPicker } from '../../components/TaskLabels'
+import GrowingTextarea from '../../components/GrowingTextarea'
+import TaskPicker from '../../components/TaskPicker'
 import DateInput from '../../components/DateInput'
 import CustomSelect from '../../components/CustomSelect'
 import { localDateStr } from '../../utils/date'
+import { toast } from '../../components/Toast'
 
 /**
  * Who this person may give a task to: themselves; a manager also their own
@@ -94,19 +97,26 @@ function useParties(on: boolean) {
   return parties
 }
 
-export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, onCancel, followUpOf }: {
+export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, onCancel, followUpOf, parentOf }: {
   team: Team
   defaultDate?: string
   defaultAssignee?: string
   onDone: (id: string) => void
   onCancel: () => void
-  /** Making a follow-up from this meeting: an ordinary task, linked to it. */
+  /** Making a follow-up of this task (or meeting): an ordinary task, linked back to it. */
   followUpOf?: Task
+  /** Making a sub-task of this task: its own person, day and status, counted on the parent. */
+  parentOf?: Task
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
   const templates = useTemplates(appUser)
-  const [title, setTitle] = useState('')
+  // A follow-up of an ordinary task starts from it: its name, and its labels.
+  const fromTask = followUpOf && !followUpOf.kind ? followUpOf : undefined
+  const [title, setTitle] = useState(fromTask ? `Follow-up: ${fromTask.title}`.slice(0, 300) : '')
+  /** Picked on the form ("Follow-up of"), when it was not opened from a task. */
+  const [pickedOrigin, setPickedOrigin] = useState<Task | null>(null)
+  const origin = followUpOf ?? pickedOrigin ?? undefined
   const [date, setDate] = useState(defaultDate || localDateStr())
   const [targetDate, setTargetDate] = useState('')
   const [priority, setPriority] = useState<TaskPriority>('medium')
@@ -114,7 +124,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   const [assignee, setAssignee] = useState(defaultAssignee || appUser?.uid || '')
   const [checklist, setChecklist] = useState<string[]>([])
   const [estimate, setEstimate] = useState('')
-  const [labels, setLabels] = useState<string[]>([])
+  const [labels, setLabels] = useState<string[]>(fromTask?.labels ?? parentOf?.labels ?? [])
   const { labels: allLabels } = useTaskLabels()
   const [repeat, setRepeat] = useState<RepeatKind>('none')
   const [weekdays, setWeekdays] = useState<number[]>([])
@@ -126,6 +136,16 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   const [fileProblems, setFileProblems] = useState<string[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   const [saving, setSaving] = useState(false)
+  /** What saving is doing right now ("Adding the task", "Uploading files: 1 of 2"). */
+  const [progress, setProgress] = useState('')
+  /** Saving has taken a while: say so, so it does not look stuck. */
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!saving) { setSlow(false); setProgress(''); return }
+    const timer = window.setTimeout(() => setSlow(true), 6000)
+    return () => window.clearTimeout(timer)
+  }, [saving])
+  const uploading = { onFile: (n: number, of: number) => setProgress(of === 1 ? 'Uploading the file' : `Uploading files: ${n} of ${of}`) }
   const [error, setError] = useState('')
   /** Saved, but a file did not make it: the task stands, so it is not saved again. */
   const [savedWithGaps, setSavedWithGaps] = useState<string | null>(null)
@@ -134,7 +154,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   const [withUids, setWithUids] = useState<string[]>([])
   const [partyId, setPartyId] = useState('')
   const [happened, setHappened] = useState(false)
-  const offersKinds = appUser?.role === 'sales_manager' && !followUpOf
+  const offersKinds = appUser?.role === 'sales_manager' && !followUpOf && !parentOf
   const meeting = offersKinds && (kind === 'meeting' || kind === 'joint_field')
   /** Asking an admin: a request they accept or decline, not a task given to them. */
   const asking = offersKinds && kind === 'ask'
@@ -177,6 +197,11 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
     : null
 
   const people = [appUser, ...assignableFor(appUser, team)]
+  // The person picked to start with may not be one this person can give work to
+  // (a follow-up of someone else's task): then it starts as their own.
+  useEffect(() => {
+    if (appUser && assignee && !people.some(p => p.uid === assignee)) setAssignee(appUser.uid)
+  }, [appUser, assignee, team]) // eslint-disable-line react-hooks/exhaustive-deps
   const admins = askableAdmins(appUser, team.approved)
   const save = async () => {
     setError('')
@@ -184,7 +209,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
       if (!title.trim()) return setError('Say what you are asking for.')
       const admin = admins.find(a => a.uid === askOf)
       if (!admin) return setError('Pick the admin you are asking.')
-      setSaving(true)
+      setSaving(true); setProgress(`Sending the request to ${admin.name.split(' ')[0]}`)
       try {
         const id = await createTask(appUser, admin, {
           title, date: localDateStr(), priority: 'medium', notes, checklist, files: files.length,
@@ -192,12 +217,13 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         })
         if (files.length) {
           const { failed } = await attachFiles(appUser,
-            { id, title: title.trim(), assigneeUid: admin.uid, reporterUid: appUser.uid }, files, { notify: false })
+            { id, title: title.trim(), assigneeUid: admin.uid, reporterUid: appUser.uid }, files, { notify: false, ...uploading })
           if (failed.length) {
             setSavedWithGaps(`Sent, but ${failed.join(', ')} did not upload. Open it and attach ${failed.length === 1 ? 'it' : 'them'} again.`)
             return
           }
         }
+        toast(`Request sent to ${admin.name}`)
         onDone(id)
       } catch {
         setError('Could not send it. Try again.')
@@ -209,7 +235,8 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
       const named = withUids.map(uid => nameable.find(u => u.uid === uid)).filter((u): u is AppUser => !!u)
       if (kind === 'joint_field' && named.length !== 1) return setError('Pick the rep you are out with.')
       const party = parties.find(p => p.id === partyId)
-      setSaving(true)
+      const what = TASK_KIND_LABEL[kind as TaskKind].toLowerCase()
+      setSaving(true); setProgress(`Saving the ${what}`)
       try {
         const id = await createTask(appUser, appUser, {
           title, date, priority, notes, checklist, files: files.length,
@@ -219,12 +246,13 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
         })
         if (files.length) {
           const { failed } = await attachFiles(appUser,
-            { id, title: title.trim(), assigneeUid: appUser.uid, reporterUid: appUser.uid }, files, { notify: false })
+            { id, title: title.trim(), assigneeUid: appUser.uid, reporterUid: appUser.uid }, files, { notify: false, ...uploading })
           if (failed.length) {
             setSavedWithGaps(`Saved, but ${failed.join(', ')} did not upload. Open it and attach ${failed.length === 1 ? 'it' : 'them'} again.`)
             return
           }
         }
+        toast(`${what.replace(/^./, c => c.toUpperCase())} saved: “${title.trim()}”`)
         onDone(id)
       } catch {
         setError('Could not save it. Try again.')
@@ -236,7 +264,9 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
     if (targetDate && targetDate < date) return setError('The target date cannot be before the day it starts.')
     if (endDate && endDate < date) return setError('It cannot stop repeating before it starts.')
     if (asTemplate && !templateName.trim()) return setError('Give the template a name.')
-    setSaving(true)
+    const noun = parentOf ? 'Sub-task' : origin ? 'Follow-up' : 'Task'
+    const forWhom = who.uid === appUser.uid ? 'for you' : `for ${who.name}`
+    setSaving(true); setProgress(repeatRule() ? 'Setting up the repeat' : `Adding the ${noun.toLowerCase()}`)
     try {
       const estimateMins = Number(estimate) || undefined
       if (asTemplate) {
@@ -249,22 +279,24 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
           endDate: endDate || undefined,
           targetOffset: targetDate ? daysBetween(date, targetDate) : undefined,
         }, localDateStr())
+        toast(`Repeating ${forWhom}: “${title.trim()}”`)
         onDone(firstTaskId ?? '')
         return
       }
       const id = await createTask(appUser, who, {
         title, date, priority, notes, targetDate: targetDate || undefined, files: files.length, checklist, estimateMins,
-        followUpOf, labels,
+        followUpOf: origin, labels, parentId: parentOf?.id,
       })
       if (files.length) {
         // The task exists first: storage.rules checks a file against its task.
         const { failed } = await attachFiles(appUser,
-          { id, title: title.trim(), assigneeUid: who.uid, reporterUid: appUser.uid }, files, { notify: false })
+          { id, title: title.trim(), assigneeUid: who.uid, reporterUid: appUser.uid }, files, { notify: false, ...uploading })
         if (failed.length) {
           setSavedWithGaps(`The task is saved, but ${failed.join(', ')} did not upload. Open the task and attach ${failed.length === 1 ? 'it' : 'them'} again.`)
           return
         }
       }
+      toast(`${noun} added ${forWhom}: “${title.trim()}”`)
       onDone(id)
     } catch (e: any) {
       setError(e?.code === 'permission-denied'
@@ -279,7 +311,7 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
   const rule = plain ? repeatRule() : null
 
   return (
-    <FormBox title={followUpOf ? `Follow-up to “${followUpOf.title}”` : asking ? 'Ask an admin'
+    <FormBox title={parentOf ? `Sub-task of “${parentOf.title}”` : followUpOf ? `Follow-up to “${followUpOf.title}”` : asking ? 'Ask an admin'
       : meeting ? `New ${TASK_KIND_LABEL[kind as TaskKind].toLowerCase()}` : 'New task'}
       sub={asking ? 'A request, not an order: the admin you ask accepts it, and it becomes their task, or declines it with a reason.'
         : meeting ? 'Yours: seen by you and the admins only, not by the people you name.'
@@ -393,7 +425,12 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
           <LabelPicker all={allLabels} value={labels} onChange={setLabels} />
         </Field>
       )}
-      {plain && !followUpOf && (
+      {plain && !followUpOf && !parentOf && (
+        <Field label="Follow-up of (optional)" note="Work that comes out of another task: it links back to it.">
+          <TaskPicker picked={pickedOrigin} onPick={setPickedOrigin} label="Follow-up of" />
+        </Field>
+      )}
+      {plain && !origin && !parentOf && (
       <Field label="Repeat">
         <div data-testid="task-repeat" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <ChipGroup value={repeat} onChange={setRepeat}
@@ -436,9 +473,9 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
           options={(['low', 'medium', 'high', 'urgent'] as TaskPriority[]).map(p => ({ id: p, label: PRIORITY_LABEL[p] }))} />
       </Field>
       )}
-      <Field label="Notes (optional)" note={meeting ? 'The agenda, or what came of it.' : undefined}>
-        <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3}
-          style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit' }} />
+      <Field label="Description (optional)" note={meeting ? 'The agenda, or what came of it.' : 'What it is about. **bold**, *italic* and - lists show formatted.'}>
+        <GrowingTextarea value={notes} onChange={setNotes} rows={3} aria-label="Description"
+          style={{ ...inputStyle(t), fontFamily: 'inherit' }} />
       </Field>
       <Field label="Checklist (optional)" note={meeting ? 'Things to get ready, up to ' + MAX_CHECKLIST + '.' : `Steps to tick off, up to ${MAX_CHECKLIST}.`}>
         <ChecklistLines lines={checklist} onChange={setChecklist} disabled={saving} />
@@ -489,10 +526,17 @@ export default function TaskForm({ team, defaultDate, defaultAssignee, onDone, o
       ) : (
         <div style={{ display: 'flex', gap: 8 }}>
           <PrimaryButton onClick={save} disabled={saving}>
-            {saving ? (files.length ? 'Saving and uploading' : 'Saving') : repeating ? 'Start repeating'
-              : asking ? 'Send request' : meeting ? `Add ${TASK_KIND_LABEL[kind as TaskKind].toLowerCase()}` : followUpOf ? 'Add follow-up' : 'Add task'}
+            {saving ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <span className="oc-spin" aria-hidden />{`${progress || 'Saving'}…`}
+              </span> : repeating ? 'Start repeating'
+              : asking ? 'Send request' : meeting ? `Add ${TASK_KIND_LABEL[kind as TaskKind].toLowerCase()}` : parentOf ? 'Add sub-task' : followUpOf ? 'Add follow-up' : 'Add task'}
           </PrimaryButton>
           <GhostButton onClick={onCancel}>Cancel</GhostButton>
+        </div>
+      )}
+      {saving && slow && (
+        <div data-testid="task-form-slow" role="status" style={{ fontSize: 13, color: t.text2, lineHeight: 1.5 }}>
+          Still working: the connection is slow. Keep this open; it finishes on its own.
         </div>
       )}
     </div>

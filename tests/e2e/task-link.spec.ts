@@ -41,16 +41,18 @@ test('Share copies the task\'s link on a computer, and hands it to the share she
   const detail = page.getByTestId('task-detail')
   await expect(detail).toContainText('Packaging mock-up')
 
-  await detail.getByRole('button', { name: 'Share a link to this task' }).click()
+  // Share is on the task's ⋯.
+  await detail.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Share a link to this task' }).click()
   if (info.project.name === 'mobile') {
     await expect.poll(() => page.evaluate(() => (window as any).__shared)).toBeTruthy()
     const shared = await page.evaluate(() => (window as any).__shared)
     expect(shared.url).toMatch(new RegExp(`/\\?go=tasks&task=${id}$`))
     expect(shared.text).toMatch(/^Task #\w+ · Packaging mock-up$/)
     // The share sheet says what happened; the page adds nothing.
-    await expect(page.getByTestId('task-share-status')).toHaveCount(0)
+    await expect(page.getByTestId('toast')).not.toContainText('Link copied')
   } else {
-    await expect(page.getByTestId('task-share-status')).toHaveText('Link copied')
+    await expect(page.getByTestId('toast')).toContainText('Link copied')
     const copied = await page.evaluate(() => (window as any).__copied as string)
     expect(copied).toMatch(new RegExp(`^Task #\\w+ · Packaging mock-up\\nhttps?://[^/]+/\\?go=tasks&task=${id}$`))
   }
@@ -108,12 +110,13 @@ test('a super admin switches Share off for every task, and a link sent before st
   await staff.goto(link(id))
   const detail = staff.getByTestId('task-detail')
   await expect(detail).toContainText('Banner resize')
-  await expect(detail.getByRole('button', { name: 'Share a link to this task' })).toHaveCount(0)
+  await detail.getByRole('button', { name: 'Task actions' }).click()
+  await expect(staff.getByRole('menuitem', { name: 'Share a link to this task' })).toHaveCount(0)
 
-  // Back on: the open task gains the button without a reload.
+  // Back on: the open menu gains it without a reload.
   await box.getByRole('button', { name: 'On' }).click()
   await expect(box.getByRole('status')).toHaveText('Share is on for every task.')
-  await expect(detail.getByRole('button', { name: 'Share a link to this task' })).toBeVisible()
+  await expect(staff.getByRole('menuitem', { name: 'Share a link to this task' })).toBeVisible()
 })
 
 test('a comment has its own link: it opens the task at that comment, and says so if the comment was deleted', async ({ page, loginAs, asAlso }, info) => {
@@ -122,6 +125,8 @@ test('a comment has its own link: it opens the task at that comment, and says so
   await recordSharing(page)
   await loginAs('staff')
   await page.goto(link(id))
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add comment' }).click()
   await page.getByLabel('Comment', { exact: true }).fill('Final copy is in the folder')
   await page.getByRole('button', { name: 'Post' }).click()
   const comment = page.getByTestId('task-comment')

@@ -91,7 +91,9 @@ test('the person a task is for changes its labels, and it is on the history', as
   await page.goto(`/?go=tasks&task=${id}`)
   const sec = page.getByTestId('task-label-section')
   await expect(sec.getByTestId('task-label')).toHaveText(['Design'])
-  await sec.getByRole('button', { name: 'Change' }).click()
+  // Changing them is on the task's ⋯.
+  await page.getByRole('button', { name: 'Task actions' }).click()
+  await page.getByRole('menuitem', { name: 'Change labels' }).click()
   await sec.getByTestId('label-picker').getByRole('button', { name: 'Design' }).click()
   await sec.getByTestId('label-picker').getByRole('button', { name: 'Urgent client' }).click()
   await sec.getByRole('button', { name: 'Save labels' }).click()

@@ -2424,12 +2424,17 @@ describe('meetings and days out with a rep, as tasks', () => {
       { assigneeUid: O1, assigneeName: O1, viewerUids: [O1], updatedAt: 4 }))
   })
 
-  it('a follow-up CAN be made from a meeting by its manager, for their team; not from an ordinary task, and not by others', async () => {
+  it('a follow-up CAN be made from any task its maker can open (a meeting: only its manager); NOT from one they cannot, or that is not there', async () => {
     await seed(async (db) => {
       await setDoc(doc(db, 'tasks', 'm1'), meeting())
       await setDoc(doc(db, 'tasks', 'plain'), {
         title: 'x', date: '2026-12-07', status: 'todo', priority: 'medium', assigneeUid: U.mgr, assigneeName: 'M',
         reporterUid: U.mgr, reporterName: 'M', viewerUids: [U.mgr], commentCount: 0, createdAt: 1,
+      })
+      // Somebody else's work the manager is not on.
+      await setDoc(doc(db, 'tasks', 'hidden'), {
+        title: 'y', date: '2026-12-07', status: 'todo', priority: 'medium', assigneeUid: 'someone', assigneeName: 'S',
+        reporterUid: 'someone', reporterName: 'S', viewerUids: ['someone'], commentCount: 0, createdAt: 1,
       })
     })
     const follow = (over = {}) => ({
@@ -2438,8 +2443,56 @@ describe('meetings and days out with a rep, as tasks', () => {
       viewerUids: [O1, U.mgr], commentCount: 0, createdAt: 1, followUpOf: 'm1', ...over,
     })
     await assertSucceeds(put(U.mgr, 'f1', follow()))
-    await assertFails(put(U.mgr, 'f2', follow({ followUpOf: 'plain' })))
+    await assertSucceeds(put(U.mgr, 'f2', follow({ followUpOf: 'plain' })))
+    await assertFails(put(U.mgr, 'f4', follow({ followUpOf: 'hidden' })))
+    await assertFails(put(U.mgr, 'f5', follow({ followUpOf: 'nowhere' })))
+    // The meeting is its manager's alone: the rep cannot follow it up.
     await assertFails(put(O1, 'f3', follow({ assigneeUid: O1, reporterUid: O1, viewerUids: [O1, U.mgr] })))
+  })
+})
+
+describe('sub-tasks and links between tasks', () => {
+  const O1 = 'office_s1' // reports to manager_1
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'users', O1), {
+      email: 'os1@ocealgo.test', name: O1, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr, managerName: U.mgr,
+    })
+    const base = { date: '2026-12-07', status: 'todo', priority: 'medium', commentCount: 0, createdAt: 1 }
+    await setDoc(doc(db, 'tasks', 'parent'), { ...base, title: 'Launch kit', assigneeUid: O1, assigneeName: O1,
+      reporterUid: U.mgr, reporterName: 'M', viewerUids: [O1, U.mgr] })
+    await setDoc(doc(db, 'tasks', 'child'), { ...base, title: 'Print run', assigneeUid: O1, assigneeName: O1,
+      reporterUid: U.mgr, reporterName: 'M', viewerUids: [O1, U.mgr], parentId: 'parent' })
+    await setDoc(doc(db, 'tasks', 'hidden'), { ...base, title: 'Not theirs', assigneeUid: 'someone', assigneeName: 'S',
+      reporterUid: 'someone', reporterName: 'S', viewerUids: ['someone'] })
+  }))
+  const sub = (over = {}) => ({
+    title: 'Design the box', date: '2026-12-08', status: 'todo', priority: 'medium',
+    assigneeUid: O1, assigneeName: O1, reporterUid: U.mgr, reporterName: 'Manoj',
+    viewerUids: [O1, U.mgr], commentCount: 0, createdAt: 1, parentId: 'parent', ...over,
+  })
+  const put = (by, id, data) => setDoc(doc(asUser(by), 'tasks', id), data)
+
+  it('a sub-task CAN be made under a task its maker can open; NOT under a sub-task (one level), one they cannot open, or nothing', async () => {
+    await assertSucceeds(put(U.mgr, 's1', sub()))
+    await assertFails(put(U.mgr, 's2', sub({ parentId: 'child' })))
+    await assertFails(put(U.mgr, 's3', sub({ parentId: 'hidden' })))
+    await assertFails(put(U.mgr, 's4', sub({ parentId: 'nowhere' })))
+  })
+
+  it('the counts and links the server keeps CANNOT be written by the app at birth', async () => {
+    await assertFails(put(U.mgr, 's5', sub({ subTotal: 9 })))
+    await assertFails(put(U.mgr, 's6', sub({ openBlockers: 0 })))
+    await assertFails(put(U.mgr, 's7', sub({ relations: [{ id: 'parent', type: 'related' }] })))
+  })
+
+  it('the people on a task CAN link it (up to ten); others CANNOT, and nobody writes the server counts', async () => {
+    const rel = (n) => ({ relations: Array.from({ length: n }, (_, i) => ({ id: `t${i}`, type: 'related' })), updatedAt: 2 })
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 'parent'), rel(1)))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 'parent'), rel(2)))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 'parent'), rel(11)))
+    await assertFails(updateDoc(doc(asUser(U.rep), 'tasks', 'parent'), rel(1)))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 'parent'), { subTotal: 3, updatedAt: 2 }))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 'parent'), { openBlockers: 0, updatedAt: 2 }))
   })
 })
 
