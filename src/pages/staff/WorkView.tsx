@@ -183,6 +183,8 @@ export default function WorkView({ primary }: {
               x.status !== 'todo' && !isDone ? STATUS_LABEL[x.status] : '',
               x.reporterUid !== appUser.uid ? `from ${x.reporterName}` : '',
               x.priority !== 'medium' ? PRIORITY_LABEL[x.priority] : '',
+              x.subTotal ? `⊞ ${x.subDone ?? 0}/${x.subTotal} sub-tasks` : '',
+              (x.openBlockers ?? 0) > 0 && !isDone ? `⛔ waiting on ${x.openBlockers}` : '',
               x.notes ? x.notes.slice(0, 80) : ''].filter(Boolean).join(' · ') || ' '}
           </span>
           {labelsOf(x, allLabels).length > 0 && (

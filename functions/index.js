@@ -215,3 +215,6 @@ exports.remindDueTomorrow = taskJobs.remindDueTomorrow
 
 // Call-back tasks from logged calls. Only the trigger is exported.
 exports.callBackTasks = require('./callBacks').callBackTasks
+
+// Sub-task counts, and links between tasks kept in step on both ends. Only the trigger.
+exports.taskLinks = require('./taskLinks').taskLinks

@@ -429,6 +429,33 @@ export function GhostButton({ onClick, children, disabled, style, ariaLabel }: {
   )
 }
 
+/**
+ * One section of a task (Checklist, Comments, History, Linked tasks…): a thin
+ * soft bar down its left side, so each area is plain without a box around it
+ * (boxes, shadows, tints and lines were tried and read as heavy).
+ */
+export const panelStyle = (t: { bg3: string }): CSSProperties => ({
+  borderLeft: `3px solid ${t.bg3}`, padding: '4px 0 4px 16px',
+})
+
+/**
+ * A small borderless button for a row's own action (✕ to remove a step or a
+ * file): it sits inside the row, clear of the lines between rows.
+ */
+export function IconButton({ onClick, children, disabled, ariaLabel }: {
+  onClick?: () => void; children: ReactNode; disabled?: boolean; ariaLabel: string
+}) {
+  const { t } = useTheme()
+  return (
+    <button type="button" className="oc-action oc-iconbtn" onClick={onClick} disabled={disabled} aria-label={ariaLabel} title={ariaLabel}
+      style={{ width: 32, height: 32, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        background: 'none', border: 'none', borderRadius: 8, padding: 0, fontSize: 14, color: t.text3,
+        cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1 }}>
+      {children}
+    </button>
+  )
+}
+
 /** The one filled button on a screen, in the brand colour. */
 export function PrimaryButton({ onClick, children, disabled, style }: {
   onClick?: () => void; children: ReactNode; disabled?: boolean; style?: CSSProperties

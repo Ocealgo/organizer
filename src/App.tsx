@@ -4,6 +4,7 @@ import { auth } from "./firebase";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { isManagement, isFieldStaff, isOfficeStaff, accountTag } from "./auth/permissions";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
+import { ToastHost } from "./components/Toast";
 import LoginPage from "./pages/auth/LoginPage";
 import SignupPage from "./pages/auth/SignupPage";
 import ForgotPasswordPage from "./pages/auth/ForgotPasswordPage";
@@ -304,6 +305,8 @@ function AppWithTheme() {
       {/* Outside the route switch: a release can land on any screen, and the
           offer to take it should survive moving between them. */}
       <UpdatePrompt />
+      {/* Saving… / Saved messages, raised from any screen. */}
+      <ToastHost />
     </ThemeProvider>
   );
 }

@@ -576,7 +576,7 @@ export interface Alert {
     | 'duty_auto_closed' | 'party_pin_moved' | 'duty_not_started'
     | 'expense_unfiled' | 'expense_verified'
     | 'team_changed'
-    | 'task_assigned' | 'task_status' | 'task_comment' | 'task_mention' | 'task_due' | 'task_deleted'
+    | 'task_assigned' | 'task_status' | 'task_comment' | 'task_mention' | 'task_due' | 'task_deleted' | 'task_unblocked'
     | 'task_request' | 'task_request_reply'
     | 'plan_submitted' | 'plan_returned' | 'plan_approved' | 'month_submitted' | 'month_closed'
   message: string; relatedId: string; read: boolean; createdAt: number
@@ -2374,7 +2374,19 @@ export interface Task {
   neededBy?: string
   /** Up to three of the labels a super admin keeps (config/settings.taskLabels), by id. */
   labels?: string[]
+  /** A sub-task: its parent's id. One level only (a sub-task has none of its own). */
+  parentId?: string
+  /** On a parent, kept by the server (functions/taskLinks.js): its sub-tasks, and how many are finished. */
+  subTotal?: number
+  subDone?: number
+  /** Links to other tasks, by id. Both ends hold the link (the server writes the far one). */
+  relations?: TaskRelation[]
+  /** Kept by the server: how many unfinished tasks this one is blocked by. */
+  openBlockers?: number
 }
+
+export type TaskRelationType = 'related' | 'blocked_by' | 'blocks'
+export interface TaskRelation { id: string; type: TaskRelationType }
 
 /** A label for telling tasks apart: kept by a super admin on Settings → Task labels. */
 export interface TaskLabel {
@@ -2496,7 +2508,7 @@ export interface TaskFile {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'comment_edited' | 'comment_deleted' | 'labels' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'comment_edited' | 'comment_deleted' | 'labels' | 'related' | 'unrelated' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared'
   from?: string
   to?: string
   by: string; byName: string

@@ -1,23 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { collection, doc } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
-import { isAdminRole } from '../../auth/permissions'
+import { isAdminRole, isFieldStaff } from '../../auth/permissions'
 import type { Team } from '../../data/team'
 import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
-  moveTask, editTask, reassignTask, addComment, editComment, deleteComment, addLink, removeLink, hostOf, normaliseUrl,
+  useSubTasks, useTaskGlance, setRelation, RELATION_LABEL, MAX_RELATIONS,
+  moveTask, editTask, reassignTask, addComment, editComment, deleteComment, removeLink, hostOf,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
-  checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN, shareTask, useTaskSharing } from '../../data/tasks'
+  type TaskGlance, checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN, shareTask, useTaskSharing } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
-import type { Task, TaskCallBack, TaskComment, TaskHistory, TaskLink, TaskPriority } from '../../types'
-import { PageHeader, Field, FormBox, GhostButton, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
+import type { Task, TaskCallBack, TaskComment, TaskHistory, TaskLink, TaskPriority, TaskRelation, TaskRelationType } from '../../types'
+import { PageHeader, Field, FormBox, GhostButton, IconButton, panelStyle, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
 import RichText from '../../components/RichText'
+import GrowingTextarea from '../../components/GrowingTextarea'
 import CommentMenu from '../../components/CommentMenu'
+import ActionMenu, { type MenuItem } from '../../components/ActionMenu'
+import { Icon } from '../../components/icons'
+import { toast, retoast } from '../../components/Toast'
+import TaskPicker from '../../components/TaskPicker'
 import { LabelChips, LabelPicker } from '../../components/TaskLabels'
 import { useTaskLabels, labelsOf, setTaskLabels } from '../../data/taskLabels'
 import { takeLinkedComment } from '../../utils/commentLink'
@@ -43,7 +49,6 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const [task, setTask] = useState<Task | null>(null)
   /** Gone: deleted. Closed off: there, but not one this person may read. */
   const [missing, setMissing] = useState<'' | 'gone' | 'closed_off'>('')
-  const [shared, setShared] = useState('')
   const { labels: allLabels } = useTaskLabels()
   /** The labels being picked, while changing them. */
   const [labelDraft, setLabelDraft] = useState<string[] | null>(null)
@@ -53,25 +58,23 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const [missingComment, setMissingComment] = useState(false)
   const [commentsLoaded, setCommentsLoaded] = useState(false)
   const sharing = useTaskSharing()
-  const followUps = useFollowUps(appUser, task?.kind ? task.id : undefined)
+  const followUps = useFollowUps(appUser, task?.id)
   const [addingFollowUp, setAddingFollowUp] = useState(false)
+  // Sub-tasks (one level: a sub-task has none) and the parent of a sub-task.
+  const subTasks = useSubTasks(appUser, task && !task.parentId ? task.id : undefined)
+  const [addingSub, setAddingSub] = useState(false)
+  const parent = useTaskGlance(task?.parentId)
+  // Linking to another task.
+  const [linking, setLinking] = useState(false)
+  const [linkType, setLinkType] = useState<TaskRelationType>('related')
+  const [linkPick, setLinkPick] = useState<Task | null>(null)
   const [declining, setDeclining] = useState(false)
   const [declineNote, setDeclineNote] = useState('')
-  /** The meeting a follow-up came from, for those who may read it (its manager, admins). */
-  const [meetingOf, setMeetingOf] = useState<{ id: string; title: string } | null>(null)
-  const meetingId = task?.followUpOf && appUser && (task.reporterUid === appUser.uid || isAdminRole(appUser))
-    ? task.followUpOf : undefined
-  useEffect(() => {
-    setMeetingOf(null)
-    if (!meetingId) return
-    return onSnapshot(doc(db, 'tasks', meetingId),
-      s => setMeetingOf(s.exists() ? { id: s.id, title: String(s.data().title ?? '') } : null), () => setMeetingOf(null))
-  }, [meetingId])
+  /** The task a follow-up came from: its number only, if not shared with this person. */
+  const origin = useTaskGlance(task?.followUpOf)
   const [comments, setComments] = useState<TaskComment[]>([])
   const [history, setHistory] = useState<TaskHistory[]>([])
   const [links, setLinks] = useState<TaskLink[]>([])
-  const [linkUrl, setLinkUrl] = useState('')
-  const [linkLabel, setLinkLabel] = useState('')
   const [comment, setComment] = useState('')
   /** The comment being edited, and its text so far. */
   const [editingComment, setEditingComment] = useState<{ id: string; text: string } | null>(null)
@@ -87,7 +90,33 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   })
   const [draft, setDraft] = useState({ title: '', date: '', targetDate: '', priority: 'medium' as TaskPriority, notes: '', estimate: '' })
   const [step, setStep] = useState('')
+  /** A checklist started from ⋯ (the section shows only once it has steps, or while starting one). */
+  const [checklistOpen, setChecklistOpen] = useState(false)
+  /** The comment box, opened by Add comment (and kept open while it holds a draft). */
+  const [composing, setComposing] = useState(false)
+  /**
+   * The task's header (number, title, its line, status, ⋯) stays in view while
+   * the task scrolls, just under the app's own top bar: its height is measured,
+   * since it differs by screen and by the phone's notch.
+   */
+  const [barTop, setBarTop] = useState(0)
+  const [stuck, setStuck] = useState(false)
+  useEffect(() => {
+    const bar = document.querySelector('header.oc-safe-top') as HTMLElement | null
+    const measure = () => setBarTop(bar ? bar.getBoundingClientRect().height : 0)
+    measure()
+    const ro = bar && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+    if (bar) ro?.observe(bar)
+    const onScroll = () => setStuck(window.scrollY > 8)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => { ro?.disconnect(); window.removeEventListener('scroll', onScroll) }
+  }, [])
+  /** Opens the file picker of the Files section, which stays hidden until there are files. */
+  const openFilePicker = useRef<(() => void) | null>(null)
   const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
+  /** Logging time, opened from ⋯. */
+  const [timeOpen, setTimeOpen] = useState(false)
   const { modal, showConfirm, showDanger } = useConfirm()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -178,13 +207,25 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   // Labels: the same people as the checklist (firestore.rules).
   const canLabel = !closed && live && (isAssignee || isOwner || closer)
   const taskLabels = labelsOf(task, allLabels)
+  // A follow-up: anyone on the task who makes tasks at all. A meeting's, only
+  // its manager (it is theirs alone).
+  const mayFollowUp = !isFieldStaff(appUser) && !task.request && (task.kind ? isOwner : true)
+  // Sub-tasks: under an ordinary task that is not one itself, by anyone on it who makes tasks.
+  const mayAddSub = !isFieldStaff(appUser) && !task.parentId && !task.kind && !task.request && !closed && live
+  const openSubs = Math.max(0, (task.subTotal ?? 0) - (task.subDone ?? 0))
+  const subsWarning = openSubs > 0 ? `${openSubs} sub-task${openSubs === 1 ? ' is' : 's are'} still open.` : ''
+  // Links to other tasks: the same people as labels and the checklist.
+  const canRelate = !closed && live && (isAssignee || isOwner || closer)
+  const relations = task.relations ?? []
   const canStopSeries = !!series?.active && (series.reporterUid === appUser.uid || closer)
 
   /** Marking Done with steps unticked is allowed, after asking. */
   const moveTo = async (s: Task['status']) => {
     if (s === 'done' && openItems > 0
       && !await showConfirm('Mark it done?', `${openItems} of ${items.length} checklist steps are not ticked.`, 'Mark done')) return
-    await run(() => moveTask(appUser, task, s))
+    if (s === 'done' && subsWarning
+      && !await showConfirm('Mark it done?', `${subsWarning} Mark this one done anyway?`, 'Mark done')) return
+    await act(`Moving it to ${STATUS_LABEL[s]}`, `Moved to ${STATUS_LABEL[s]}`)(() => moveTask(appUser, task, s))
   }
   /** People who may be named with @: everyone on the task but the writer. */
   const mentionable = task.viewerUids.filter(u => u !== appUser.uid)
@@ -217,12 +258,19 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
     return parts.map((p, i) => i % 2 ? <span key={i} style={{ color: t.text, fontWeight: 500 }}>{p}</span> : p)
   }
 
-  const run = async (fn: () => Promise<void>) => {
+  const run = async (fn: () => Promise<void>, say?: { doing: string; done: string }): Promise<boolean> => {
     setBusy(true); setError('')
-    try { await fn() } catch (e: any) {
-      setError(e?.code === 'permission-denied' ? 'That change was refused.' : 'Could not save that. Try again.')
-    } finally { setBusy(false) }
+    const id = toast(`${say?.doing ?? 'Saving'}…`, 'busy')
+    // A slow connection: say so, rather than look stuck.
+    const slow = window.setTimeout(() => retoast(id, `Still ${(say?.doing ?? 'saving').replace(/^./, c => c.toLowerCase())}… the connection is slow`), 5000)
+    try { await fn(); toast(say?.done ?? 'Saved', 'ok'); return true } catch (e: any) {
+      const msg = e?.code === 'permission-denied' ? 'That change was refused.' : 'Could not save that. Try again.'
+      setError(msg); toast(msg, 'warn')
+      return false
+    } finally { window.clearTimeout(slow); setBusy(false) }
   }
+  /** `act('Saving labels', 'Labels saved')(fn)`: run, with what it is doing shown. */
+  const act = (doing: string, done: string) => (fn: () => Promise<void>) => run(fn, { doing, done })
 
   const describe = (h: TaskHistory) => {
     switch (h.action) {
@@ -234,6 +282,8 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
       case 'comment_edited': return 'edited a comment'
       case 'comment_deleted': return h.to ? `deleted a comment by ${h.to}` : 'deleted a comment'
       case 'labels': return h.to ? `set the labels: ${h.to}` : 'took the labels off'
+      case 'related': return `linked it: ${h.to}`
+      case 'unrelated': return `took a link off: ${h.to}`
       case 'linked': return `added a link: ${h.to}`
       case 'unlinked': return `removed a link: ${h.to}`
       case 'attached': return `attached ${h.to}`
@@ -253,9 +303,106 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const short = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
   const stamp = (at?: number | null) => at ? when(at) : ''
 
+  /** Open one of the forms under Linked tasks (only one at a time) and bring it into view. */
+  const openForm = (f: 'followup' | 'sub' | 'link') => {
+    setAddingFollowUp(f === 'followup'); setAddingSub(f === 'sub'); setLinking(f === 'link')
+    if (f !== 'link') { setLinkPick(null); setLinkType('related') }
+    window.setTimeout(() => document.querySelector('[data-testid="task-linked-form"]')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60)
+  }
+  const startEdit = () => {
+    setDraft({ title: task.title, date: task.date, targetDate: task.targetDate ?? '', priority: task.priority, notes: task.notes ?? '',
+      estimate: task.estimateMins ? String(task.estimateMins) : '' })
+    setEditing(true)
+    window.setTimeout(() => document.querySelector('[data-testid="task-edit"]')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+  }
+  const lockedWhy = 'Start your day first'
+  /** Open the comment box: unfolds the comments if folded, and brings it into view. */
+  const startComment = () => {
+    if (!showComments) {
+      setShowComments(true)
+      try { localStorage.setItem('oc-comments-hidden', '0') } catch { /* private mode */ }
+    }
+    setComposing(true)
+    window.setTimeout(() => document.querySelector('[data-testid="task-comments"]')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60)
+  }
+  const mayLogTime = isAssignee && !closed && !task.logged
+  /** Why this person cannot change the status (shown on hover), or '' if they can. */
+  const statusWhy = canMove ? ''
+    : closed ? (closer ? 'Closed. Reopen it to change the status.' : 'Closed. Only a manager or admin can reopen it.')
+    : task.request && !live ? (task.request === 'pending' ? `Waiting for ${task.assigneeName} to accept it.` : `This request was ${task.request}.`)
+    : !isAssignee ? `Only ${task.assigneeName} changes the status: it is their task.`
+    : ''
+  /** The status, by ⋯: a pill for everyone; a dropdown for the one who moves it. */
+  const statusPill = (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '9px 14px', borderRadius: 999,
+      border: `1px solid ${t.border2}`, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap',
+      color: task.status === 'blocked' ? t.warn : t.text }}>
+      <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0,
+        background: task.status === 'blocked' ? t.warn : isFinished(task) ? t.text3 : task.status === 'todo' ? t.border2 : t.text }} />
+      {label(task.status)}
+      {canMove && <span aria-hidden style={{ fontSize: 11, color: t.text3 }}>▾</span>}
+    </span>
+  )
+  const menu: MenuItem[] = []
+  if (sharing) menu.push({ label: 'Share link', aria: 'Share a link to this task', go: async () => {
+    const r = await shareTask(task)
+    if (r === 'copied') toast('Link copied')
+    else if (r === 'failed') toast('Could not copy the link', 'warn')
+  } })
+  menu.push({ label: 'Add comment', go: startComment, off: locked, offWhy: lockedWhy })
+  if (canEdit && !editing) menu.push({ label: 'Edit', aria: 'Edit task', go: startEdit, off: locked, offWhy: lockedWhy })
+  const scrollTo = (id: string) => window.setTimeout(() => document.querySelector(`[data-testid="${id}"]`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60)
+  if (canLabel && allLabels.length > 0 && !labelDraft)
+    menu.push({ label: taskLabels.length ? 'Change labels' : 'Add labels', off: locked, offWhy: lockedWhy,
+      go: () => { setLabelDraft(taskLabels.map(l => l.id)); scrollTo('task-label-section') } })
+  if (canCheck && !checklistOpen)
+    menu.push({ label: items.length ? 'Add a step' : 'Add checklist', go: () => { setChecklistOpen(true); scrollTo('task-checklist') },
+      off: locked || items.length >= MAX_CHECKLIST, offWhy: locked ? lockedWhy : `Up to ${MAX_CHECKLIST} steps` })
+  menu.push({ label: 'Attach files', go: () => openFilePicker.current?.(), off: locked, offWhy: lockedWhy })
+  if (mayLogTime && !timeOpen)
+    menu.push({ label: 'Log time', go: () => { setTimeOpen(true); scrollTo('task-time') }, off: locked, offWhy: lockedWhy })
+  if (mayFollowUp) menu.push({ label: task.kind ? 'Add follow-up' : 'Create follow-up', go: () => openForm('followup'), off: locked, offWhy: lockedWhy })
+  if (mayAddSub) menu.push({ label: 'Add sub-task', go: () => openForm('sub'), off: locked, offWhy: lockedWhy })
+  if (canRelate && !task.kind) menu.push({ label: 'Link a task', go: () => openForm('link'),
+    off: locked || relations.length >= MAX_RELATIONS, offWhy: locked ? lockedWhy : `Up to ${MAX_RELATIONS} links` })
+  if (mayDelete(appUser, task)) menu.push({ label: 'Delete', aria: 'Delete task', danger: true, off: locked || busy, offWhy: lockedWhy,
+    go: async () => {
+      const others = task.assigneeUid !== appUser.uid ? ` ${task.assigneeName.split(' ')[0]} is told it was deleted.` : ''
+      if (!await showDanger('Delete this task?',
+        `“${task.title}” goes for good, with its comments, links and files. This cannot be undone.${others}`,
+        'Delete task')) return
+      await act('Deleting the task', 'Task deleted')(async () => { await deleteTask(appUser, task); onBack() })
+    } })
+
+  // Linked tasks: each group shows only when it has something in it.
+  const byType = (k: TaskRelationType) => relations.filter(r => r.type === k)
+  const hiddenSubs = Math.max(0, (task.subTotal ?? 0) - subTasks.length)
+  const anyLinked = !!origin || !!parent || subTasks.length > 0 || hiddenSubs > 0 || followUps.length > 0 || relations.length > 0
+  const linkedCount = (origin ? 1 : 0) + (parent ? 1 : 0) + Math.max(subTasks.length, task.subTotal ?? 0) + followUps.length + relations.length
+  const formOpen = (addingFollowUp && mayFollowUp) || (addingSub && mayAddSub) || (linking && canRelate)
+  const unlink = (r: TaskRelation) => canRelate
+    ? () => act('Taking the link off', 'Link taken off')(() => setRelation(appUser, task, { id: r.id, title: '' }, r.type, false)) : undefined
+  const taskRow = (f: Task) => (
+    <button key={f.id} type="button" className="oc-row" disabled={!onOpenTask} onClick={() => onOpenTask?.(f.id!)}
+      style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%', textAlign: 'left',
+        background: 'none', border: 'none', padding: '7px 0',
+        cursor: onOpenTask ? 'pointer' : 'default', fontSize: 14, color: isFinished(f) ? t.text3 : t.text }}>
+      <span style={{ textDecoration: isFinished(f) ? 'line-through' : 'none' }}>
+        {f.title}<span style={{ color: t.text3, fontSize: 12 }}>{` · #${taskCode(f.id!)} · ${f.assigneeUid === appUser.uid ? 'you' : f.assigneeName}`}</span>
+      </span>
+      <span style={{ fontSize: 13, color: t.text2, whiteSpace: 'nowrap' }}>{label(f.status)}</span>
+    </button>
+  )
+
   return (
     <div data-testid="task-detail" style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
-      <PageHeader eyebrow={`Task #${taskCode(task.id)} · ${label(task.status)}`} title={task.title}
+      <div data-testid="task-header" style={{ position: 'sticky', top: barTop, zIndex: 40, background: t.bg,
+        paddingBottom: 10, borderBottom: `1px solid ${stuck ? t.border : 'transparent'}`, transition: 'border-color .2s' }}>
+      <PageHeader eyebrow={`Task #${taskCode(task.id)}`} title={task.title}
         subtitle={task.kind ? [task.date, kindLabel(task)].join(' · ') : task.request ? [
           `request from ${task.reporterName} to ${task.assigneeName}`,
           task.neededBy ? `hoped for by ${short(task.neededBy)}` : '',
@@ -268,32 +415,39 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
           SOURCE_LABEL[sourceOf(task)],
           task.seriesId ? 'repeats' : '',
         ].filter(Boolean).join(' · ')}
-        right={sharing &&
+        right={
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-            <GhostButton ariaLabel="Share a link to this task" onClick={async () => {
-              const r = await shareTask(task)
-              setShared(r === 'copied' ? 'Link copied' : r === 'failed' ? 'Could not copy the link' : '')
-              if (r === 'copied') window.setTimeout(() => setShared(''), 2500)
-            }}>Share</GhostButton>
-            {shared && <span data-testid="task-share-status" role="status"
-              style={{ fontSize: 12, color: t.text3 }}>{shared}</span>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <div data-testid="task-status-control">
+                {canMove ? (
+                  <ActionMenu label={`Status: ${label(task.status)}`} trigger={statusPill}
+                    disabled={locked || busy} disabledWhy={locked ? lockedWhy : undefined}
+                    items={WORKER_STATUSES.map(st => ({ label: STATUS_LABEL[st], checked: st === task.status, go: () => moveTo(st) }))} />
+                ) : (
+                  <span aria-label={`Status: ${label(task.status)}. ${statusWhy}`} title={statusWhy}
+                    style={{ cursor: 'help' }}>{statusPill}</span>
+                )}
+              </div>
+              <ActionMenu items={menu} label="Task actions" testId="task-menu" />
+            </div>
           </div>
         }
         onBack={onBack} />
+      </div>
       {/* The task's own area: everything about it sits in one bordered box,
           the same shape as its card on the board. */}
-      <div data-testid="task-area" style={{ margin: '24px 20px', padding: '22px 20px',
+      <div data-testid="task-area" style={{ margin: '14px 20px 24px', padding: '22px 20px',
         background: t.card, border: `1px solid ${t.cardBorder}`, borderRadius: 18, boxShadow: t.shadow,
-        display: 'flex', flexDirection: 'column', gap: 28 }}>
+        display: 'flex', flexDirection: 'column', gap: 26 }}>
         {locked && <Note tone="warn"><span data-testid="task-gate">{gateText}</span></Note>}
         {/* Before the day is started every control in here is off at once;
             files and links still open, being plain links. */}
-        <fieldset disabled={locked} style={{ border: 'none', padding: 0, margin: 0, minWidth: 0,
-          display: 'flex', flexDirection: 'column', gap: 28 }}>
-        {task.notes && !editing && <div style={{ fontSize: 14, color: t.text2, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{task.notes}</div>}
+        <fieldset disabled={locked} className="oc-task-sections" style={{ border: 'none', padding: 0, margin: 0, minWidth: 0,
+          display: 'flex', flexDirection: 'column', gap: 26 }}>
+        {task.notes && !editing && <div data-testid="task-description" style={{ fontSize: 14, color: t.text2, lineHeight: 1.6, overflowWrap: 'anywhere' }}><RichText text={task.notes} /></div>}
 
         {(task.completedAt || closed || task.reopenCount) ? (
-          <div data-testid="task-closing" style={{ fontSize: 13, color: t.text2, lineHeight: 1.6 }}>
+          <div data-testid="task-closing" style={{ ...panelStyle(t), fontSize: 13, color: t.text2, lineHeight: 1.6 }}>
             {task.completedAt ? <div>Done {stamp(task.completedAt)}</div> : null}
             {closed && <div>Closed by {task.closedByName} · {stamp(task.closedAt)}</div>}
             {task.reopenCount ? (
@@ -309,7 +463,10 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
           <div data-testid="close-reopen" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {canClose && (
-                <PrimaryButton disabled={busy} onClick={() => run(() => closeTask(appUser, task))}>Close</PrimaryButton>
+                <PrimaryButton disabled={busy} onClick={async () => {
+                  if (subsWarning && !await showConfirm('Close it?', `${subsWarning} Close this one anyway?`, 'Close anyway')) return
+                  await act('Closing it', 'Closed')(() => closeTask(appUser, task))
+                }}>Close</PrimaryButton>
               )}
               {canReopen && !reopening && (
                 <GhostButton disabled={busy} onClick={() => setReopening(true)}>Reopen</GhostButton>
@@ -323,7 +480,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                     style={{ ...inputStyle(t, { missing: !reopenNote.trim() }), resize: 'vertical', fontFamily: 'inherit' }} />
                 </Field>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <PrimaryButton disabled={busy || !reopenNote.trim()} onClick={() => run(async () => {
+                  <PrimaryButton disabled={busy || !reopenNote.trim()} onClick={() => act('Reopening it', 'Reopened: back to In progress')(async () => {
                     await reopenTask(appUser, task, reopenNote); setReopening(false); setReopenNote('')
                   })}>Reopen to In progress</PrimaryButton>
                   <GhostButton onClick={() => { setReopening(false); setReopenNote('') }}>Cancel</GhostButton>
@@ -333,41 +490,33 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
           </div>
         )}
 
-        {(taskLabels.length > 0 || (canLabel && allLabels.length > 0)) && (
-          <div data-testid="task-label-section">
+        {(taskLabels.length > 0 || (labelDraft && canLabel)) && (
+          <div data-testid="task-label-section" style={panelStyle(t)}>
             <div style={{ marginBottom: 8 }}><Eyebrow>Labels</Eyebrow></div>
             {labelDraft ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <LabelPicker all={allLabels} value={labelDraft} onChange={setLabelDraft} />
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <GhostButton disabled={busy} onClick={() => run(async () => {
+                  <GhostButton disabled={busy} onClick={() => act('Saving labels', 'Labels saved')(async () => {
                     await setTaskLabels(appUser, task, labelDraft, allLabels); setLabelDraft(null)
                   })}>Save labels</GhostButton>
                   <GhostButton onClick={() => setLabelDraft(null)}>Cancel</GhostButton>
                 </div>
               </div>
             ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {taskLabels.length ? <LabelChips labels={taskLabels} size="normal" />
-                  : <span style={{ fontSize: 13, color: t.text3 }}>None yet</span>}
-                {canLabel && allLabels.length > 0 && (
-                  <GhostButton onClick={() => setLabelDraft(taskLabels.map(l => l.id))}>
-                    {taskLabels.length ? 'Change' : 'Add labels'}
-                  </GhostButton>
-                )}
-              </div>
+              <LabelChips labels={taskLabels} size="normal" />
             )}
           </div>
         )}
 
-        {(items.length > 0 || canCheck) && (
-          <div data-testid="task-checklist">
+        {(items.length > 0 || (checklistOpen && canCheck)) && (
+          <div data-testid="task-checklist" style={panelStyle(t)}>
             <div style={{ marginBottom: 8 }}><Eyebrow>Checklist{items.length ? ` · ${checklistProgress(task)}` : ''}</Eyebrow></div>
-            {items.map(i => (
-              <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 10, borderTop: `0.5px solid ${t.border}`, minHeight: 44 }}>
+            {items.map((i, n) => (
+              <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 10, borderTop: n ? `0.5px solid ${t.border}` : 'none', minHeight: 44, padding: '4px 0' }}>
                 <button type="button" className="oc-action" role="checkbox" aria-checked={i.done}
                   aria-label={i.text} disabled={!canCheck || busy}
-                  onClick={() => run(() => toggleItem(appUser, task, i.id))}
+                  onClick={() => act('Saving the checklist', 'Checklist updated')(() => toggleItem(appUser, task, i.id))}
                   style={{ width: 22, height: 22, flexShrink: 0, borderRadius: 5, padding: 0, fontSize: 13, lineHeight: '20px',
                     cursor: canCheck ? 'pointer' : 'default', color: t.bg,
                     border: `0.5px solid ${i.done ? t.text2 : t.border2}`, background: i.done ? t.text2 : 'transparent' }}>
@@ -383,26 +532,29 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                   )}
                 </span>
                 {canCheck && (
-                  <GhostButton ariaLabel={`Remove “${i.text}”`} disabled={busy}
-                    onClick={() => run(() => removeItem(appUser, task, i.id))}>✕</GhostButton>
+                  <IconButton ariaLabel={`Remove “${i.text}”`} disabled={busy}
+                    onClick={() => act('Removing the step', 'Step removed')(() => removeItem(appUser, task, i.id))}>✕</IconButton>
                 )}
               </div>
             ))}
-            {canCheck && items.length < MAX_CHECKLIST && (
-              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            {checklistOpen && canCheck && items.length < MAX_CHECKLIST && (
+              <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
                 <input value={step} onChange={e => setStep(e.target.value)} maxLength={CHECKLIST_TEXT_MAX}
+                  autoFocus
+                  onKeyUp={e => { if (e.key === 'Escape') { setChecklistOpen(false); setStep('') } }}
                   aria-label="New checklist step" placeholder={items.length ? 'Add a step' : 'Break it into steps'}
-                  onKeyDown={e => { if (e.key === 'Enter' && step.trim()) { e.preventDefault(); run(async () => { await addItems(appUser, task, [step]); setStep('') }) } }}
-                  style={{ ...inputStyle(t), flex: 1, width: 'auto' }} />
+                  onKeyDown={e => { if (e.key === 'Enter' && step.trim()) { e.preventDefault(); act('Adding the step', 'Step added')(async () => { await addItems(appUser, task, [step]); setStep('') }) } }}
+                  style={{ ...inputStyle(t), flex: '1 1 220px', width: 'auto' }} />
                 <GhostButton disabled={busy || !step.trim()}
-                  onClick={() => run(async () => { await addItems(appUser, task, [step]); setStep('') })}>Add step</GhostButton>
+                  onClick={() => act('Adding the step', 'Step added')(async () => { await addItems(appUser, task, [step]); setStep('') })}>Add step</GhostButton>
+                <GhostButton onClick={() => { setChecklistOpen(false); setStep('') }}>{items.length ? 'Done' : 'Cancel'}</GhostButton>
               </div>
             )}
           </div>
         )}
 
-        {(task.estimateMins || task.spentMins || (isAssignee && live)) && !task.logged ? (
-          <div data-testid="task-time">
+        {(task.estimateMins || task.spentMins || (timeOpen && mayLogTime)) && !task.logged ? (
+          <div data-testid="task-time" style={panelStyle(t)}>
             <div style={{ marginBottom: 8 }}><Eyebrow>Time</Eyebrow></div>
             <div style={{ fontSize: 14, color: overEstimate(task) ? t.warn : t.text2 }}>
               {task.estimateMins ? `Estimated ${minutesLabel(task.estimateMins)}` : 'No estimate'}
@@ -410,21 +562,22 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
               {task.spentMins ? `${minutesLabel(task.spentMins)} spent` : 'nothing logged yet'}
               {overEstimate(task) ? ` · ${minutesLabel(task.spentMins! - task.estimateMins!)} over` : ''}
             </div>
-            {task.assigneeUid === appUser.uid && !closed && (
+            {timeOpen && mayLogTime && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
                 <ChipGroup value={logMins} onChange={setLogMins}
                   options={[{ id: '15' as const, label: '15m' }, { id: '30' as const, label: '30m' },
                     { id: '60' as const, label: '1h' }, { id: '120' as const, label: '2h' }]} />
-                <GhostButton disabled={busy || !logMins} onClick={() => run(async () => {
-                  await logTime(appUser, task, Number(logMins)); setLogMins('')
+                <GhostButton disabled={busy || !logMins} onClick={() => act('Logging time', 'Time logged')(async () => {
+                  await logTime(appUser, task, Number(logMins)); setLogMins(''); setTimeOpen(false)
                 })}>Log time</GhostButton>
+                <GhostButton onClick={() => { setTimeOpen(false); setLogMins('') }}>Cancel</GhostButton>
               </div>
             )}
           </div>
         ) : null}
 
         {task.request && (
-          <div data-testid="task-request" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div data-testid="task-request" style={{ ...panelStyle(t), display: 'flex', flexDirection: 'column', gap: 10 }}>
             <Note tone={task.request === 'declined' ? 'warn' : 'plain'}>
               {task.request === 'pending'
                 ? (isAssignee
@@ -440,7 +593,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                   onChange={e => setDeclineNote(e.target.value)} placeholder="Why you are declining — the manager sees this"
                   style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit' }} />
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <PrimaryButton disabled={busy || !declineNote.trim()} onClick={() => run(async () => {
+                  <PrimaryButton disabled={busy || !declineNote.trim()} onClick={() => act('Declining', 'Request declined')(async () => {
                     await answerRequest(appUser, task, 'declined', declineNote); setDeclining(false); setDeclineNote('')
                   })}>Decline</PrimaryButton>
                   <GhostButton onClick={() => { setDeclining(false); setDeclineNote('') }}>Cancel</GhostButton>
@@ -448,7 +601,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
               </div>
             ) : (
               <div style={{ display: 'flex', gap: 8 }}>
-                <PrimaryButton disabled={busy} onClick={() => run(() => answerRequest(appUser, task, 'accepted'))}>Accept</PrimaryButton>
+                <PrimaryButton disabled={busy} onClick={() => act('Accepting', 'Accepted: it is your task now')(() => answerRequest(appUser, task, 'accepted'))}>Accept</PrimaryButton>
                 <GhostButton disabled={busy} onClick={() => setDeclining(true)}>Decline</GhostButton>
               </div>
             ))}
@@ -456,7 +609,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
               <div>
                 <GhostButton disabled={busy} onClick={async () => {
                   if (await showConfirm('Withdraw this request?', `${task.assigneeName} is told you no longer need it.`, 'Withdraw'))
-                    await run(() => withdrawRequest(appUser, task))
+                    await act('Withdrawing', 'Request withdrawn')(() => withdrawRequest(appUser, task))
                 }}>Withdraw</GhostButton>
               </div>
             )}
@@ -466,7 +619,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
         {/* A call-back: who to call, and the way to log it. Logging the call
             is what closes it (or moves it, if they are still interested). */}
         {task.callBack && (
-          <div data-testid="task-call-back" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div data-testid="task-call-back" style={{ ...panelStyle(t), display: 'flex', flexDirection: 'column', gap: 10 }}>
             <Eyebrow>Call back</Eyebrow>
             <div style={{ fontSize: 14, color: t.text, lineHeight: 1.6 }}>
               {task.callBack.name}
@@ -492,53 +645,8 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
           </div>
         )}
 
-        {meetingOf && (
-          <div data-testid="task-meeting-of" style={{ fontSize: 13, color: t.text2 }}>
-            Follow-up to the meeting{' '}
-            {onOpenTask ? (
-              <button type="button" className="oc-action" onClick={() => onOpenTask(meetingOf.id)}
-                style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: t.text, cursor: 'pointer',
-                  textDecoration: 'underline', textDecorationColor: t.border2, textUnderlineOffset: 3 }}>
-                “{meetingOf.title}”
-              </button>
-            ) : `“${meetingOf.title}”`}
-          </div>
-        )}
-
-        {task.kind && (
-          <div data-testid="task-followups">
-            <div style={{ marginBottom: 10 }}><Eyebrow>{`Follow-ups · ${followUps.length}`}</Eyebrow></div>
-            {followUps.map(f => (
-              <button key={f.id} type="button" className="oc-row" disabled={!onOpenTask} onClick={() => onOpenTask?.(f.id!)}
-                style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%', textAlign: 'left',
-                  background: 'none', border: 'none', borderTop: `0.5px solid ${t.border}`, padding: '9px 0',
-                  cursor: onOpenTask ? 'pointer' : 'default', fontSize: 14, color: isFinished(f) ? t.text3 : t.text }}>
-                <span style={{ textDecoration: isFinished(f) ? 'line-through' : 'none' }}>
-                  {f.title}<span style={{ color: t.text3, fontSize: 12 }}>{` · ${f.assigneeUid === appUser.uid ? 'you' : f.assigneeName}`}</span>
-                </span>
-                <span style={{ fontSize: 13, color: t.text2, whiteSpace: 'nowrap' }}>{label(f.status)}</span>
-              </button>
-            ))}
-            {followUps.length === 0 && !addingFollowUp && (
-              <div style={{ fontSize: 13, color: t.text3, marginBottom: 8 }}>
-                What has to happen because of it: each one is an ordinary task, for you or someone on your team.
-              </div>
-            )}
-            {task.reporterUid === appUser.uid && (addingFollowUp ? (
-              <div style={{ marginTop: 10 }}>
-                <TaskForm team={team} followUpOf={task} defaultDate={localDateStr()}
-                  onDone={() => setAddingFollowUp(false)} onCancel={() => setAddingFollowUp(false)} />
-              </div>
-            ) : (
-              <div style={{ marginTop: 8 }}>
-                <GhostButton onClick={() => setAddingFollowUp(true)}>Add follow-up</GhostButton>
-              </div>
-            ))}
-          </div>
-        )}
-
         {series && (
-          <div data-testid="task-series" style={{ fontSize: 13, color: t.text2, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div data-testid="task-series" style={{ ...panelStyle(t), fontSize: 13, color: t.text2, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
             <span>
               {series.active ? `Repeats: ${repeatLabel(series.repeat)}${series.endDate ? `, until ${short(series.endDate)}` : ''}`
                 : `Stopped repeating${series.stoppedByName ? ` (${series.stoppedByName})` : ''}`}
@@ -546,43 +654,98 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
             {canStopSeries && (
               <GhostButton disabled={busy} onClick={async () => {
                 if (await showConfirm('Stop repeating?', 'No more of these are made. The ones already made stay.', 'Stop repeating')) {
-                  await run(() => stopSeries(appUser, series))
+                  await act('Stopping the repeat', 'Stopped repeating')(() => stopSeries(appUser, series))
                 }
               }}>Stop repeating</GhostButton>
             )}
           </div>
         )}
 
-        {canMove && (
-          <div data-testid="move-to">
-            <div style={{ marginBottom: 8 }}><Eyebrow>Move to</Eyebrow></div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {WORKER_STATUSES.filter(s => s !== task.status).map(s => (
-                <GhostButton key={s} disabled={busy} onClick={() => moveTo(s)}>
-                  {STATUS_LABEL[s]}
-                </GhostButton>
-              ))}
+        {(anyLinked || formOpen) && (
+          // Its own panel, tinted and lifted off the task's card, so every group
+          // and any form opened here plainly belongs to Linked tasks.
+          <div data-testid="task-relations" style={panelStyle(t)}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Icon name="link" size={15} stroke={2.2} />
+              <Eyebrow>{linkedCount ? `Linked tasks · ${linkedCount}` : 'Linked tasks'}</Eyebrow>
             </div>
-          </div>
-        )}
-
-        {(canEdit || mayDelete(appUser, task)) && !editing && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {canEdit && (
-              <GhostButton onClick={() => {
-                setDraft({ title: task.title, date: task.date, targetDate: task.targetDate ?? '', priority: task.priority, notes: task.notes ?? '',
-                  estimate: task.estimateMins ? String(task.estimateMins) : '' })
-                setEditing(true)
-              }}>Edit</GhostButton>
+            {byType('blocked_by').length > 0 && (
+              <LinkGroup title="Blocked by" testId="task-blocked-by">
+                {(task.openBlockers ?? 0) > 0 && (
+                  <div data-testid="task-waiting" style={{ margin: '4px 0 8px' }}>
+                    <Note tone="warn">{`Waiting on ${task.openBlockers} unfinished task${task.openBlockers === 1 ? '' : 's'}. Its person is told when it is done.`}</Note>
+                  </div>
+                )}
+                {byType('blocked_by').map(r => <RelatedRow key={r.id} rel={r} locked={locked} onOpenTask={onOpenTask} onRemove={unlink(r)} />)}
+              </LinkGroup>
             )}
-            {mayDelete(appUser, task) && (
-              <GhostButton disabled={busy} onClick={async () => {
-                const others = task.assigneeUid !== appUser.uid ? ` ${task.assigneeName.split(' ')[0]} is told it was deleted.` : ''
-                if (!await showDanger('Delete this task?',
-                  `“${task.title}” goes for good, with its comments, links and files. This cannot be undone.${others}`,
-                  'Delete task')) return
-                await run(async () => { await deleteTask(appUser, task); onBack() })
-              }}>Delete</GhostButton>
+            {byType('blocks').length > 0 && (
+              <LinkGroup title="Blocks" testId="task-blocks">
+                {byType('blocks').map(r => <RelatedRow key={r.id} rel={r} locked={locked} onOpenTask={onOpenTask} onRemove={unlink(r)} />)}
+              </LinkGroup>
+            )}
+            {parent && (
+              <LinkGroup title="Sub-task of" testId="task-parent">
+                <GlanceRow id={task.parentId!} glance={parent} onOpenTask={onOpenTask} />
+              </LinkGroup>
+            )}
+            {(subTasks.length > 0 || hiddenSubs > 0) && (
+              <LinkGroup testId="task-subtasks"
+                title={`Sub-tasks · ${task.subDone ?? subTasks.filter(isFinished).length} of ${task.subTotal ?? subTasks.length} done`}>
+                {subTasks.map(taskRow)}
+                {hiddenSubs > 0 && (
+                  <div style={{ fontSize: 13, color: t.text3, padding: '6px 0' }}>{`+${hiddenSubs} not shared with you`}</div>
+                )}
+              </LinkGroup>
+            )}
+            {origin && (
+              <LinkGroup title={origin !== 'hidden' && origin.meeting ? 'Follow-up to the meeting' : 'Follow-up of'} testId="task-followup-of">
+                <GlanceRow id={task.followUpOf!} glance={origin} onOpenTask={onOpenTask} />
+              </LinkGroup>
+            )}
+            {followUps.length > 0 && (
+              <LinkGroup title={`Follow-ups · ${followUps.length}`} testId="task-followups">
+                {followUps.map(taskRow)}
+              </LinkGroup>
+            )}
+            {byType('related').length > 0 && (
+              <LinkGroup title="Related to" testId="task-related">
+                {byType('related').map(r => <RelatedRow key={r.id} rel={r} locked={locked} onOpenTask={onOpenTask} onRemove={unlink(r)} />)}
+              </LinkGroup>
+            )}
+
+            {formOpen && (
+              <div data-testid="task-linked-form" className="oc-framed" style={{ marginTop: 16 }}>
+                {addingFollowUp && mayFollowUp && (
+                  <TaskForm team={team} followUpOf={task} defaultDate={localDateStr()}
+                    defaultAssignee={task.kind ? undefined : task.assigneeUid}
+                    onDone={() => setAddingFollowUp(false)} onCancel={() => setAddingFollowUp(false)} />
+                )}
+                {addingSub && mayAddSub && (
+                  <TaskForm team={team} parentOf={task} defaultDate={localDateStr()} defaultAssignee={task.assigneeUid}
+                    onDone={() => setAddingSub(false)} onCancel={() => setAddingSub(false)} />
+                )}
+                {linking && canRelate && (
+                  <FormBox title="Link a task" sub="Both tasks show the link. Only people on the other task see what it is." testId="task-link-form">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <ChipGroup value={linkType} onChange={setLinkType}
+                        options={(['related', 'blocked_by', 'blocks'] as TaskRelationType[]).map(k => ({ id: k, label: RELATION_LABEL[k] }))} />
+                      <TaskPicker picked={linkPick} onPick={setLinkPick} label="Task to link"
+                        exclude={[task.id!, ...relations.map(r => r.id)]} />
+                      {linkType === 'blocked_by' && (
+                        <div style={{ fontSize: 13, color: t.text3 }}>If that task is not finished, this one moves to Blocked.</div>
+                      )}
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <GhostButton disabled={busy || !linkPick || relations.length >= MAX_RELATIONS} onClick={() => act('Linking', 'Linked')(async () => {
+                          await setRelation(appUser, task, linkPick!, linkType, true)
+                          setLinking(false); setLinkPick(null); setLinkType('related')
+                        })}>Link</GhostButton>
+                        <GhostButton onClick={() => { setLinking(false); setLinkPick(null) }}>Cancel</GhostButton>
+                      </div>
+                    </div>
+                  </FormBox>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -605,23 +768,23 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                 options={ESTIMATE_OPTIONS.some(o => o.value === draft.estimate) ? ESTIMATE_OPTIONS
                   : [...ESTIMATE_OPTIONS, { value: draft.estimate, label: minutesLabel(Number(draft.estimate)) }]} />
             </Field>
-            <Field label="Notes">
-              <textarea rows={3} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })}
-                style={{ ...inputStyle(t), resize: 'vertical', fontFamily: 'inherit' }} />
+            <Field label="Description">
+              <GrowingTextarea value={draft.notes} onChange={v => setDraft({ ...draft, notes: v })} aria-label="Description"
+                rows={3} style={{ ...inputStyle(t), fontFamily: 'inherit' }} />
             </Field>
             {reassignTo.length > 0 && (
               <Field label="For">
                 <CustomSelect value={task.assigneeUid}
                   onChange={uid => {
                     const to = uid === appUser.uid ? appUser : reassignTo.find(u => u.uid === uid)
-                    if (to) run(() => reassignTask(appUser, task, to))
+                    if (to) act('Handing it over', 'Handed over')(() => reassignTask(appUser, task, to))
                   }}
                   options={[appUser, ...reassignTo.filter(u => u.uid !== appUser.uid)]
                     .map(u => ({ value: u.uid, label: u.uid === appUser.uid ? `${u.name} (you)` : u.name }))} />
               </Field>
             )}
             <div style={{ display: 'flex', gap: 8 }}>
-              <PrimaryButton disabled={busy || !draft.title.trim() || (!!draft.targetDate && draft.targetDate < draft.date)} onClick={() => run(async () => {
+              <PrimaryButton disabled={busy || !draft.title.trim() || (!!draft.targetDate && draft.targetDate < draft.date)} onClick={() => act('Saving your changes', 'Changes saved')(async () => {
                 const patch: Record<string, unknown> = {}
                 if (draft.title.trim() !== task.title) patch.title = draft.title.trim()
                 if (draft.date !== task.date) patch.date = draft.date
@@ -640,13 +803,15 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
 
         {error && <Note tone="warn">{error}</Note>}
 
-        <TaskFiles task={task} />
+        <TaskFiles task={task} openPicker={openFilePicker} />
 
-        <div data-testid="task-links">
+        {/* Web links are no longer added here (paste them in the description or a
+            comment, where they open); ones added before still show. */}
+        {links.length > 0 && <div data-testid="task-links" style={panelStyle(t)}>
           <div style={{ marginBottom: 10 }}><Eyebrow>Links · {links.length}</Eyebrow></div>
-          {links.map(l => (
+          {links.map((l, n) => (
             <div key={l.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12,
-              borderTop: `0.5px solid ${t.border}`, padding: '9px 0' }}>
+              borderTop: n ? `0.5px solid ${t.border}` : 'none', padding: '9px 0' }}>
               <span style={{ minWidth: 0 }}>
                 <a href={l.url} target="_blank" rel="noopener noreferrer"
                   style={{ display: 'block', fontSize: 14, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -657,25 +822,15 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                 </span>
               </span>
               {(l.byUid === appUser.uid || isOwner || isAdminRole(appUser)) && (
-                <GhostButton ariaLabel={`Remove link ${l.label || hostOf(l.url)}`} disabled={busy}
-                  onClick={() => run(() => removeLink(appUser, task, l))}>Remove</GhostButton>
+                <IconButton ariaLabel={`Remove link ${l.label || hostOf(l.url)}`} disabled={busy}
+                  onClick={() => act('Removing the link', 'Link removed')(() => removeLink(appUser, task, l))}>✕</IconButton>
               )}
             </div>
           ))}
-          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <input value={linkUrl} onChange={e => setLinkUrl(e.target.value)} placeholder="Paste a link (Drive, Canva, the post…)"
-              aria-label="Link" inputMode="url" style={{ ...inputStyle(t), flex: '2 1 220px', width: 'auto' }} />
-            <input value={linkLabel} onChange={e => setLinkLabel(e.target.value)} placeholder="Name (optional)"
-              aria-label="Link name" style={{ ...inputStyle(t), flex: '1 1 140px', width: 'auto' }} />
-            <GhostButton disabled={busy || !linkUrl.trim()} onClick={() => run(async () => {
-              const url = normaliseUrl(linkUrl)
-              if (!url) { setError('That does not look like a web address.'); return }
-              await addLink(appUser, task, url, linkLabel); setLinkUrl(''); setLinkLabel('')
-            })}>Add link</GhostButton>
-          </div>
-        </div>
+        </div>}
 
-        <div data-testid="task-comments">
+        {(comments.length > 0 || composing || !!comment || missingComment) && <div data-testid="task-comments" style={panelStyle(t)}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           {/* Not a <button>: the day lock disables every button in this fieldset,
               and showing or hiding comments is reading, which stays open. */}
           <div role="button" tabIndex={0} className="oc-action" aria-expanded={showComments}
@@ -686,6 +841,11 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                      marginBottom: showComments ? 2 : 0, width: 'fit-content' }}>
             <span style={{ fontSize: 12, color: t.text3 }}>{showComments ? '▾' : '▸'}</span>
             <Eyebrow>{`Comments · ${comments.length}`}</Eyebrow>
+          </div>
+          {/* A quick way in, beside the heading; ⋯ → Add comment does the same. */}
+          {!(composing || comment) && (
+            <IconButton ariaLabel="Add comment" onClick={startComment}>＋</IconButton>
+          )}
           </div>
           {showComments && (<>
           {missingComment && (
@@ -698,15 +858,17 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
               Also on it, by a mention: {addedNames.join(', ')}
             </div>
           )}
-          {comments.map(c => {
+          {comments.map((c, n) => {
             const mine = c.byUid === appUser.uid
             const edit = editingComment?.id === c.id ? editingComment : null
             const open = !!edit
             return (
               <div key={c.id} id={`comment-${c.id}`} data-testid="task-comment"
                 data-highlighted={flashComment === c.id ? 'true' : undefined}
-                style={{ borderTop: `0.5px solid ${t.border}`, padding: '10px 8px', margin: '0 -8px', borderRadius: 10,
-                         background: flashComment === c.id ? t.bg3 : 'transparent', transition: 'background 0.6s' }}>
+                // Each comment hangs off its own small bar, inside the Comments bar.
+                style={{ borderLeft: `2px solid ${flashComment === c.id ? t.border2 : t.bg3}`, padding: '6px 8px 6px 14px',
+                         margin: `${n ? 12 : 6}px 0 0 4px`, borderRadius: '0 10px 10px 0',
+                         background: flashComment === c.id ? t.bg3 : 'transparent', transition: 'background 0.6s, border-color 0.6s' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: t.text3 }}>
                   <span style={{ flex: 1, minWidth: 0 }}>
                     {c.byName} · {when(c.at)}{c.editedAt ? ' · edited' : ''}
@@ -730,7 +892,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                           mine ? 'It goes for good. This cannot be undone.'
                                : `${c.byName}’s comment goes for good. This cannot be undone.`,
                           'Delete comment')) return
-                        await run(() => deleteComment(appUser, task, c.id!, c.byName))
+                        await act('Deleting the comment', 'Comment deleted')(() => deleteComment(appUser, task, c.id!, c.byName))
                       } : undefined} />
                   )}
                 </div>
@@ -742,7 +904,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
                     <div style={{ display: 'flex', gap: 8, marginTop: 8, justifyContent: 'flex-end' }}>
                       <GhostButton onClick={() => setEditingComment(null)}>Cancel</GhostButton>
                       <GhostButton disabled={busy || !edit.text.trim() || edit.text.trim() === c.text}
-                        onClick={() => run(async () => {
+                        onClick={() => act('Saving the comment', 'Comment saved')(async () => {
                           await editComment(appUser, task.id!, c.id!, edit.text); setEditingComment(null)
                         })}>Save</GhostButton>
                     </div>
@@ -774,33 +936,39 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
               </Note>
             </div>
           )}
-          <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'flex-start' }}>
-            <GrowingTextarea value={comment} onChange={setComment} aria-label="Comment"
-              placeholder={mentionable.length || outsiders.length ? 'Write a comment — type @ to mention someone' : 'Write a comment'}
-              style={{ ...inputStyle(t), fontFamily: 'inherit', flex: 1 }} />
-            <GhostButton disabled={busy || !comment.trim() || joining.length > MAX_BRING_IN} onClick={() => run(async () => {
-              // Cleared on the press, not when the server answers; put back if it fails.
-              const text = comment
-              setComment('')
-              try { await addComment(appUser, task, text, mentionable, outsiders) }
-              catch (e) { setComment(c => c || text); throw e }
-            })}>Post</GhostButton>
-          </div>
+          {composing || comment ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 16 }}>
+              <GrowingTextarea value={comment} onChange={setComment} aria-label="Comment" autoFocus
+                onKeyDown={e => { if (e.key === 'Escape' && !comment.trim()) setComposing(false) }}
+                placeholder={mentionable.length || outsiders.length ? 'Write a comment — type @ to mention someone' : 'Write a comment'}
+                style={{ ...inputStyle(t), fontFamily: 'inherit' }} />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <GhostButton disabled={busy || !comment.trim() || joining.length > MAX_BRING_IN} onClick={() => act('Posting', 'Comment posted')(async () => {
+                  // Cleared and closed on the press, not when the server answers; put back if it fails.
+                  const text = comment
+                  setComment(''); setComposing(false)
+                  try { await addComment(appUser, task, text, mentionable, outsiders) }
+                  catch (e) { setComment(c => c || text); throw e }
+                })}>Post</GhostButton>
+                <GhostButton onClick={() => { setComment(''); setComposing(false) }}>Cancel</GhostButton>
+              </div>
+            </div>
+          ) : null}
           </>)}
-        </div>
+        </div>}
 
         {modal}
         </fieldset>
         {/* History: folded away until asked for. Outside the fieldset, so it
             still opens before the day is started. */}
-        <div data-testid="task-history">
+        <div data-testid="task-history" style={panelStyle(t)}>
           <button type="button" className="oc-action" onClick={() => setShowHistory(v => !v)} aria-expanded={showHistory}
             style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', minHeight: 44, display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ fontSize: 12, color: t.text3 }}>{showHistory ? '▾' : '▸'}</span>
             <Eyebrow>{`History · ${history.length}`}</Eyebrow>
           </button>
-          {showHistory && history.map(h => (
-            <div key={h.id} style={{ fontSize: 13, color: t.text2, padding: '6px 0', borderTop: `0.5px solid ${t.border}` }}>
+          {showHistory && history.map((h, n) => (
+            <div key={h.id} style={{ fontSize: 13, color: t.text2, padding: '6px 0', borderTop: n ? `0.5px solid ${t.border}` : 'none' }}>
               <span style={{ color: t.text }}>{h.byName}</span> {describe(h)}
               <span style={{ color: t.text3 }}> · {when(h.at)}</span>
             </div>
@@ -811,23 +979,52 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   )
 }
 
-/**
- * A text box that grows with what is typed, so the whole comment can be read
- * before it is posted. Past half the screen it scrolls instead.
- */
-function GrowingTextarea({ value, onChange, style, ...rest }: {
-  value: string; onChange: (v: string) => void; style?: CSSProperties
-  placeholder?: string; autoFocus?: boolean; 'aria-label'?: string
-}) {
-  const ref = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`
-  }, [value])
+/** A group under Linked tasks: a small heading and its rows. */
+function LinkGroup({ title, testId, children }: { title: string; testId: string; children: React.ReactNode }) {
+  const { t } = useTheme()
   return (
-    <textarea ref={ref} rows={2} value={value} onChange={e => onChange(e.target.value)} {...rest}
-      style={{ ...style, resize: 'none', overflowY: 'auto', maxHeight: '50vh', minHeight: 64, boxSizing: 'border-box' }} />
+    <div data-testid={testId} style={{ marginTop: 12 }}>
+      <div style={{ fontSize: 12, fontWeight: 600, color: t.text3, marginBottom: 4 }}>{title}</div>
+      {children}
+    </div>
+  )
+}
+
+/** Another task at a glance: its title if this person may open it, else only its number. */
+function GlanceRow({ id, glance: g, onOpenTask, menu }: {
+  id: string; glance: TaskGlance | 'hidden' | null; onOpenTask?: (id: string) => void; menu?: React.ReactNode
+}) {
+  const { t } = useTheme()
+  const hidden = g === 'hidden'
+  const finished = g && g !== 'hidden' && isFinished({ status: g.status } as Task)
+  return (
+    <div data-testid="task-relation" style={{ display: 'flex', alignItems: 'center', gap: 10,
+      padding: '8px 0', fontSize: 14 }}>
+      {hidden || !g ? (
+        <span style={{ flex: 1, color: t.text3 }}>{`#${taskCode(id)}`}{hidden ? ' · not shared with you' : ''}</span>
+      ) : (
+        <button type="button" className="oc-action" disabled={!onOpenTask} onClick={() => onOpenTask?.(g.id)}
+          style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', padding: 0, font: 'inherit',
+                   color: finished ? t.text3 : t.text, cursor: onOpenTask ? 'pointer' : 'default',
+                   textDecoration: finished ? 'line-through' : 'none' }}>
+          {g.title}<span style={{ color: t.text3, fontSize: 12 }}>{` · #${taskCode(g.id)} · ${g.assigneeName}`}</span>
+        </button>
+      )}
+      {g && g !== 'hidden' && <span style={{ fontSize: 13, color: t.text2, whiteSpace: 'nowrap' }}>{STATUS_LABEL[g.status]}</span>}
+      {menu}
+    </div>
+  )
+}
+
+/** A link made by hand (related, blocked by, blocks), with its own ⋯ to unlink it. */
+function RelatedRow({ rel, locked, onOpenTask, onRemove }: {
+  rel: TaskRelation; locked: boolean; onOpenTask?: (id: string) => void; onRemove?: () => void
+}) {
+  const g = useTaskGlance(rel.id)
+  const code = taskCode(rel.id)
+  return (
+    <GlanceRow id={rel.id} glance={g} onOpenTask={onOpenTask}
+      menu={onRemove && <ActionMenu label={`Link actions #${code}`}
+        items={[{ label: 'Unlink', aria: `Unlink #${code}`, go: onRemove, off: locked, offWhy: 'Start your day first', danger: true }]} />} />
   )
 }

@@ -1049,14 +1049,16 @@ service cloud.firestore {
       return d.get('request', 'accepted') == 'accepted';
     }
 
-    // A follow-up names the meeting it came from, which has to be a meeting
-    // set by whoever is making the follow-up.
+    // A follow-up names the task (or meeting) it came from, by id only, and
+    // whoever makes it must be able to open that task.
     function followUpOk(d) {
       return !('followUpOf' in d)
         || (d.followUpOf is string && !('followUpTitle' in d)
             && !('kind' in d)
-            && get(/databases/$(database)/documents/tasks/$(d.followUpOf)).data.get('kind', null) != null
-            && get(/databases/$(database)/documents/tasks/$(d.followUpOf)).data.reporterUid == request.auth.uid);
+            && exists(/databases/$(database)/documents/tasks/$(d.followUpOf))
+            // Any task its maker can open: a meeting is its manager's alone,
+            // so only they can follow one up, as before.
+            && seesTask(get(/databases/$(database)/documents/tasks/$(d.followUpOf))));
     }
 
     // A checklist (up to 20 lines), an estimate (up to 100 hours) and the time
@@ -1067,7 +1069,22 @@ service cloud.firestore {
         && (!('estimateMins' in d) || (d.estimateMins is int && d.estimateMins > 0 && d.estimateMins <= 6000))
         && (!('spentMins' in d) || (d.spentMins is int && d.spentMins >= 0 && d.spentMins <= 100000))
         // Labels: up to three ids from the super admin's list (config/settings.taskLabels).
-        && (!('labels' in d) || (d.labels is list && d.labels.size() <= 3));
+        && (!('labels' in d) || (d.labels is list && d.labels.size() <= 3))
+        // Links to other tasks: up to ten (functions/taskLinks.js writes the far ends).
+        && (!('relations' in d) || (d.relations is list && d.relations.size() <= 10));
+    }
+
+    // A sub-task names its parent: a task its maker can open, which is not a
+    // sub-task itself (one level only), not a meeting and not a request.
+    function parentOk(d) {
+      return !('parentId' in d)
+        || (d.parentId is string
+            && !('kind' in d) && !('request' in d)
+            && exists(/databases/$(database)/documents/tasks/$(d.parentId))
+            && seesTask(get(/databases/$(database)/documents/tasks/$(d.parentId)))
+            && !('parentId' in get(/databases/$(database)/documents/tasks/$(d.parentId)).data)
+            && get(/databases/$(database)/documents/tasks/$(d.parentId)).data.get('kind', null) == null
+            && !('request' in get(/databases/$(database)/documents/tasks/$(d.parentId)).data));
     }
 
     // A task made by a repeating task: its id is the series and the day, so
@@ -1205,6 +1222,9 @@ service cloud.firestore {
         && !('spentMins' in request.resource.data)
         && seriesTaskOk(id, request.resource.data)
         && followUpOk(request.resource.data)
+        && parentOk(request.resource.data)
+        // Kept by the server only (functions/taskLinks.js); links are added after.
+        && !request.resource.data.keys().hasAny(['subTotal', 'subDone', 'openBlockers', 'relations'])
         && ('request' in request.resource.data
             ? newRequestOk(request.resource.data)
             : (mayAssignTask(request.resource.data.assigneeUid)
@@ -1318,6 +1338,18 @@ service cloud.firestore {
             || mayCloseTask(resource.data.assigneeUid))
         && resource.data.status != 'closed'
         && onlyChanged(['checklist', 'updatedAt'])
+        && extrasOk(request.resource.data);
+
+      // Links to other tasks: added and taken off by the person it is for,
+      // whoever set it, and whoever closes their work (an admin too). Not once
+      // it is closed. The server writes the other end.
+      allow update: if approved()
+        && liveTask(resource.data)
+        && (resource.data.assigneeUid == request.auth.uid
+            || resource.data.reporterUid == request.auth.uid
+            || mayCloseTask(resource.data.assigneeUid))
+        && resource.data.status != 'closed'
+        && onlyChanged(['relations', 'updatedAt'])
         && extrasOk(request.resource.data);
 
       // Labels: set by the person it is for, whoever set it, and whoever
