@@ -507,7 +507,7 @@ const MOVE_TEXT: Record<string, string> = {
   indent_in: 'Received against an indent',
   indent_out: 'Sent against an indent',
   sale: 'Sold, seen on a stock check',
-  adjustment: 'Stock correction on a count',
+  adjustment: 'Stock correction on a stock check',
 }
 
 export function stockReport(

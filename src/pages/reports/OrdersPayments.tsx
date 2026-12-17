@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { collection, query, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
@@ -8,7 +8,8 @@ import type {
 import { useTheme } from '../../context/ThemeContext'
 import { useAuth } from '../../context/AuthContext'
 import { useCanSee, useTeam } from '../../data/team'
-import { PageHeader, Eyebrow, StatusDot, StatCard, Section, Segmented, Note } from '../../components/ui'
+import { PageHeader, Eyebrow, StatusDot, StatCard, Section, Segmented, Note, ShowHide, ChipGroup, inputStyle } from '../../components/ui'
+import { usePaged } from '../../components/Pager'
 import CustomSelect from '../../components/CustomSelect'
 import ActionMenu from '../../components/ActionMenu'
 import { Icon } from '../../components/icons'
@@ -114,6 +115,51 @@ export default function OrdersPayments({ onBack }: Props) {
   const stock = useMemo(() => stockReport(ledger, parties, allocations, filters),
     [ledger, parties, allocations, from, to, today, rep, product, supplier, sees])
 
+  // ── search, filter and pages, per table ──
+  const [openShop, setOpenShop] = useState<Set<string>>(new Set())
+  const [openStock, setOpenStock] = useState<Set<string>>(new Set())
+  const [shopQ, setShopQ] = useState('')
+  const [shopKind, setShopKind] = useState<'all' | 'new' | 'restock'>('all')
+  const shopRows = useMemo(() => report.shops.filter(s =>
+    (shopKind === 'all' || (shopKind === 'new') === s.isNew) && matches(shopQ, [s.name, s.place, s.supplier, s.bookedBy])),
+    [report.shops, shopQ, shopKind])
+  const shopPage = usePaged(shopRows, PAGE)
+  const [lapsedQ, setLapsedQ] = useState('')
+  const lapsedRows = useMemo(() => report.lapsed.filter(r => matches(lapsedQ, [r.name, r.place, r.supplier, r.bookedBy])),
+    [report.lapsed, lapsedQ])
+  const lapsedPage = usePaged(lapsedRows, PAGE)
+  const [stockQ, setStockQ] = useState('')
+  const [stockKind, setStockKind] = useState<'all' | 'counted' | 'not' | 'flagged'>('all')
+  const stockFits = (r: StockRow) =>
+    (stockKind === 'all' || (stockKind === 'counted' && r.countedNow) || (stockKind === 'not' && !r.countedNow)
+      || (stockKind === 'flagged' && (r.still || r.largeCorrection)))
+    && matches(stockQ, [r.name, r.place, r.sub, r.lookAfter?.name ?? ''])
+  const distRows = useMemo(() => stock.distributors.filter(stockFits), [stock, stockQ, stockKind])
+  const stockShopRows = useMemo(() => stock.shops.filter(stockFits), [stock, stockQ, stockKind])
+  const distPage = usePaged(distRows, PAGE)
+  const stockShopPage = usePaged(stockShopRows, PAGE)
+  // Each paged table's box, so turning a page can bring its first row into view.
+  const shopBox = useRef<HTMLDivElement>(null)
+  const lapsedBox = useRef<HTMLDivElement>(null)
+  const distBox = useRef<HTMLDivElement>(null)
+  const stockShopBox = useRef<HTMLDivElement>(null)
+  // Turning a page brings the table's first row back into view.
+  useTopOnPage(shopPage.offset, shopBox)
+  useTopOnPage(lapsedPage.offset, lapsedBox)
+  useTopOnPage(distPage.offset, distBox)
+  useTopOnPage(stockShopPage.offset, stockShopBox)
+
+  // Sections the viewer has hidden, kept between visits.
+  const [hidden, setHidden] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]')) } catch { return new Set() }
+  })
+  const toggleHidden = (id: string) => setHidden(h => {
+    const x = new Set(h); x.has(id) ? x.delete(id) : x.add(id)
+    try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...x])) } catch { /* private mode */ }
+    return x
+  })
+  const mod = (id: string) => ({ id, hidden: hidden.has(id), onToggle: () => toggleHidden(id) })
+
   // Reps who have booked anything the viewer may see.
   const repOptions = useMemo(() => {
     const m = new Map<string, string>()
@@ -128,8 +174,6 @@ export default function OrdersPayments({ onBack }: Props) {
     ? team.approved.filter(u => u.uid !== viewer?.uid && sees(u.uid) && u.managerId === viewer?.uid).map(u => u.name)
     : [], [manager, team, sees, viewer])
 
-  const [openShop, setOpenShop] = useState<Set<string>>(new Set())
-  const [openStock, setOpenStock] = useState<Set<string>>(new Set())
   const flip = (set: (f: (s: Set<string>) => Set<string>) => void, id: string) =>
     set(s => { const x = new Set(s); x.has(id) ? x.delete(id) : x.add(id); return x })
 
@@ -184,7 +228,7 @@ export default function OrdersPayments({ onBack }: Props) {
   })
   const quiet: CSSProperties = { fontSize: 12, color: t.text3, lineHeight: 1.45 }
   const rowLine = `0.5px solid ${t.border}`
-  const tableBox: CSSProperties = { overflowX: 'auto' }
+  const tableBox: CSSProperties = { overflowX: 'auto', scrollMarginTop: 80 }
 
   const Sub = ({ children, style }: { children: ReactNode; style?: CSSProperties }) =>
     <div style={{ ...quiet, ...style }}>{children}</div>
@@ -209,14 +253,14 @@ export default function OrdersPayments({ onBack }: Props) {
     return (
       <>
         {r.countedNow
-          ? <Dot tone={all ? 'good' : 'neutral'}>Counted {shortDate(r.lastCount!.date)}</Dot>
-          : <Dot tone="warn">Not counted this month</Dot>}
+          ? <Dot tone={all ? 'good' : 'neutral'}>Stock checked {shortDate(r.lastCount!.date)}</Dot>
+          : <Dot tone="warn">Not checked this month</Dot>}
         <Sub style={{ marginLeft: 16 }}>
           {r.countedNow ? `by ${r.lastCount!.by}`
-            : r.lastCount ? `last ${shortDate(r.lastCount.date)} by ${r.lastCount.by}` : 'never counted'}
+            : r.lastCount ? `last ${shortDate(r.lastCount.date)} by ${r.lastCount.by}` : 'never checked'}
         </Sub>
         {r.countedNow && !all && (
-          <Sub style={{ marginLeft: 16 }}>{r.countedProducts} of {r.products.length} products counted</Sub>
+          <Sub style={{ marginLeft: 16 }}>{r.countedProducts} of {r.products.length} products checked</Sub>
         )}
         {r.still && (
           <div style={{ marginTop: 6 }}>
@@ -230,15 +274,15 @@ export default function OrdersPayments({ onBack }: Props) {
   }
   const notKnown = <span style={quiet}>Not known</span>
   const coverText = (c: number | null) => c === null ? notKnown : `${c.toFixed(1)} weeks`
-  const startNote = (c?: Count) => c ? `counted ${shortDate(c.date)}` : 'not counted yet'
-  const endNote = (r: StockRow) => !r.countedNow ? 'on record, not counted'
-    : r.endUncounted > 0 ? `${n(r.endUncounted)} of it not counted`
-    : r.receivedSinceCount > 0 ? `${n(r.receivedSinceCount)} received since the count` : ''
+  const startNote = (c?: Count) => c ? `checked ${shortDate(c.date)}` : 'not checked yet'
+  const endNote = (r: StockRow) => !r.countedNow ? 'on record, not checked'
+    : r.endUncounted > 0 ? `${n(r.endUncounted)} of it not checked`
+    : r.receivedSinceCount > 0 ? `${n(r.receivedSinceCount)} received since the check` : ''
   const notSentNote = (k: number) => k > 0
     ? `${n(k)} booked, not sent ${to < today ? `by ${shortDate(to)}` : 'yet'}` : ''
 
-  const stockTable = (rows: StockRow[], distributors: boolean) => (
-    <div className="oc-cardbox oc-stack-wrap" style={tableBox}>
+  const stockTable = (rows: StockRow[], shown: StockRow[], distributors: boolean, pager: ReactNode, box: RefObject<HTMLDivElement>) => (<>
+    <div ref={box} className="oc-cardbox oc-stack-wrap" style={tableBox}>
       <table className="oc-stack" data-testid={distributors ? 'op-stock-distributors' : 'op-stock-shops'}
         style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 980 }}>
         <thead>
@@ -249,12 +293,15 @@ export default function OrdersPayments({ onBack }: Props) {
             <th style={th()}>{distributors ? 'Sent on' : 'Sold'}</th>
             <th style={th()}>Corrections</th>
             <th style={th()}>Stock at<br />month end</th>
-            <th style={th('left')}>Last counted</th>
+            <th style={th('left')}>Stock checked</th>
             <th style={th('right', true)} aria-sort="ascending">Weeks of<br />cover ↑</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map(r => {
+          {shown.length === 0 && (
+            <tr><td colSpan={8} className="oc-detail" style={{ ...td('left'), color: t.text2 }}>Nothing matches.</td></tr>
+          )}
+          {shown.map(r => {
             const open = openStock.has(r.partyId)
             const sentTotal = r.sentApp + (r.sold ?? 0)
             return (
@@ -279,16 +326,16 @@ export default function OrdersPayments({ onBack }: Props) {
                     {distributors ? (
                       <>{sentTotal ? n(sentTotal) : '—'}
                         {r.sentApp > 0 && <Sub>{n(r.sentApp)} to shops in the app{r.countedNow ? '' : ' only'}</Sub>}
-                        {(r.sold ?? 0) > 0 && <Sub>{n(r.sold!)} seen on a count</Sub>}</>
+                        {(r.sold ?? 0) > 0 && <Sub>{n(r.sold!)} seen on a stock check</Sub>}</>
                     ) : r.sold === null
-                      ? <>{notKnown}{r.setBalance && <Sub>the count set the balance</Sub>}</>
+                      ? <>{notKnown}{r.setBalance && <Sub>the check set the balance</Sub>}</>
                       : n(r.sold)}
                   </td>
                   <td data-label="Corrections" style={td()}>{r.corrections ? (r.corrections > 0 ? '+' : '−') + n(Math.abs(r.corrections)) : '—'}</td>
                   <td data-label="Stock at month end" style={td()}>
                     <span style={{ fontWeight: 600 }}>{n(r.end)}</span>{endNote(r) && <Sub>{endNote(r)}</Sub>}
                   </td>
-                  <td data-label="Last counted" style={td('left')}><CountCell r={r} /></td>
+                  <td data-label="Stock checked" style={td('left')}><CountCell r={r} /></td>
                   <td data-label="Weeks of cover" style={td('right', { whiteSpace: 'nowrap' })}>{coverText(r.cover)}</td>
                 </tr>
                 {open && r.products.map(l => (
@@ -302,9 +349,9 @@ export default function OrdersPayments({ onBack }: Props) {
                     </td>
                     <td data-label="Corrections" style={td()}>{l.corrections ? (l.corrections > 0 ? '+' : '−') + n(Math.abs(l.corrections)) : '—'}</td>
                     <td data-label="Stock at month end" style={td()}><span style={{ fontWeight: 600 }}>{n(l.end)}</span></td>
-                    <td data-label="Last counted" style={td('left')}>
-                      {l.countedNow ? <><Dot tone="good">Counted {shortDate(l.lastCount!.date)}</Dot><Sub style={{ marginLeft: 16 }}>by {l.lastCount!.by}</Sub></>
-                        : <Dot tone="warn">Not counted this month</Dot>}
+                    <td data-label="Stock checked" style={td('left')}>
+                      {l.countedNow ? <><Dot tone="good">Stock checked {shortDate(l.lastCount!.date)}</Dot><Sub style={{ marginLeft: 16 }}>by {l.lastCount!.by}</Sub></>
+                        : <Dot tone="warn">Not checked this month</Dot>}
                     </td>
                     <td data-label="Weeks of cover" style={td()}>
                       {(() => {
@@ -343,17 +390,18 @@ export default function OrdersPayments({ onBack }: Props) {
             <td data-label="Received" style={td('right', { fontWeight: 600 })}>{n(sumBy(rows, r => r.received))}</td>
             <td data-label={distributors ? 'Sent on' : 'Sold'} style={td('right', { fontWeight: 600 })}>
               {distributors ? n(sumBy(rows, r => r.sentApp + (r.sold ?? 0)))
-                : <>{n(sumBy(rows, r => r.sold ?? 0))}<Sub>counted shops only</Sub></>}
+                : <>{n(sumBy(rows, r => r.sold ?? 0))}<Sub>checked shops only</Sub></>}
             </td>
             <td data-label="Corrections" style={td('right', { fontWeight: 600 })}>{(() => { const c = sumBy(rows, r => r.corrections); return c ? (c > 0 ? '+' : '−') + n(Math.abs(c)) : '—' })()}</td>
             <td data-label="Stock at month end" style={td('right', { fontWeight: 600 })}>{n(sumBy(rows, r => r.end))}</td>
-            <td data-label="Counted" style={td('left', { fontWeight: 600 })}>{rows.filter(r => r.countedNow).length} of {rows.length} counted</td>
+            <td data-label="Stock checked" style={td('left', { fontWeight: 600 })}>{rows.filter(r => r.countedNow).length} of {rows.length} checked</td>
             <td />
           </tr>
         </tfoot>
       </table>
     </div>
-  )
+    {pager}
+  </>)
 
   return (
     <div className="oc-page" data-testid="orders-payments">
@@ -422,7 +470,7 @@ export default function OrdersPayments({ onBack }: Props) {
 
         {ready && report.any && (<>
           {/* ── 1. the month in numbers ── */}
-          <Section label="The month in numbers">
+          <Module label="The month in numbers" {...mod('numbers')}>
             <div data-testid="op-tiles" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
               {distOnly ? (<>
                 <StatCard value={n(tl.distPackets)} label="Packets through distributors"
@@ -484,11 +532,16 @@ export default function OrdersPayments({ onBack }: Props) {
                 })()}
               </div>
             )}
-          </Section>
+          </Module>
 
           {/* ── 2. by shop ── */}
-          <Section label="By shop" right={<span style={quiet}>{report.shops.length} shop{report.shops.length === 1 ? '' : 's'} · sorted by packets</span>}>
-            <div className="oc-cardbox oc-stack-wrap" style={tableBox}>
+          <Module label="By shop" {...mod('shops')}
+            info={<span style={quiet}>{shopRows.length === report.shops.length ? '' : `${shopRows.length} of `}{report.shops.length} shop{report.shops.length === 1 ? '' : 's'} · sorted by packets</span>}>
+            <Toolbar q={shopQ} setQ={setShopQ} placeholder="Search by shop, place, supplier or rep" testId="op-shop-search">
+              <ChipGroup value={shopKind} onChange={setShopKind}
+                options={[{ id: 'all', label: 'All' }, { id: 'new', label: `New · ${tl.newShops}` }, { id: 'restock', label: `Restock · ${tl.restocked}` }]} />
+            </Toolbar>
+            <div ref={shopBox} className="oc-cardbox oc-stack-wrap" style={tableBox}>
               <table className="oc-stack" data-testid="op-shops" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 1080 }}>
                 <thead>
                   <tr>
@@ -507,7 +560,10 @@ export default function OrdersPayments({ onBack }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {report.shops.map(s => {
+                  {shopRows.length === 0 && (
+                    <tr><td colSpan={11} className="oc-detail" style={{ ...td('left'), color: t.text2 }}>No shop matches.</td></tr>
+                  )}
+                  {shopPage.shown.map(s => {
                     const open = openShop.has(s.partyId)
                     return (
                       <Fragment key={s.partyId}>
@@ -600,29 +656,30 @@ export default function OrdersPayments({ onBack }: Props) {
                 </tbody>
                 <tfoot>
                   <tr style={{ borderTop: rowLine }}>
-                    <td colSpan={3} style={td('left', { fontWeight: 600 })}>{report.shops.length} shop{report.shops.length === 1 ? '' : 's'}</td>
-                    <td data-label="Orders" style={td('right', { fontWeight: 600 })}>{sumBy(report.shops, s => s.orders)}</td>
-                    <td data-label="Packets" style={td('right', { fontWeight: 600 })}>{n(sumBy(report.shops, s => s.packets))}</td>
-                    <td data-label="Value" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(tl.billed)}</td>
+                    <td colSpan={3} style={td('left', { fontWeight: 600 })}>{shopRows.length} shop{shopRows.length === 1 ? '' : 's'}{shopRows.length < report.shops.length ? ' shown' : ''}</td>
+                    <td data-label="Orders" style={td('right', { fontWeight: 600 })}>{sumBy(shopRows, s => s.orders)}</td>
+                    <td data-label="Packets" style={td('right', { fontWeight: 600 })}>{n(sumBy(shopRows, s => s.packets))}</td>
+                    <td data-label="Value" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(sumBy(shopRows, s => s.billed ?? 0))}</td>
                     <td />
-                    <td data-label="Billed" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(tl.billed)}</td>
-                    <td data-label="Paid" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(tl.paidOnMonth)}</td>
-                    <td data-label="Due" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(Math.max(0, tl.billed - tl.paidOnMonth))}</td>
-                    <td data-label="Outstanding" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(sumBy(report.shops, s => s.outstanding ?? 0))}</td>
+                    <td data-label="Billed" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(sumBy(shopRows, s => s.billed ?? 0))}</td>
+                    <td data-label="Paid" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(sumBy(shopRows, s => s.paid ?? 0))}</td>
+                    <td data-label="Due" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(sumBy(shopRows, s => s.due ?? 0))}</td>
+                    <td data-label="Outstanding" style={td('right', { fontWeight: 600 })}>{distOnly ? '—' : rupees(sumBy(shopRows, s => s.outstanding ?? 0))}</td>
                   </tr>
                 </tfoot>
               </table>
             </div>
-            {!distOnly && tl.outstandingElsewhere > 0 && (
+            {shopPage.pager}
+            {!distOnly && tl.outstandingElsewhere > 0 && shopRows.length === report.shops.length && (
               <p style={{ ...quiet, margin: '8px 4px 0' }}>
                 Outstanding in this table is {rupees(sumBy(report.shops, s => s.outstanding ?? 0))}. The tile above adds {rupees(tl.outstandingElsewhere)} owed
                 by customers who did not order this month.
               </p>
             )}
-          </Section>
+          </Module>
 
           {/* ── 3. by rep ── */}
-          <Section label="By rep">
+          <Module label="By rep" {...mod('reps')}>
             <div className="oc-cardbox oc-stack-wrap" style={tableBox}>
               <table className="oc-stack" data-testid="op-reps" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 760 }}>
                 <thead>
@@ -651,17 +708,20 @@ export default function OrdersPayments({ onBack }: Props) {
                 </tbody>
               </table>
             </div>
-          </Section>
+          </Module>
 
           {/* ── 4. didn't reorder ── */}
-          <Section label="Didn’t reorder"
-            right={<span style={quiet}>Ordered in the last {REORDER_MONTHS} months, not this month · longest gap first</span>}>
+          <Module label="Didn’t reorder" {...mod('lapsed')}
+            info={<span style={quiet}>{report.lapsed.length} · ordered in the last {REORDER_MONTHS} months, not this month · longest gap first</span>}>
+            {report.lapsed.length > 0 && (
+              <Toolbar q={lapsedQ} setQ={setLapsedQ} placeholder="Search by shop, place, supplier or rep" testId="op-lapsed-search" />
+            )}
             {report.lapsed.length === 0 ? (
               <div className="oc-cardbox" style={{ padding: '16px 18px', fontSize: 14, color: t.text2 }}>
                 Every shop that ordered in the last {REORDER_MONTHS} months ordered again this month.
               </div>
             ) : (
-              <div className="oc-cardbox oc-stack-wrap" style={tableBox}>
+              <div ref={lapsedBox} className="oc-cardbox oc-stack-wrap" style={tableBox}>
                 <table className="oc-stack" data-testid="op-lapsed" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 640 }}>
                   <thead>
                     <tr style={{ borderBottom: rowLine }}>
@@ -670,8 +730,11 @@ export default function OrdersPayments({ onBack }: Props) {
                     </tr>
                   </thead>
                   <tbody>
-                    {report.lapsed.map((r, i) => (
-                      <tr key={r.partyId} data-testid={`op-lapsed-${r.partyId}`} style={{ borderBottom: i < report.lapsed.length - 1 ? rowLine : 'none' }}>
+                    {lapsedRows.length === 0 && (
+                      <tr><td colSpan={6} className="oc-detail" style={{ ...td('left'), color: t.text2 }}>No shop matches.</td></tr>
+                    )}
+                    {lapsedPage.shown.map((r, i) => (
+                      <tr key={r.partyId} data-testid={`op-lapsed-${r.partyId}`} style={{ borderBottom: i < lapsedPage.shown.length - 1 ? rowLine : 'none' }}>
                         <td style={td('left', { minWidth: 180 })}><span style={{ fontWeight: 500 }}>{r.name}</span>{r.place && <Sub>{r.place}</Sub>}</td>
                         <td data-label="Last order" style={td('left')}>{shortDate(r.lastDate)}</td>
                         <td data-label="Gap" style={td('right', { whiteSpace: 'nowrap' })}>{r.gapDays} days</td>
@@ -688,57 +751,69 @@ export default function OrdersPayments({ onBack }: Props) {
                 </table>
               </div>
             )}
-          </Section>
+            {lapsedPage.pager}
+          </Module>
         </>)}
 
         {/* ── 5. stock & sell-through ── shown even in a month with no orders: stock can exist without them. */}
         {loaded.ledger && (stock.distributors.length > 0 || stock.shops.length > 0) && (
-          <Section label="Stock & sell-through" right={<span style={quiet}>{monthEnd} · sorted by weeks of cover, lowest first</span>}>
+          <Module label="Stock & sell-through" {...mod('stock')}
+            info={<span style={quiet}>{monthEnd} · sorted by weeks of cover, lowest first</span>}>
             <div className="oc-cardbox" data-testid="op-stock-summary" style={{ padding: '12px 16px', display: 'flex', flexWrap: 'wrap', gap: '8px 24px' }}>
-              <Dot tone={stock.shopsCounted === stock.shops.length ? 'good' : 'accent'}>{stock.shopsCounted} of {stock.shops.length} shops counted this month</Dot>
+              <Dot tone={stock.shopsCounted === stock.shops.length ? 'good' : 'accent'}>{stock.shopsCounted} of {stock.shops.length} shops' stock checked this month</Dot>
               {stock.distributors.length > 0 && (
-                <Dot tone={stock.distCounted === stock.distributors.length ? 'good' : 'accent'}>{stock.distCounted} of {stock.distributors.length} distributors counted</Dot>
+                <Dot tone={stock.distCounted === stock.distributors.length ? 'good' : 'accent'}>{stock.distCounted} of {stock.distributors.length} distributors checked</Dot>
               )}
               {stock.still > 0 && <Dot tone="warn">{stock.still} with no movement for {STILL_DAYS}+ days</Dot>}
               {stock.large > 0 && <Dot tone="danger">{stock.large} large correction{stock.large === 1 ? '' : 's'}</Dot>}
             </div>
             <p style={{ ...quiet, margin: '8px 4px 0' }}>
-              Stock figures are what the stock ledger adds up to. Sold is only known where a rep counted, so a shop
-              that was not counted reads “Not known”, never 0. Weeks of cover is stock at month end against this
-              month’s rate, for counted products only. A correction of {LARGE_CORRECTION} packets or more is flagged.
+              Stock figures are what the stock ledger adds up to. Sold is only known where a rep did a stock check, so a shop
+              that was not checked reads “Not known”, never 0. Weeks of cover is stock at month end against this
+              month’s rate, for checked products only. A correction of {LARGE_CORRECTION} packets or more is flagged.
             </p>
 
-            {stock.distributors.length > 0 && (<>
+            <div style={{ marginTop: 14 }}>
+              <Toolbar q={stockQ} setQ={setStockQ} placeholder="Search by name, place, supplier or rep" testId="op-stock-search">
+                <ChipGroup value={stockKind} onChange={setStockKind}
+                  options={[{ id: 'all', label: 'All' }, { id: 'counted', label: 'Stock checked' },
+                            { id: 'not', label: 'Not checked' }, { id: 'flagged', label: 'Flagged' }]} />
+              </Toolbar>
+            </div>
+            {distRows.length > 0 && (<>
               <div style={subHead(t)}>Distributors</div>
-              {stockTable(stock.distributors, true)}
+              {stockTable(distRows, distPage.shown, true, distPage.pager, distBox)}
             </>)}
-            {stock.shops.length > 0 && (<>
+            {distRows.length === 0 && stockShopRows.length === 0 && (
+              <div className="oc-cardbox" style={{ padding: '16px 18px', fontSize: 14, color: t.text2, marginTop: 10 }}>Nothing matches.</div>
+            )}
+            {stockShopRows.length > 0 && (<>
               <div style={subHead(t)}>Shops</div>
-              {stockTable(stock.shops, false)}
+              {stockTable(stockShopRows, stockShopPage.shown, false, stockShopPage.pager, stockShopBox)}
             </>)}
 
             {stock.reps.length > 0 && (<>
-              <div style={subHead(t)}>By rep: shops counted</div>
+              <div style={subHead(t)}>By rep: stock checks</div>
               <div className="oc-cardbox oc-stack-wrap" style={tableBox}>
                 <table className="oc-stack" data-testid="op-stock-reps" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 640 }}>
                   <thead>
                     <tr style={{ borderBottom: rowLine }}>
-                      <th style={th('left')}>Rep</th><th style={th()}>Shops counted this month</th>
-                      <th style={th('left')}>Still to count</th><th style={th()}>Packets sold across counted shops</th>
+                      <th style={th('left')}>Rep</th><th style={th()}>Shops checked this month</th>
+                      <th style={th('left')}>Still to check</th><th style={th()}>Packets sold across checked shops</th>
                     </tr>
                   </thead>
                   <tbody>
                     {stock.reps.map((r, i) => (
                       <tr key={r.uid} style={{ borderBottom: i < stock.reps.length - 1 ? rowLine : 'none' }}>
                         <td style={td('left', { fontWeight: 500 })}>{r.name}</td>
-                        <td data-label="Shops counted" style={td('right', { whiteSpace: 'nowrap' })}>{r.counted} of {r.shops}</td>
-                        <td data-label="Still to count" style={td('left')}>
-                          {r.notCounted.length === 0 ? <Dot tone="good">All counted</Dot>
-                            : <><Dot tone="warn">{r.notCounted.length} not counted</Dot><Sub style={{ marginLeft: 16 }}>{r.notCounted.join(', ')}</Sub></>}
+                        <td data-label="Shops checked" style={td('right', { whiteSpace: 'nowrap' })}>{r.counted} of {r.shops}</td>
+                        <td data-label="Still to check" style={td('left')}>
+                          {r.notCounted.length === 0 ? <Dot tone="good">All checked</Dot>
+                            : <><Dot tone="warn">{r.notCounted.length} not checked</Dot><Sub style={{ marginLeft: 16 }}>{r.notCounted.join(', ')}</Sub></>}
                         </td>
                         <td data-label="Packets sold" style={td()}>
                           {n(r.sold)}
-                          {r.setBalance > 0 && <Sub>{r.setBalance} count{r.setBalance === 1 ? '' : 's'} set the balance: sold not known</Sub>}
+                          {r.setBalance > 0 && <Sub>{r.setBalance} check{r.setBalance === 1 ? '' : 's'} set the balance: sold not known</Sub>}
                         </td>
                       </tr>
                     ))}
@@ -746,7 +821,7 @@ export default function OrdersPayments({ onBack }: Props) {
                 </table>
               </div>
             </>)}
-          </Section>
+          </Module>
         )}
       </div>
     </div>
@@ -754,6 +829,67 @@ export default function OrdersPayments({ onBack }: Props) {
 }
 
 // ── small parts ──────────────────────────────────────────────────────────────
+
+/**
+ * When the page of a table changes, scroll so its first row is in view. Not on
+ * first load, and not when the table is already on screen from its top.
+ */
+function useTopOnPage(offset: number, ref: RefObject<HTMLDivElement>) {
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) { first.current = false; return }
+    const box = ref.current
+    if (!box) return
+    const top = box.getBoundingClientRect().top
+    // Clear of the app's top bar on a phone.
+    if (top < 80 || top > window.innerHeight) box.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [offset])
+}
+
+/** Rows a table shows per page. */
+const PAGE = 15
+const HIDDEN_KEY = 'ocealgo_orders_payments_hidden'
+
+/** Every word typed appears somewhere in the fields, case ignored. */
+function matches(q: string, fields: string[]) {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return true
+  const hay = fields.join(' ').toLowerCase()
+  return words.every(w => hay.includes(w))
+}
+
+/** A section with a Show / Hide button; hidden, only its heading stays. */
+function Module({ label, info, hidden, onToggle, id, children }: {
+  label: string; info?: ReactNode; hidden: boolean; onToggle: () => void; id: string; children: ReactNode
+}) {
+  return (
+    <div data-testid={`op-module-${id}`}>
+      <Section label={label} right={
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {!hidden && info}
+          <ShowHide open={!hidden} onToggle={onToggle} testId={`op-toggle-${id}`} />
+        </span>
+      }>
+        {!hidden && children}
+      </Section>
+    </div>
+  )
+}
+
+/** A search box, and any filter chips, above a table. */
+function Toolbar({ q, setQ, placeholder, testId, children }: {
+  q: string; setQ: (v: string) => void; placeholder: string; testId?: string; children?: ReactNode
+}) {
+  const { t } = useTheme()
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+      <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder={placeholder}
+        aria-label={placeholder} data-testid={testId}
+        style={{ ...inputStyle(t), flex: '1 1 260px', maxWidth: 380 }} />
+      {children}
+    </div>
+  )
+}
 
 function Labelled({ label, children, width }: { label: string; children: ReactNode; width?: number }) {
   const { t } = useTheme()
@@ -865,18 +1001,18 @@ function exportSections(
   const stockRows = (rows: StockRow[], dist: boolean) => rows.map(x => [
     x.name, x.place, x.sub, x.start, x.received, dist ? x.sentApp + (x.sold ?? 0) : x.sold === null ? 'Not known' : x.sold,
     x.corrections, x.end,
-    x.countedNow ? `Counted ${shortDate(x.lastCount!.date)} by ${x.lastCount!.by}` : 'Not counted this month',
+    x.countedNow ? `Stock checked ${shortDate(x.lastCount!.date)} by ${x.lastCount!.by}` : 'Not checked this month',
     x.cover === null ? 'Not known' : `${x.cover.toFixed(1)} weeks`,
     [x.still && `No movement ${STILL_DAYS}+ days`, x.largeCorrection && 'Large correction'].filter(Boolean).join(', '),
   ])
   const stockHead = (dist: boolean) => [dist ? 'Distributor' : 'Shop', 'Place', 'Supplied', 'Stock at month start',
     dist ? 'Received from Ocealgo' : 'Received', dist ? 'Sent on' : 'Sold', 'Corrections', 'Stock at month end',
-    'Last counted', 'Weeks of cover', 'Flags']
+    'Stock checked', 'Weeks of cover', 'Flags']
   if (s.distributors.length) out.push({ title: 'Stock, distributors', head: stockHead(true), rows: stockRows(s.distributors, true) })
   if (s.shops.length) out.push({ title: 'Stock, shops', head: stockHead(false), rows: stockRows(s.shops, false) })
   if (s.reps.length) out.push({
     title: 'Stock, by rep',
-    head: ['Rep', 'Shops counted', 'Shops', 'Not counted', 'Packets sold across counted shops'],
+    head: ['Rep', 'Shops checked', 'Shops', 'Not checked', 'Packets sold across checked shops'],
     rows: s.reps.map(x => [x.name, x.counted, x.shops, x.notCounted.join(', '), x.sold]),
   })
   return out
