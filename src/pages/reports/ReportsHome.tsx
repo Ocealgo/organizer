@@ -30,6 +30,8 @@ interface Props {
   onOpenSales: () => void
   /** The calls funnel and call targets. */
   onOpenCalls?: () => void
+  /** Orders & payments: a month of orders, money and stock. */
+  onOpenOrders?: () => void
 }
 
 /** Month arithmetic that does not care what today is. */
@@ -70,7 +72,7 @@ const EMPTY: Totals = { visits: 0, outlets: 0, orderValue: 0, collected: 0 }
  * rather than how long anybody stood in a doorway.
  */
 export default function ReportsHome({
-  onBack, onOpenSales, onOpenCalls,
+  onBack, onOpenSales, onOpenCalls, onOpenOrders,
 }: Props) {
   const { t } = useTheme()
 
@@ -851,6 +853,11 @@ export default function ReportsHome({
             <ListRow title="Sales report"
               desc="Totals per person over any range, with conversion and an Excel export"
               onClick={onOpenSales} />
+            {onOpenOrders && (
+              <ListRow title="Orders & payments"
+                desc="A month at a time: who ordered, who supplied them, who has paid, who did not come back, and where the stock is"
+                onClick={onOpenOrders} />
+            )}
             {onOpenCalls && (
               <ListRow title="Calls"
                 desc="Calls made, reached, interested, call-backs owed and orders, per person, against call targets"

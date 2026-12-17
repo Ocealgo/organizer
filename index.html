@@ -219,6 +219,9 @@
         }
         table.oc-stack td:first-child::before, table.oc-stack th:first-child::before { content: none; }
         .oc-stack-wrap { overflow: visible !important; max-height: none !important; border: none !important; }
+        /* A row opened to show its detail reads as plain text, not a heading. */
+        table.oc-stack td.oc-detail { text-align: left !important; font-size: 13px; padding: 8px 12px 12px !important; }
+        table.oc-stack td.oc-detail::before { content: none; }
       }
 
 
