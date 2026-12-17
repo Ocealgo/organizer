@@ -31,6 +31,7 @@ import SalesReport from "../reports/SalesReport";
 import RepMonitor from "../reports/RepMonitor";
 import ReportsHome from "../reports/ReportsHome";
 import CallsReport from "../reports/CallsReport";
+import OrdersPayments from "../reports/OrdersPayments";
 import OpportunitiesScreen from "../reports/OpportunitiesScreen";
 import BeatManager from "../planner/BeatManager";
 import Planner from "../planner/Planner";
@@ -87,6 +88,7 @@ type SubScreen =
   | "field"
   | "reportsHome"
   | "calls"
+  | "ordersPayments"
   | "opportunities"
   | "settings"
   | "designations"
@@ -1375,8 +1377,11 @@ export default function AdminDashboard() {
         onBack={() => setSubScreen("dashboard")}
         onOpenSales={fromReports("reports")}
         onOpenCalls={fromReports("calls")}
+        onOpenOrders={fromReports("ordersPayments")}
       />
     );
+  if (subScreen === "ordersPayments")
+    return <OrdersPayments onBack={() => setSubScreen("reportsHome")} />;
   if (subScreen === "calls")
     return <CallsReport onBack={() => setSubScreen("reportsHome")} />;
   if (subScreen === "opportunities")
@@ -1577,6 +1582,7 @@ export default function AdminDashboard() {
     reports: "view_reports",
     field: "view_reports",
     reportsHome: "view_reports",
+    ordersPayments: "view_reports",
     monitor: "view_reports",
     opportunities: "view_reports",
     beats: "assign_work",
