@@ -399,7 +399,7 @@ test.describe('the report', () => {
     await page.getByRole('button', { name: 'Report', exact: true }).click()
     await page.getByRole('button', { name: 'A day', exact: true }).click()
 
-    const day = page.getByLabel('Report day')
+    const day = page.getByLabel('Day', { exact: true })
     const row = page.getByTestId('report-row-e2e_rep')
     await day.fill(todayLocal())
     await expect(row).toContainText('₹1,440')
@@ -419,12 +419,13 @@ test.describe('the report', () => {
     expect(file.suggestedFilename()).toBe(`ocealgo-rep-report_${todayLocal()}_${todayLocal()}.pdf`)
   })
 
-  /** The week is shown as a week: tapping any day picks its Monday to Saturday, and says so. */
+  /** The week is shown as a week: tapping any day picks its Monday to Sunday, the same week on every tab. */
   test('a week is picked on a calendar that shows the whole week', async ({ page, loginAs }) => {
     await loginAs('manager')
     await page.getByRole('button', { name: /^Monitor field reps/ }).click()
     await page.getByRole('button', { name: 'Report', exact: true }).click()
 
+    await page.getByRole('button', { name: 'A week', exact: true }).click()
     await page.getByRole('button', { name: /^Week: / }).click()
     const picker = page.getByRole('dialog', { name: 'Choose a week' })
     await expect(picker).toBeVisible()
@@ -434,10 +435,10 @@ test.describe('the report', () => {
     await wednesday.click()
     await expect(picker).toHaveCount(0)
 
-    // Reopened, the six days of that week are marked chosen, and the Sunday is not.
+    // Reopened, all seven days of that week are marked chosen, its Sunday too.
     await page.getByRole('button', { name: /^Week: / }).click()
-    await expect(picker.getByRole('gridcell', { selected: true })).toHaveCount(6)
-    await expect(picker.getByRole('gridcell').nth(13)).toHaveAttribute('aria-selected', 'false')
+    await expect(picker.getByRole('gridcell', { selected: true })).toHaveCount(7)
+    await expect(picker.getByRole('gridcell').nth(13)).toHaveAttribute('aria-selected', 'true')
   })
 
   /**
@@ -511,15 +512,41 @@ test.describe('field activity', () => {
     await expect(page.getByRole('heading', { name: 'Field activity' })).toHaveCount(0)
 
     // Its week is on the calendar too, all seven days of it.
-    await page.getByRole('button', { name: 'Week', exact: true }).click()
+    await page.getByRole('button', { name: 'A week', exact: true }).click()
     await page.getByRole('button', { name: /^Week: / }).click()
     await expect(page.getByRole('dialog', { name: 'Choose a week' })
       .getByRole('gridcell', { selected: true })).toHaveCount(7)
 
-    // And the other tabs are one tap away.
+    // And the other tabs are one tap away, on the same dates.
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Report', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Download PDF' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'A week', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  /** One When for the three tabs: a day picked on one is the day on the others. */
+  test('the dates are picked once, above the tabs, and kept across them', async ({ page, loginAs }) => {
+    await companyStock('prod_wipes', 500)
+    await companyAllocation()                                   // Ravi, today: 24 packets, ₹1,440
+    const before = testDate(); before.setDate(before.getDate() - 1)
+    const yesterday = `${before.getFullYear()}-${String(before.getMonth() + 1).padStart(2, '0')}-${String(before.getDate()).padStart(2, '0')}`
+
+    await loginAs('manager')
+    await page.getByRole('button', { name: /^Monitor field reps/ }).click()
+    await expect(page.getByTestId('when-picker')).toHaveCount(1)
+    await page.getByLabel('Day', { exact: true }).fill(yesterday)
+
+    for (const tab of ['End of day', 'Report', 'Field activity']) {
+      await page.getByRole('button', { name: tab, exact: true }).click()
+      // Still one picker, still the day chosen on the first tab.
+      await expect(page.getByTestId('when-picker')).toHaveCount(1)
+      await expect(page.getByLabel('Day', { exact: true })).toHaveValue(yesterday)
+    }
+    // The Report follows it: yesterday had none of today's order.
+    await page.getByRole('button', { name: 'Report', exact: true }).click()
+    await expect(page.getByTestId('report-row-e2e_rep')).toContainText('₹0')
+    await page.getByLabel('Day', { exact: true }).fill(todayLocal())
+    await expect(page.getByTestId('report-row-e2e_rep')).toContainText('₹1,440')
   })
 })
 

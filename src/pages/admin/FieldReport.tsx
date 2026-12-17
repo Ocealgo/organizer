@@ -32,6 +32,11 @@ interface Props {
   initialWho?: string
   /** Shown as a tab of Monitor field reps: no page header of its own. */
   embedded?: boolean
+  /**
+   * The dates, when a screen around it picks them — Monitor field reps picks
+   * one window for all its tabs. Without it, this keeps its own picker.
+   */
+  range?: { mode: RangeMode; from: string; to: string }
 }
 
 type RangeMode = 'day' | 'week' | 'month' | 'custom'
@@ -88,11 +93,12 @@ function StoragePhoto({ path, label, unverified }: {
   )
 }
 
-export default function FieldReport({ onBack, initialWho, embedded }: Props) {
+export default function FieldReport({ onBack, initialWho, embedded, range: given }: Props) {
   const holidayOn = useHolidays()
   const { t } = useTheme()
 
-  const [mode, setMode] = useState<RangeMode>('day')
+  const [ownMode, setMode] = useState<RangeMode>('day')
+  const mode = given?.mode ?? ownMode
   const [day, setDay] = useState(localDateStr())
   const [week, setWeek] = useState(mondayOf(localDateStr()))
   const [month, setMonth] = useState(localMonthStr())
@@ -103,12 +109,13 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
   // The attendance list starts closed: the day's one-line count says most of it.
   const [attOpen, setAttOpen] = useState(false)
 
-  const range = useMemo(() => {
-    if (mode === 'day') return { from: day, to: day }
-    if (mode === 'week') return { from: week, to: addDays(week, 6) }
-    if (mode === 'month') return { from: `${month}-01`, to: lastDayOfMonth(month) }
+  const ownRange = useMemo(() => {
+    if (ownMode === 'day') return { from: day, to: day }
+    if (ownMode === 'week') return { from: week, to: addDays(week, 6) }
+    if (ownMode === 'month') return { from: `${month}-01`, to: lastDayOfMonth(month) }
     return { from, to }
-  }, [mode, day, week, month, from, to])
+  }, [ownMode, day, week, month, from, to])
+  const range = given ? { from: given.from, to: given.to } : ownRange
 
   const [usersRaw, setUsers] = useState<AppUser[]>([])
   const [sessionsRaw, setSessions] = useState<DutySession[]>([])
@@ -247,9 +254,10 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 26 }}>
 
         <FilterBox title="Field activity" testId="field-box"
-          note="The dates and person you pick change everything in this box.">
-        {/* Range */}
-        <div>
+          note={given ? 'The person you pick changes everything in this box.'
+            : 'The dates and person you pick change everything in this box.'}>
+        {/* Range, unless the screen around it picks the dates. */}
+        {!given && <div>
           <div style={{ marginBottom: 8 }}><Eyebrow>When</Eyebrow></div>
           <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
             {(['day', 'week', 'month', 'custom'] as RangeMode[]).map(m => (
@@ -274,7 +282,7 @@ export default function FieldReport({ onBack, initialWho, embedded }: Props) {
               </div>
             </div>
           )}
-        </div>
+        </div>}
 
         {/* Who */}
         <div>
