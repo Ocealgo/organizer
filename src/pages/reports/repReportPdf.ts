@@ -114,7 +114,7 @@ export async function downloadRepReportPdf(rows: RepWeek[], meta: RepReportMeta)
   autoTable(doc, {
     startY: y,
     margin: { left: M, right: M },
-    head: [['Rep', 'Area', 'Present', 'Visits', 'Shops', 'Orders', 'Packets', 'Value',
+    head: [['Rep', 'Area', 'Present', 'Visits', 'Shops', 'Orders', 'Packets', 'Value (direct orders)',
             'Target', 'Days met', 'Meter', 'Expenses']],
     body: rows.map(r => [
       r.name,

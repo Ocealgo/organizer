@@ -14,9 +14,7 @@ import { useTheme } from '../../context/ThemeContext'
 import { useCanSee } from '../../data/team'
 import { useAuth } from '../../context/AuthContext'
 import CustomSelect from '../../components/CustomSelect'
-import DateInput from '../../components/DateInput'
-import DayPicker, { HolidayNote } from '../../components/DayPicker'
-import WeekPicker from '../../components/WeekPicker'
+import WhenPicker, { useWhen, addDays } from '../../components/WhenPicker'
 import FieldReport from '../admin/FieldReport'
 import { FilterBox } from '../../components/FilterBox'
 import { usePaged } from '../../components/Pager'
@@ -33,16 +31,14 @@ interface Props {
   initialWho?: string
 }
 
-type RangeMode = 'day' | 'week' | 'month' | 'custom'
 type Outcome = 'all' | 'met' | 'missed' | 'untargeted'
 type Tab = 'eod' | 'field' | 'report'
-type ReportRange = 'day' | 'week' | 'month' | 'custom'
 type Rank = 'packets' | 'orders' | 'value'
 const RANK_TITLE: Record<Rank, string> = {
   packets: 'Packets ordered', orders: 'Orders placed', value: 'Order value',
 }
 const RANK_CHIP: Record<Rank, string> = {
-  packets: 'Packets', orders: 'Orders placed', value: 'Order value',
+  packets: 'Packets', orders: 'Orders placed', value: 'Value (direct orders)',
 }
 const RANK_FORMAT: Record<Rank, (n: number) => string> = {
   packets: n => `${n.toLocaleString('en-IN')} pkts`,
@@ -89,24 +85,6 @@ export interface RepWeek {
  * whole value is in the sameness. Nothing here is computed that is not already
  * recorded somewhere else; it is the same facts, arranged to be scanned.
  */
-
-/** Monday of the week containing `d`. */
-function mondayOf(d: string): string {
-  const x = new Date(d + 'T00:00:00')
-  x.setDate(x.getDate() - (x.getDay() === 0 ? 6 : x.getDay() - 1))
-  return localDateStr(x)
-}
-
-function addDays(d: string, n: number): string {
-  const x = new Date(d + 'T00:00:00')
-  x.setDate(x.getDate() + n)
-  return localDateStr(x)
-}
-
-function lastDayOfMonth(month: string): string {
-  const [y, m] = month.split('-').map(Number)
-  return localDateStr(new Date(y, m, 0))
-}
 
 function eachDay(from: string, to: string): string[] {
   const out: string[] = []
@@ -229,15 +207,11 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
   // Opens on the first tab, Field activity, unless asked for another.
   const [tab, setTab] = useState<Tab>(initialTab ?? 'field')
 
+  // ── when: one window for all three tabs ───────────────────────────────────
+  // Picked once above the tabs, so moving between them keeps the same days.
+  const { when, set: setWhen, range } = useWhen()
+
   // ── the report's own filters ───────────────────────────────────────────────
-  // Separate from the end-of-day ones above, so moving between the tabs does not
-  // drag one view's window into the other.
-  const [rMode, setRMode] = useState<ReportRange>('week')
-  const [rWeekStart, setRWeekStart] = useState(mondayOf(localDateStr()))
-  const [rDay, setRDay] = useState(localDateStr())
-  const [rMonth, setRMonth] = useState(localMonthStr())
-  const [rFrom, setRFrom] = useState(addDays(localDateStr(), -6))
-  const [rTo, setRTo] = useState(localDateStr())
   /** '' means every product. */
   /** Products picked for the report; none means all of them. */
   const [rProducts, setRProducts] = useState<string[]>([])
@@ -252,52 +226,17 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
   /** Reps whose full list of areas is open in the table. */
   const [openAreas, setOpenAreas] = useState<Set<string>>(new Set())
 
-  // ── filters ───────────────────────────────────────────────────────────────
-  const [mode, setMode] = useState<RangeMode>('day')
-  /**
-   * The last day that could have been worked, not literally today.
-   *
-   * Opening on a Sunday meant opening on a day with no target on it by
-   * definition — every card read "No target" and the screen looked broken on
-   * one day in seven. A monitor should open on the last day there was
-   * something to monitor.
-   */
-  const [day, setDay] = useState(() => {
-    let d = localDateStr()
-    while (isSunday(d)) d = addDays(d, -1)
-    return d
-  })
-  const [weekStart, setWeekStart] = useState(mondayOf(localDateStr()))
-  const [month, setMonth] = useState(localMonthStr())
-  const [customFrom, setCustomFrom] = useState(addDays(localDateStr(), -6))
-  const [customTo, setCustomTo] = useState(localDateStr())
+  // ── the end of day's own filters ──────────────────────────────────────────
   const [who, setWho] = useState('')
   const [beat, setBeat] = useState('')
   const [outcome, setOutcome] = useState<Outcome>('all')
   /** Sundays and days nobody worked are noise until somebody asks for them. */
   const [showQuiet, setShowQuiet] = useState(false)
 
-  const [eodFrom, eodTo] = useMemo((): [string, string] => {
-    if (mode === 'day') return [day, day]
-    if (mode === 'week') return [weekStart, addDays(weekStart, 6)]
-    if (mode === 'month') return [`${month}-01`, lastDayOfMonth(month)]
-    return customFrom <= customTo ? [customFrom, customTo] : [customTo, customFrom]
-  }, [mode, day, weekStart, month, customFrom, customTo])
-
-  /**
-   * The report's window. A week is Monday to Saturday, matching the planner,
-   * which treats Sunday as off — a weekly report that counted Sundays would
-   * divide the same work by a different number of days than the targets were.
-   */
-  const [repFrom, repTo] = useMemo((): [string, string] => {
-    if (rMode === 'week') return [rWeekStart, addDays(rWeekStart, 5)]
-    if (rMode === 'day') return [rDay, rDay]
-    if (rMode === 'month') return [`${rMonth}-01`, lastDayOfMonth(rMonth)]
-    return rFrom <= rTo ? [rFrom, rTo] : [rTo, rFrom]
-  }, [rMode, rDay, rWeekStart, rMonth, rFrom, rTo])
-
-  // One set of listeners, pointed at whichever window is on screen.
-  const [from, to] = tab === 'report' ? [repFrom, repTo] : [eodFrom, eodTo]
+  // Every tab reads the same window. The names stay so each view reads as its own.
+  const { from, to } = range
+  const [eodFrom, eodTo] = [from, to]
+  const [repFrom, repTo] = [from, to]
 
   useEffect(() => {
     const u1 = onSnapshot(collection(db, 'users'), s =>
@@ -670,7 +609,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
       const counted = repTo > localDateStr() ? ' · counted up to today' : ''
       await downloadRepReportPdf(report, {
         period: (repFrom === repTo ? shortDay(repFrom) : `${shortDay(repFrom)} – ${shortDay(repTo)}`)
-          + (rMode === 'week' ? ' · Monday to Saturday' : '') + counted,
+          + counted,
         product: rProductLabel,
         beat: rBeat ? routes.find(x => x.id === rBeat)?.name ?? 'One beat' : 'Any beat',
         rankTitle: RANK_TITLE[rank],
@@ -758,6 +697,11 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
             : 'Who is leading over a stretch of days, and what sits behind it.'}
         onBack={onBack}
       />
+      {/* One When for all three tabs: they are three views of the same days. */}
+      <div style={{ padding: '16px 20px 4px' }}>
+        <WhenPicker when={when} set={setWhen}
+          note="These dates apply to Field activity, End of day and the Report." />
+      </div>
       <TabBar<Tab>
         tabs={[
           { id: 'field', label: 'Field activity' },
@@ -769,7 +713,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
 
       {tab === 'field' && (
         <div>
-          <FieldReport embedded onBack={onBack} initialWho={initialWho} />
+          <FieldReport embedded onBack={onBack} initialWho={initialWho} range={{ mode: when.mode, from, to }} />
         </div>
       )}
 
@@ -779,46 +723,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
 
         {tab === 'eod' && (<>
         <FilterBox title="End of day" testId="eod-box"
-          note="The dates, person, beat and outcome you pick change everything in this box.">
-        {/* ── WHEN ──────────────────────────────────────────────────────── */}
-        <div>
-          <div style={{ marginBottom: 8 }}><Eyebrow>When</Eyebrow></div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-            {(['day', 'week', 'month', 'custom'] as RangeMode[]).map(m => (
-              <button key={m} className="oc-action" onClick={() => setMode(m)} style={chip(mode === m)}>
-                {m === 'day' ? 'A day' : m === 'week' ? 'A week' : m === 'month' ? 'A month' : 'A range'}
-              </button>
-            ))}
-          </div>
-          <div className="oc-wrap" style={{ gap: 12 }}>
-            {mode === 'day' && (
-              <div style={{ flex: 1, minWidth: 150 }}>
-                <DayPicker value={day} onChange={setDay} ariaLabel="Day" />
-              </div>
-            )}
-            {mode === 'week' && (
-              <div style={{ flex: 1, minWidth: 150 }}>
-                <WeekPicker value={weekStart} onChange={setWeekStart} days={7} />
-              </div>
-            )}
-            {mode === 'month' && (
-              <div style={{ flex: 1, minWidth: 150 }}>
-                <DateInput type="month" value={month} onChange={setMonth} />
-              </div>
-            )}
-            {mode === 'custom' && (
-              <>
-                <div style={{ flex: 1, minWidth: 140 }}>
-                  <DayPicker value={customFrom} onChange={setCustomFrom} />
-                </div>
-                <div style={{ flex: 1, minWidth: 140 }}>
-                  <DayPicker value={customTo} onChange={setCustomTo} />
-                </div>
-              </>
-            )}
-          </div>
-          {(mode === 'month' || mode === 'custom') && <HolidayNote from={eodFrom} to={eodTo} />}
-        </div>
+          note="The person, beat and outcome you pick change everything in this box.">
 
         {/* ── WHO, WHICH BEAT, WHAT HAPPENED ────────────────────────────── */}
         <div className="oc-wrap" style={{ gap: 14 }}>
@@ -1138,48 +1043,12 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
 
         {tab === 'report' && (<>
         <FilterBox title="Report" testId="report-box"
-          note="The dates, product and beat you pick change everything in this box — the PDF too.">
+          note="The product and beat you pick change everything in this box — the PDF too.">
         {/* ── FILTERS, one row of them ──────────────────────────────────── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
-            <div style={{ marginBottom: 8 }}><Eyebrow>When</Eyebrow></div>
-            <div className="oc-wrap" style={{ gap: 6, alignItems: 'center' }}>
-              {(['day', 'week', 'month', 'custom'] as ReportRange[]).map(m => (
-                <button key={m} className="oc-action" onClick={() => setRMode(m)} style={chip(rMode === m)}>
-                  {m === 'day' ? 'A day' : m === 'week' ? 'A week' : m === 'month' ? 'A month' : 'A range'}
-                </button>
-              ))}
-              <div style={{ flex: '1 1 300px', display: 'flex', gap: 10, minWidth: 0 }}>
-                {rMode === 'week' && (
-                  <div style={{ flex: 1, minWidth: 140 }}>
-                    <WeekPicker value={rWeekStart} onChange={setRWeekStart} days={6} ariaLabel="Week" />
-                  </div>
-                )}
-                {rMode === 'day' && (
-                  <div style={{ flex: 1, minWidth: 140 }}>
-                    <DayPicker value={rDay} onChange={setRDay} ariaLabel="Report day" />
-                  </div>
-                )}
-                {rMode === 'month' && (
-                  <div style={{ flex: 1, minWidth: 140 }}>
-                    <DateInput type="month" value={rMonth} onChange={setRMonth} ariaLabel="Month" />
-                  </div>
-                )}
-                {rMode === 'custom' && (
-                  <>
-                    <div style={{ flex: 1, minWidth: 130 }}>
-                      <DayPicker value={rFrom} onChange={setRFrom} ariaLabel="From" />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 130 }}>
-                      <DayPicker value={rTo} onChange={setRTo} ariaLabel="To" />
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-            {(rMode === 'month' || rMode === 'custom') && <HolidayNote from={repFrom} to={repTo} />}
-            <div style={{ fontSize: 12, color: t.text3, marginTop: 6 }}>
-              {repFrom === repTo ? shortDay(repFrom) : `${shortDay(repFrom)} – ${shortDay(repTo)}`}{rMode === 'week' ? ' · Monday to Saturday' : ''}
+            <div style={{ fontSize: 12, color: t.text3 }}>
+              {repFrom === repTo ? shortDay(repFrom) : `${shortDay(repFrom)} – ${shortDay(repTo)}`}
               {repTo > localDateStr() ? ' · counted up to today' : ''}
             </div>
           </div>
@@ -1281,7 +1150,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
             <table className="oc-stack" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 820 }}>
               <thead>
                 <tr>
-                  {['Rep', 'Area', 'Present', 'Visits', 'Shops', 'Orders', 'Packets', 'Value', 'Target', 'Days met', 'Meter', 'Expenses']
+                  {['Rep', 'Area', 'Present', 'Visits', 'Shops', 'Orders', 'Packets', 'Value (direct orders)', 'Target', 'Days met', 'Meter', 'Expenses']
                     .map((h, i) => (
                       <th key={h} style={{
                         textAlign: i < 2 ? 'left' : 'right', padding: '10px 9px',
@@ -1343,7 +1212,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
                       <td data-label="Shops" style={num}>{r.shops}</td>
                       <td data-label="Orders" style={num}>{r.orders}</td>
                       <td data-label="Packets" style={num}>{r.packets.toLocaleString('en-IN')}</td>
-                      <td data-label="Value" style={num}>₹{r.value.toLocaleString('en-IN')}</td>
+                      <td data-label="Value (direct orders)" style={num}>₹{r.value.toLocaleString('en-IN')}</td>
                       <td data-label="Target" style={{ ...num, color: r.target === null ? t.text3 : t.text }}>
                         {r.target === null ? 'Not set' : r.target.toLocaleString('en-IN')}
                       </td>
@@ -1374,6 +1243,9 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
           and days met — the figures a product owns. Visits, shops, the meter and expenses are the rep's whole day either
           way. With a beat chosen, only the days that beat was assigned are counted.
           Cancelled orders and abandoned visits are left out.
+          Value is the rupee total of direct orders from Ocealgo, at the price each was
+          booked at; an order to a shop under a distributor is priced by the distributor,
+          so it counts in packets and orders but adds nothing to value.
         </div>
         </>)}
       </div>
