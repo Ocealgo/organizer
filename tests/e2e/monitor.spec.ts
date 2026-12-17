@@ -47,12 +47,17 @@ test.describe('the end of a day', () => {
     await openMonitor(page)
 
     await expect(page.getByText('✓ Target met')).toBeVisible()
-    // Label above figure, each in its own element — the card reads across now,
-    // so the unit is no longer part of the same string as the number.
-    await expect(page.getByText('Daily target')).toBeVisible()
-    await expect(page.getByText('20', { exact: true })).toBeVisible()
+    // A month with no product split reads as one tile for all products, with
+    // the same figures the card always gave.
+    const tile = page.getByTestId(`eod-product-e2e_rep-${todayLocal()}-all`)
+    await expect(tile).toContainText('All products')
+    await expect(tile).toContainText('✓ Met')
+    await expect(tile).toContainText('24')
+    await expect(tile).toContainText('of 20 packets')
+    await expect(tile).toContainText('4 over the target')
+    // The day's total stays, quietly, beside Route and Shops.
     await expect(page.getByText('Order placed')).toBeVisible()
-    await expect(page.getByText('24', { exact: true })).toBeVisible()
+    await expect(page.getByText('24 packets · 1 order')).toBeVisible()
   })
 
   test('a day that fell short says that instead', async ({ page, loginAs }) => {
@@ -63,8 +68,10 @@ test.describe('the end of a day', () => {
     await loginAs('manager')
     await openMonitor(page)
 
-    await expect(page.getByText('✗ Short')).toBeVisible()
-    await expect(page.getByText('80', { exact: true })).toBeVisible()
+    await expect(page.getByText('Short', { exact: true })).toBeVisible()
+    const tile = page.getByTestId(`eod-product-e2e_rep-${todayLocal()}-all`)
+    await expect(tile).toContainText('of 80 packets')
+    await expect(tile).toContainText('56 short')
   })
 
   /**
@@ -88,11 +95,12 @@ test.describe('the end of a day', () => {
     // and the footer mentions the phrase as well; only a card's own status
     // reads exactly this.
     await expect(page.getByText('No target', { exact: true }).first()).toBeVisible()
-    await expect(page.getByText('Not set').first()).toBeVisible()
+    // No target, so no tiles to measure against.
+    await expect(page.locator('[data-testid^="eod-product-"]')).toHaveCount(0)
 
     // The assertion the test exists for: nothing was expected, so nothing can
     // have been missed, and no card may say otherwise.
-    await expect(page.getByText('✗ Short')).toHaveCount(0)
+    await expect(page.getByText('Short', { exact: true })).toHaveCount(0)
   })
 
   /** Met and missed are countable, which is what the filter chips are for. */
@@ -181,6 +189,79 @@ test.describe('travel and spend on the card', () => {
  * Sunday the default Monday-to-Saturday week would not contain today at all.
  */
 /**
+ * A target a product at a time. A day that sold plenty of one product and
+ * none of another is not a met day, and the card says which product fell short.
+ */
+test.describe('a target per product', () => {
+  test.beforeEach(async () => { await noOneOnDuty() })
+
+  const both = (wipes: number, mini: number) => packetTarget(
+    'rep', todayLocal().slice(0, 7), 1000, undefined, undefined,
+    { prod_wipes: { [todayLocal()]: wipes }, prod_mini: { [todayLocal()]: mini } })
+  const sold = async () => {
+    await companyStock('prod_wipes', 500)
+    await companyAllocation()                                   // 24 of the 72s
+    await companyAllocation({ productId: 'prod_mini', productName: 'Baby Wet Wipes 30s',
+                              packets: 12, totalAmount: 360, pricePerPacket: 30 })
+  }
+  const tile = (page: any, id: string) => page.getByTestId(`eod-product-e2e_rep-${todayLocal()}-${id}`)
+  const verdict = (page: any) => page.getByTestId(`eod-verdict-e2e_rep-${todayLocal()}`)
+
+  test('every product met: all targets met, each tile says Met', async ({ page, loginAs }) => {
+    await sold()
+    await both(20, 10)
+    await loginAs('manager')
+    await openMonitor(page)
+
+    await expect(verdict(page)).toHaveText('✓ All targets met')
+    await expect(tile(page, 'prod_wipes')).toContainText('Baby Wet Wipes 72s')
+    await expect(tile(page, 'prod_wipes')).toContainText('✓ Met')
+    await expect(tile(page, 'prod_mini')).toContainText('✓ Met')
+    await expect(tile(page, 'prod_mini')).toContainText('2 over the target')
+    await expect(page.getByRole('button', { name: /^Met · 1/ })).toBeVisible()
+  })
+
+  test('one of two met: says how many, and what the other is short by', async ({ page, loginAs }) => {
+    await sold()
+    await both(20, 20)
+    await closedDay('rep', todayLocal(), { km: 47 })
+    await loginAs('manager')
+    await openMonitor(page)
+
+    await expect(verdict(page)).toHaveText('1 of 2 targets met')
+    await expect(tile(page, 'prod_wipes')).toContainText('✓ Met')
+    await expect(tile(page, 'prod_mini')).toContainText('8 short')
+    await expect(tile(page, 'prod_mini')).not.toContainText('✓ Met')
+    // Not every target was met, so it is a missed day, not a met one.
+    await expect(page.getByRole('button', { name: /^Missed · 1/ })).toBeVisible()
+  })
+
+  test('none met on a finished day: short on every target', async ({ page, loginAs }) => {
+    await sold()
+    await both(30, 20)
+    await closedDay('rep', todayLocal(), { km: 47 })
+    await loginAs('manager')
+    await openMonitor(page)
+
+    await expect(verdict(page)).toHaveText('Short on every target')
+    await expect(tile(page, 'prod_wipes')).toContainText('6 short')
+    await expect(tile(page, 'prod_mini')).toContainText('8 short')
+  })
+
+  test('none met while still out: so far, and to go rather than short', async ({ page, loginAs }) => {
+    await sold()
+    await both(30, 20)
+    await openDay('rep', todayLocal())
+    await loginAs('manager')
+    await openMonitor(page)
+
+    await expect(verdict(page)).toHaveText('So far · none met')
+    await expect(tile(page, 'prod_wipes')).toContainText('6 to go')
+    await expect(page.getByText('6 short')).toHaveCount(0)
+  })
+})
+
+/**
  * The card says where the day stands, in the words Field activity uses, so the
  * two screens never disagree about whether somebody is still out.
  */
@@ -193,7 +274,7 @@ test.describe('where the day stands', () => {
 
     await expect(page.getByTestId(`eod-day-e2e_rep-${todayLocal()}`)).toContainText('Still out · since')
     await expect(page.getByText('So far · 0 of 30')).toBeVisible()
-    await expect(page.getByText('✗ Short')).toHaveCount(0)
+    await expect(page.getByText('Short', { exact: true })).toHaveCount(0)
     await expect(page.getByText('pending — day still open')).toBeVisible()
   })
 

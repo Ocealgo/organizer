@@ -14,6 +14,7 @@ import type { AppTheme, AppAccent } from '../types'
  *   accent   brand colour as text — active tab, the hero number, links
  *   mark     a data bar               markSoft the bars that are not "now"
  *   warn     needs action             good     achieved     danger overdue
+ *   goodSoft a well behind something achieved, under text and text3
  *
  * Every text colour clears 4.5:1 on the worst surface it sits on (card, bg and
  * bg3), accent included; brand clears 4.5:1 under white text. Checked by
@@ -31,6 +32,8 @@ export interface ThemeTokens {
   /** Kept for old call sites: the same as brand / accent. */
   primary: string; primaryText: string
   accent: string; warn: string; good: string; mark: string; markSoft: string
+  /** A soft wash of good, behind a met target. Text, text3 and good read on it. */
+  goodSoft: string
   off: string; danger: string
   tint: string; hover: string
 }
@@ -49,6 +52,7 @@ const LIGHT_MEANING = {
   warn: '#a1490a',
   // #16a34a is the obvious green and comes to 3.15 at the 12px it is read at.
   good: '#166534',
+  goodSoft: '#e8f3ec',
   off: '#b91c1c', danger: '#b91c1c',
   card: '#ffffff', bg2: '#ffffff',
   cardBorder: 'transparent',
@@ -58,6 +62,7 @@ const LIGHT_MEANING = {
 const DARK_MEANING = {
   warn: '#e0a458',
   good: '#4ade80',
+  goodSoft: 'rgba(74,222,128,0.1)',
   off: '#f87171', danger: '#f87171',
   border: 'rgba(255,255,255,0.08)', border2: 'rgba(255,255,255,0.34)',
   cardBorder: 'rgba(255,255,255,0.07)',

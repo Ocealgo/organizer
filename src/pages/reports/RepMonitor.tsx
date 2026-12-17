@@ -1,3 +1,4 @@
+import { Icon } from '../../components/icons'
 import { useState, useEffect, useMemo } from 'react'
 import { isFieldStaff } from '../../auth/permissions'
 import { collection, query, where } from 'firebase/firestore'
@@ -146,6 +147,16 @@ interface Eod {
   target: number | null
   packets: number
   orders: number
+  /**
+   * The day's target a product at a time, each against what was ordered of it.
+   * A month set before products had their own figures has no split, and reads
+   * as one "All products" tile with the day's total, as the card always did.
+   * Empty when no target was set. A product set at nought is not a target and
+   * is left out.
+   */
+  products: { id: string; name: string; target: number; packets: number; orders: number }[]
+  /** How many of those products reached their figure. */
+  metCount: number
   /** Whether they started the day at all — a card with no session says so. */
   present: boolean
   /**
@@ -402,12 +413,35 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
         const counts = new Map<OutletType, number>()
         theirs.forEach(v => counts.set(v.outletType, (counts.get(v.outletType) ?? 0) + 1))
 
-        const target = dailyTargetFor(targets.find(x =>
-          x.uid === r.uid && x.month === date.slice(0, 7)), date)
+        const targetDoc = targets.find(x =>
+          x.uid === r.uid && x.month === date.slice(0, 7))
+        const target = dailyTargetFor(targetDoc, date)
         const packets = packetsOrderedOn(allocations as any, r.uid, date)
-        const orders = allocations.filter(a =>
+        const dayOrders = allocations.filter(a =>
           a.createdBy === r.uid && a.status !== 'cancelled'
-          && a.createdAt && dateOfMs(a.createdAt) === date).length
+          && a.createdAt && dateOfMs(a.createdAt) === date)
+        const orders = dayOrders.length
+        // A target a product at a time, so a day that sold plenty of one
+        // product and none of another does not read as a met day.
+        const split = productDailyTargets(targetDoc, date)
+        const tiles: Eod['products'] = split
+          ? Object.entries(split)
+              .filter(([, n]) => n > 0)
+              .map(([id, n]) => ({
+                id,
+                name: products.find(x => x.id === id)?.name
+                  || (dayOrders.find(a => a.productId === id) as any)?.productName
+                  || 'A product',
+                target: n,
+                packets: packetsOrderedOn(allocations as any, r.uid, date, [id]),
+                orders: dayOrders.filter(a => a.productId === id).length,
+              }))
+              .sort((a, b) => a.name.localeCompare(b.name))
+          : target !== null && target > 0
+            ? [{ id: 'all', name: 'All products', target, packets, orders }]
+            : []
+        const metCount = tiles.filter(x => x.packets >= x.target).length
+        const allMet = tiles.length > 0 && metCount === tiles.length
         const session = sessions.find(s => s.uid === r.uid && s.date === date)
         const present = !!session
 
@@ -475,13 +509,14 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
         const quiet = !expected && !happened && !missedDay && (isSunday(date) || holidayOn.has(date) || !plan)
         if (!showQuiet && quiet) continue
 
-        if (outcome === 'met' && !(target !== null && packets >= target)) continue
+        // Met means every product with a target reached it, as the card says.
+        if (outcome === 'met' && !allMet) continue
         const day: Eod['day'] = !session ? 'not_started'
           : session.autoClosed ? 'auto_closed'
           : session.endAt ? 'finished' : 'out'
         // A day still open is not short yet — it has hours left in it.
-        if (outcome === 'missed' && !(target !== null && packets < target && day !== 'out')) continue
-        if (outcome === 'untargeted' && target !== null) continue
+        if (outcome === 'missed' && !(tiles.length > 0 && !allMet && day !== 'out')) continue
+        if (outcome === 'untargeted' && tiles.length > 0) continue
 
         out.push({
           uid: r.uid, name: r.name, date,
@@ -492,7 +527,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
           byType: [...counts.entries()]
             .map(([type, n]) => ({ type, n }))
             .sort((a, b) => b.n - a.n),
-          target, packets, orders, present,
+          target, packets, orders, products: tiles, metCount, present,
           day, startAt: session?.startAt, endAt: session?.endAt,
           meterKm, visitKm, expense, fuelAboveMeter,
           att: statusOf(att),
@@ -502,7 +537,7 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
     // Newest day first, people alphabetical inside it.
     return out.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name))
   }, [from, to, reps, who, beat, outcome, showQuiet, visits, sessions, plans, routes,
-      targets, allocations, expenses, holidayOn, leaves])
+      targets, allocations, expenses, holidayOn, leaves, products])
 
   // Ten cards a page; the page's cards are grouped by day.
   const cardPage = usePaged(cards)
@@ -659,9 +694,9 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
   }, [report, rank])
 
   const tally = useMemo(() => ({
-    met: cards.filter(c => c.target !== null && c.packets >= c.target).length,
-    missed: cards.filter(c => c.target !== null && c.packets < c.target && c.day !== 'out').length,
-    untargeted: cards.filter(c => c.target === null).length,
+    met: cards.filter(c => c.products.length > 0 && c.metCount === c.products.length).length,
+    missed: cards.filter(c => c.products.length > 0 && c.metCount < c.products.length && c.day !== 'out').length,
+    untargeted: cards.filter(c => c.products.length === 0).length,
   }), [cards])
 
   // ── chrome ────────────────────────────────────────────────────────────────
@@ -854,16 +889,25 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {rows.map(c => {
-                const met = c.target !== null && c.packets >= c.target
-                const missed = c.target !== null && c.packets < c.target && c.day !== 'out'
+                const n = c.products.length
+                const met = n > 0 && c.metCount === n
+                // A day still open is not short yet: it has hours left in it.
+                const open = c.day === 'out'
                 const hhmm = (ms?: number) => ms
                   ? new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : ''
                 return (
-                  <div key={`${c.uid}_${c.date}`} style={{
+                  <div key={`${c.uid}_${c.date}`} data-testid={`eod-card-${c.uid}-${c.date}`} style={{
                     background: t.card,
-                    border: `0.5px solid ${missed ? t.border2 : t.border}`,
-                    borderLeft: `2px solid ${met ? t.good : missed ? t.warn : t.border}`,
-                    borderRadius: 12, padding: '14px 16px',
+                    // A card floats on its shadow (a faint edge in dark), with no
+                    // outline. Every target met adds a ring in good, so the day
+                    // is found at a glance; the verdict says it in words too.
+                    border: `1px solid ${t.cardBorder}`,
+                    // Dark themes have no shadow ('none'), and 'none' cannot be
+                    // listed with a ring, so the ring stands alone there.
+                    boxShadow: met
+                      ? (t.shadow === 'none' ? `0 0 0 1.5px ${t.good}` : `0 0 0 1.5px ${t.good}, ${t.shadow}`)
+                      : t.shadow,
+                    borderRadius: 16, padding: '16px 18px',
                   }}>
                     {/* Who and when, across the top. They are identity rather
                         than figures, so they head the card instead of taking a
@@ -903,13 +947,98 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
                       <span style={{ flex: 1 }} />
                       {/* The verdict, in words as well as colour. Colour alone
                           is not an answer for everybody reading it. */}
-                      <span style={{ fontSize: 12, fontWeight: 500, whiteSpace: 'nowrap',
-                                     color: met ? t.good : missed ? t.warn : t.text3 }}>
-                        {met ? '✓ Target met' : missed ? '✗ Short'
-                          : c.target !== null && c.day === 'out' ? `So far · ${c.packets} of ${c.target}`
-                          : 'No target'}
-                      </span>
+                      {n === 0 ? (
+                        <span data-testid={`eod-verdict-${c.uid}-${c.date}`}
+                          style={{ fontSize: 12, whiteSpace: 'nowrap', color: t.text3 }}>
+                          No target
+                        </span>
+                      ) : (
+                        // A pill: filled in good when every target is met,
+                        // outlined otherwise, its words in red when the day
+                        // ended short on all of them.
+                        <span data-testid={`eod-verdict-${c.uid}-${c.date}`} style={{
+                          display: 'inline-flex', alignItems: 'center', height: 32, padding: '0 14px',
+                          borderRadius: 99, fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap',
+                          ...(met
+                            ? { background: t.good, color: t.card }
+                            : { boxShadow: `inset 0 0 0 1px ${t.border2}`,
+                                color: c.metCount === 0 && !open ? t.danger : t.text }),
+                        }}>
+                          {met ? (n === 1 ? '✓ Target met' : '✓ All targets met')
+                            : c.metCount > 0 ? `${open ? 'So far · ' : ''}${c.metCount} of ${n} targets met`
+                            : open ? (n === 1 ? `So far · ${c.products[0].packets} of ${c.products[0].target}` : 'So far · none met')
+                            : n === 1 ? 'Short' : 'Short on every target'}
+                        </span>
+                      )}
                     </div>
+
+                    {/* One tile a product, each against its own figure. Words as
+                        well as colour: Met, short, to go. */}
+                    {n > 0 && (
+                      // A grid, so every tile is the same width however many
+                      // products there are: two share the card, and a short
+                      // last row keeps the column width instead of one tile
+                      // stretching across the card.
+                      <div style={{ display: 'grid', gap: 10, marginBottom: 14,
+                                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))' }}>
+                        {c.products.map(p => {
+                          const ok = p.packets >= p.target
+                          const pct = Math.min(100, Math.round((p.packets / p.target) * 100))
+                          return (
+                            <div key={p.id} data-testid={`eod-product-${c.uid}-${c.date}-${p.id}`} style={{
+                              minWidth: 0, boxSizing: 'border-box',
+                              display: 'flex', flexDirection: 'column', gap: 8,
+                              padding: '12px 14px', borderRadius: 10,
+                              background: ok ? t.goodSoft : t.tint,
+                            }}>
+                              {/* A fixed height, so a tile with the Met badge and one
+                                  without keep their figures on the same line. */}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, height: 22 }}>
+                                <span title={p.name} style={{ fontSize: 13, fontWeight: 600, color: t.text, minWidth: 0,
+                                               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {p.name}
+                                </span>
+                                {ok ? (
+                                  <span style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap',
+                                                 background: t.good, color: t.card, borderRadius: 99, padding: '2px 9px' }}>
+                                    ✓ Met
+                                  </span>
+                                ) : (
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5,
+                                                 fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap',
+                                                 color: open ? t.text3 : t.danger }}>
+                                    {!open && <Icon name="alert" size={14} stroke={1.8} />}
+                                    {open ? `${p.target - p.packets} to go` : `${p.target - p.packets} short`}
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                                <span style={{ fontSize: 26, lineHeight: '30px', fontWeight: 600, color: t.text,
+                                               fontVariantNumeric: 'tabular-nums' }}>
+                                  {p.packets}
+                                </span>
+                                <span style={{ fontSize: 13, color: t.text3, whiteSpace: 'nowrap' }}>
+                                  of {p.target} packets
+                                </span>
+                                <span style={{ marginLeft: 'auto', fontSize: 12, color: t.text3, whiteSpace: 'nowrap' }}>
+                                  {p.orders} {p.orders === 1 ? 'order' : 'orders'}
+                                </span>
+                              </div>
+                              <div role="img" aria-label={`${p.packets} of ${p.target} packets`}
+                                style={{ height: 6, borderRadius: 3, background: t.bg3, overflow: 'hidden' }}>
+                                <div style={{ width: `${pct}%`, height: '100%', borderRadius: 3,
+                                              background: ok ? t.good : t.mark }} />
+                              </div>
+                              <span style={{ fontSize: 12, color: t.text }}>
+                                {!ok ? `${pct}% of the target`
+                                  : p.packets === p.target ? 'Exactly on the target'
+                                  : `${p.packets - p.target} over the target`}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
 
                     <div className="oc-wrap" style={{ gap: 18, alignItems: 'flex-start' }}>
                       <Cell
@@ -927,16 +1056,10 @@ export default function RepMonitor({ onBack, initialTab, initialWho }: Props) {
                           ? undefined
                           : c.byType.map(b => `${b.n} ${OUTLET_TYPE_LABEL[b.type]}`).join(' · ')}
                       />
-                      <Cell
-                        label="Daily target"
-                        value={c.target === null ? 'Not set' : c.target}
-                        sub={c.target === null ? undefined : 'packets'}
-                      />
+                      {/* The day's total, quietly: the tiles above are the verdict. */}
                       <Cell
                         label="Order placed"
-                        value={c.packets}
-                        sub={`packets · ${c.orders} ${c.orders === 1 ? 'order' : 'orders'}`}
-                        tone={missed ? 'warn' : met ? 'met' : undefined}
+                        value={`${c.packets} packets · ${c.orders} ${c.orders === 1 ? 'order' : 'orders'}`}
                       />
                     </div>
 

@@ -35,6 +35,13 @@ for (const [mode, set] of Object.entries(PALETTES)) {
       if (!ok) fails++
       rows.push(`${tok} ${worst.toFixed(2)}${ok ? '' : ' FAIL'}`)
     }
+    // A met target's well: its words sit on goodSoft over a card.
+    const soft = flat(p.goodSoft, hex(p.card))
+    for (const tok of ['text', 'text3', 'good']) {
+      const r = ratio(hex(p[tok]), soft)
+      if (r < 4.5) fails++
+      rows.push(`${tok}/goodSoft ${r.toFixed(2)}${r < 4.5 ? ' FAIL' : ''}`)
+    }
     const onBrand = ratio(hex(p.onBrand), hex(p.brand))
     if (onBrand < 4.5) fails++
     rows.push(`onBrand ${onBrand.toFixed(2)}${onBrand < 4.5 ? ' FAIL' : ''}`)
