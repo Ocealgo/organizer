@@ -3,6 +3,7 @@ import { collection, doc, setDoc, getDocs, query, where, getDoc, updateDoc } fro
 import { onSnapshot } from '../data/live'
 import { db } from '../firebase'
 import { CheckIn, PostStatus, StockConfig } from '../types'
+import { cleanStockConfig, stockNum, type BrokenStock } from '../data/stockConfig'
 
 // ── TODAY ─────────────────────────────────────────────────────────────────────
 export const todayStr = () => new Date().toISOString().split('T')[0]
@@ -55,17 +56,26 @@ export async function updatePostStatus(
 }
 
 // ── STOCK CONFIG ──────────────────────────────────────────────────────────────
+/**
+ * The company's stock, cleaned as it is read (see data/stockConfig.ts): every
+ * figure a number, and `broken` naming any product whose stored figure was not.
+ */
 export function useStockConfig() {
   const [config, setConfig] = useState<StockConfig>({ total: 0, locked: 0, packetsPerCarton: 12, updatedAt: 0 })
+  const [broken, setBroken] = useState<BrokenStock[]>([])
   const [loading, setLoading] = useState(true)
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'config', 'stock'), snap => {
-      if (snap.exists()) setConfig(snap.data() as StockConfig)
+      if (snap.exists()) {
+        const clean = cleanStockConfig(snap.data())
+        setConfig(clean.config)
+        setBroken(clean.broken)
+      }
       setLoading(false)
     })
     return unsub
   }, [])
-  return { config, loading }
+  return { config, loading, broken }
 }
 
 export async function updateStockConfig(config: Partial<StockConfig>) {
@@ -97,7 +107,7 @@ export async function setProductStock(productId: string, total: number) {
     const current = snap.data() as StockConfig
     await updateDoc(ref, {
       [`productStock.${productId}.total`]: total,
-      [`productStock.${productId}.locked`]: current.productStock?.[productId]?.locked ?? 0,
+      [`productStock.${productId}.locked`]: stockNum(current.productStock?.[productId]?.locked),
       updatedAt: Date.now(),
     })
   } else {

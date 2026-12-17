@@ -11,8 +11,9 @@ import { useStockConfig, updateStockConfig, toDisplay, setProductStock } from '.
 import { localMonthStr } from '../../utils/date'
 import {
   PageHeader, TabBar, StatGrid, StatCard, Section, EmptyState, Eyebrow,
-  ChipGroup, GhostButton, PrimaryButton, inputStyle,
+  ChipGroup, GhostButton, PrimaryButton, inputStyle, Note,
 } from '../../components/ui'
+import { recountLocked } from '../../data/stockConfig'
 import { FilterBox, ScrollList } from '../../components/FilterBox'
 
 interface Props { onBack: () => void }
@@ -30,7 +31,9 @@ function Meter({ pct }: { pct: number }) {
 export default function StockManager({ onBack }: Props) {
   const { appUser } = useAuth()
   const { t } = useTheme()
-  const { config } = useStockConfig()
+  const { config, broken } = useStockConfig()
+  const [recounting, setRecounting] = useState(false)
+  const [recountMsg, setRecountMsg] = useState('')
   const [parties, setParties] = useState<Party[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [dispatches, setDispatches] = useState<Dispatch[]>([])
@@ -130,6 +133,52 @@ export default function StockManager({ onBack }: Props) {
         {/* OVERVIEW */}
         {tab === 'overview' && (
           <>
+            {/* A stored stock figure that is not a number. It reads as 0 so the
+                screen still adds up, and this says so: a locked figure can be
+                worked out again from the pending orders; a held figure cannot,
+                so that one needs Set total. */}
+            {broken.length > 0 && (() => {
+              const nameOf = (id: string) => products.find(p => p.id === id)?.name ?? id
+              const lockedIds = broken.filter(b => b.field === 'locked').map(b => b.productId)
+              const totalIds = broken.filter(b => b.field === 'total').map(b => b.productId)
+              return (
+                <div data-testid="stock-broken">
+                  <Note tone="warn">
+                    {lockedIds.length > 0 && (
+                      <div>
+                        The locked figure for {lockedIds.map(nameOf).join(', ')} was saved wrongly and is shown as 0 here.
+                        {isAdmin ? ' Recount works it out again from the company orders still pending.' : ' Ask someone who can edit stock to recount it.'}
+                      </div>
+                    )}
+                    {totalIds.length > 0 && (
+                      <div style={{ marginTop: lockedIds.length ? 6 : 0 }}>
+                        The held figure for {totalIds.map(nameOf).join(', ')} was saved wrongly and is shown as 0 here.
+                        {isAdmin ? ' Count the stock and use Set total on that product below.' : ' Ask someone who can edit stock to set it again.'}
+                      </div>
+                    )}
+                    {isAdmin && lockedIds.length > 0 && (
+                      <div style={{ marginTop: 10 }}>
+                        <GhostButton disabled={recounting} onClick={async () => {
+                          setRecounting(true); setRecountMsg('')
+                          try {
+                            const done = await recountLocked(lockedIds)
+                            setRecountMsg('Recounted: ' + Object.entries(done)
+                              .map(([id, n]) => `${nameOf(id)} ${toDisplay(n, config.packetsPerCarton)} locked`).join(', ') + '.')
+                          } catch (e: any) {
+                            setRecountMsg(e?.code === 'permission-denied'
+                              ? 'Firestore refused the change.'
+                              : e?.message || 'The recount did not save.')
+                          } finally { setRecounting(false) }
+                        }}>
+                          {recounting ? 'Recounting…' : 'Recount locked stock'}
+                        </GhostButton>
+                      </div>
+                    )}
+                  </Note>
+                </div>
+              )
+            })()}
+            {recountMsg && <Note>{recountMsg}</Note>}
             {/* Which product, above the numbers it changes. Nothing here was
                 wrong before — it was a total across the catalogue — but it
                 could not answer "is there enough of the one I am about to

@@ -18,6 +18,7 @@ import {
 import { FilterBox, ScrollList } from '../../components/FilterBox'
 
 import { bookAllocation } from '../../data/bookAllocation'
+import { cleanProductStock } from '../../data/stockConfig'
 
 /**
  * Two permissions, not one role.
@@ -382,7 +383,8 @@ export default function AllocationManager({
           })
 
           if (a.productId) {
-            const pStk = cfg?.productStock?.[a.productId] ?? { total: 0, locked: 0 }
+            // Cleaned: a stored figure that is not a number must not pass the check below.
+            const pStk = cleanProductStock(cfg?.productStock?.[a.productId])
             // Checked here, not only on the way in. The screen's pre-check
             // reads a snapshot and passes each allocation on its own, so
             // twenty that each fit can still not fit together — and without
