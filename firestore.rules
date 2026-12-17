@@ -1235,6 +1235,59 @@ service cloud.firestore {
             || (planTaskOk(request.resource.data)
                 && request.resource.data.reporterUid == request.resource.data.assigneeUid));
 
+      // Before every other update rule: rules stop after a fixed amount of work
+      // (1000 expressions), and the comment count is touched by every comment
+      // and delete. Placed last, the rules added since pushed it past the limit
+      // and a plain comment was refused. Cheap, so it goes first.
+      // Anyone who can see it may bump the comment count when they comment.
+      allow update: if onlyChanged(['commentCount', 'updatedAt'])
+        && seesTask(resource);
+
+      // Also cheap and everyday, so ahead of the costly rules below: each one
+      // first checks which fields changed, so it gives up at once on other writes.
+      // The checklist: ticked and added to by the person it is for, whoever
+      // set it, and whoever closes their work. Not once it is closed.
+      allow update: if onlyChanged(['checklist', 'updatedAt'])
+        && approved()
+        && liveTask(resource.data)
+        && (resource.data.assigneeUid == request.auth.uid
+            || (resource.data.reporterUid == request.auth.uid && !('request' in resource.data))
+            || mayCloseTask(resource.data.assigneeUid))
+        && resource.data.status != 'closed'
+        && extrasOk(request.resource.data);
+
+      // Links to other tasks: added and taken off by the person it is for,
+      // whoever set it, and whoever closes their work (an admin too). Not once
+      // it is closed. The server writes the other end.
+      allow update: if onlyChanged(['relations', 'updatedAt'])
+        && approved()
+        && liveTask(resource.data)
+        && (resource.data.assigneeUid == request.auth.uid
+            || resource.data.reporterUid == request.auth.uid
+            || mayCloseTask(resource.data.assigneeUid))
+        && resource.data.status != 'closed'
+        && extrasOk(request.resource.data);
+
+      // Labels: set by the person it is for, whoever set it, and whoever
+      // closes their work (an admin too). Not once it is closed.
+      allow update: if onlyChanged(['labels', 'updatedAt'])
+        && approved()
+        && liveTask(resource.data)
+        && (resource.data.assigneeUid == request.auth.uid
+            || resource.data.reporterUid == request.auth.uid
+            || mayCloseTask(resource.data.assigneeUid))
+        && resource.data.status != 'closed'
+        && extrasOk(request.resource.data);
+
+      // Time put in: logged by the person it is for, only ever added to.
+      allow update: if onlyChanged(['spentMins', 'updatedAt'])
+        && approved()
+        && resource.data.assigneeUid == request.auth.uid
+        && liveTask(resource.data)
+        && request.resource.data.spentMins is int
+        && request.resource.data.spentMins > resource.data.get('spentMins', 0)
+        && extrasOk(request.resource.data);
+
       // First, being the costliest to reach: rules stop at 1000 expressions.
       // A comment that mentions someone not yet on the task brings them in:
       // they are added to who sees it (never on a meeting or a day out).
@@ -1329,52 +1382,7 @@ service cloud.firestore {
         && (isUnchanged('assigneeUid') || mayAssignTask(request.resource.data.assigneeUid))
         && viewersOk(request.resource.data);
 
-      // The checklist: ticked and added to by the person it is for, whoever
-      // set it, and whoever closes their work. Not once it is closed.
-      allow update: if approved()
-        && liveTask(resource.data)
-        && (resource.data.assigneeUid == request.auth.uid
-            || (resource.data.reporterUid == request.auth.uid && !('request' in resource.data))
-            || mayCloseTask(resource.data.assigneeUid))
-        && resource.data.status != 'closed'
-        && onlyChanged(['checklist', 'updatedAt'])
-        && extrasOk(request.resource.data);
 
-      // Links to other tasks: added and taken off by the person it is for,
-      // whoever set it, and whoever closes their work (an admin too). Not once
-      // it is closed. The server writes the other end.
-      allow update: if approved()
-        && liveTask(resource.data)
-        && (resource.data.assigneeUid == request.auth.uid
-            || resource.data.reporterUid == request.auth.uid
-            || mayCloseTask(resource.data.assigneeUid))
-        && resource.data.status != 'closed'
-        && onlyChanged(['relations', 'updatedAt'])
-        && extrasOk(request.resource.data);
-
-      // Labels: set by the person it is for, whoever set it, and whoever
-      // closes their work (an admin too). Not once it is closed.
-      allow update: if approved()
-        && liveTask(resource.data)
-        && (resource.data.assigneeUid == request.auth.uid
-            || resource.data.reporterUid == request.auth.uid
-            || mayCloseTask(resource.data.assigneeUid))
-        && resource.data.status != 'closed'
-        && onlyChanged(['labels', 'updatedAt'])
-        && extrasOk(request.resource.data);
-
-      // Time put in: logged by the person it is for, only ever added to.
-      allow update: if approved()
-        && resource.data.assigneeUid == request.auth.uid
-        && liveTask(resource.data)
-        && onlyChanged(['spentMins', 'updatedAt'])
-        && request.resource.data.spentMins is int
-        && request.resource.data.spentMins > resource.data.get('spentMins', 0)
-        && extrasOk(request.resource.data);
-
-      // Anyone who can see it may bump the comment count when they comment.
-      allow update: if seesTask(resource)
-        && onlyChanged(['commentCount', 'updatedAt']);
 
       // Whoever set it may delete it until it is closed (closed work is on the
       // record); an admin, any time.
