@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, getDocs, query, setDoc, where, writeBatch } from 'firebase/firestore'
+import { collection, doc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
 import { useAuth } from '../../context/AuthContext'
@@ -8,9 +8,8 @@ import { useDutySession } from '../../hooks/useDutySession'
 import { getFixOrReason } from '../../device/location'
 import { useConfirm } from '../../hooks/useConfirm'
 import { localDateStr } from '../../utils/date'
-import type { AppUser, DutySession, LeaveRecord, Task } from '../../types'
-import { PrimaryButton, GhostButton, ChipGroup, inputStyle } from '../../components/ui'
-import { logWork, minutesLabel, logTime, timeLabel } from '../../data/tasks'
+import type { AppUser, DutySession, LeaveRecord } from '../../types'
+import { PrimaryButton, GhostButton, inputStyle } from '../../components/ui'
 import DayActions from '../../components/DayActions'
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
@@ -34,41 +33,27 @@ const span = (ms: number) => {
  * The box says so before it happens. On a half day, Start day waits for the
  * afternoon, exactly as the field punch-in does.
  *
- * Ending the day shows what they did on their tasks, filled in from the
- * tasks themselves, then takes an additional note (optional) and whether
- * anything is in their way (optional). The list is the day; the note is
- * anything it does not show, in their words. A
- * blocker is sent to their manager (or, with no manager, the admins). The
- * note can be corrected for the rest of that day.
+ * End day opens a dialog with the day at a glance: when it started, how many
+ * of today's tasks are done (and that the rest carry to tomorrow: ending the
+ * day completes nothing, which some people had taken it to mean), and what
+ * they did on their tasks, filled in from the tasks themselves. Then Confirm,
+ * Cancel, or Log more, which goes to the task board with the day still
+ * running. Nothing is asked for in the dialog: time is logged on a task, and
+ * a task that is stuck is moved to Blocked, which tells whoever needs to know.
  *
- * Work that was never a task (a call, a meeting, something somebody asked
- * for) is logged here too, a line each with the time it took: the end of the
- * day is when people know what they did, rather than a button to remember
- * all day. Each line is saved as logged work, as it was before.
+ * Once the day is over, a note on it can still be added or corrected for the
+ * rest of that day, for anyone who wants to write one. A blocker written with
+ * an older day still shows on that day.
  */
 const NOTE_MAX = 2000
-const BLOCKER_MAX = 1000
 
-/** Writes the note (and ends the day when `close`), and tells the manager of a new blocker. */
-async function saveNote(u: AppUser, session: DutySession, note: string, blockers: string,
+/** Writes the note, and ends the day when `close`. A blocker on the day, from before, is left as it is. */
+async function saveNote(session: DutySession, note: string,
   close: { endAt: number; extra: Record<string, unknown> } | null) {
-  const batch = writeBatch(db)
-  const b = blockers.trim().slice(0, BLOCKER_MAX)
-  batch.update(doc(db, 'duty_sessions', session.id!), {
+  await updateDoc(doc(db, 'duty_sessions', session.id!), {
     endNote: note.trim().slice(0, NOTE_MAX),
-    blockers: b,
     ...(close ? { endAt: close.endAt, status: 'closed', ...close.extra } : { noteEditedAt: Date.now() }),
   })
-  if (b && b !== (session.blockers ?? '').trim()) {
-    batch.set(doc(collection(db, 'alerts')), {
-      type: 'day_blocked',
-      message: `${u.name} is blocked: ${b.slice(0, 200)}`,
-      relatedId: session.id, aboutUid: u.uid,
-      ...(u.managerId ? { toUid: u.managerId } : { toRole: 'admin_group' }),
-      url: '/?go=office', read: false, createdAt: Date.now(),
-    })
-  }
-  await batch.commit()
 }
 
 /** The attendance settings this screen needs, read the way the sweep reads them. */
@@ -110,12 +95,12 @@ function useCutoffs(uid: string | undefined, role: string | undefined): Cutoffs 
   }
 }
 
-export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = [] }: {
+export default function OfficeDay({ tasksToday, todayLeave = null, onOpenTasks }: {
   tasksToday: { done: number; total: number }
-  /** Their own tasks from today and earlier ones still open: time can be logged on each when ending the day. */
-  workedOn?: Task[]
   /** Today's leave, if any: a half day holds Start day until the afternoon. */
   todayLeave?: LeaveRecord | null
+  /** Log more: the task board, with the day still running. */
+  onOpenTasks?: () => void
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
@@ -124,16 +109,9 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
   const cut = useCutoffs(appUser?.uid, appUser?.role)
   const [busy, setBusy] = useState(false)
   const [, tick] = useState(0)
-  /** The end-of-day sheet: 'end' to close the day, 'edit' to correct the note after. */
-  const [sheet, setSheet] = useState<'end' | 'edit' | null>(null)
+  /** The dialog: 'end' to look over the day and end it, 'note' to write a note on it after. */
+  const [sheet, setSheet] = useState<'end' | 'note' | null>(null)
   const [note, setNote] = useState('')
-  const [blockers, setBlockers] = useState('')
-  /** Work that was not a task, to log with the day. */
-  const [logs, setLogs] = useState<{ title: string; minutes: number }[]>([])
-  const [logTitle, setLogTitle] = useState('')
-  const [logMins, setLogMins] = useState<'' | '15' | '30' | '60' | '120'>('')
-  /** Time put in today, per task, to add to each when the day ends. */
-  const [taskMins, setTaskMins] = useState<Record<string, '' | '15' | '30' | '60' | '120' | '240'>>({})
 
   // Keep "on for 3h 10m" moving while the screen is open — and, before the
   // day starts, the cutoff note and the half-day hold, which change with the clock.
@@ -142,6 +120,14 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
     const id = setInterval(() => tick(n => n + 1), 60_000)
     return () => clearInterval(id)
   }, [isDayClosed])
+
+  // Escape leaves the dialog, as Cancel does — never while it is saving.
+  useEffect(() => {
+    if (!sheet) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) setSheet(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sheet, busy])
 
   if (!appUser || loading) return null
 
@@ -167,38 +153,20 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
     } finally { setBusy(false) }
   }
 
-  const openSheet = (kind: 'end' | 'edit') => {
-    setNote(session?.endNote ?? ''); setBlockers(session?.blockers ?? '')
-    setLogs([]); setLogTitle(''); setLogMins(''); setTaskMins({}); setSheet(kind)
-  }
-  const addLog = () => {
-    if (!logTitle.trim()) return
-    setLogs(l => [...l, { title: logTitle.trim().slice(0, 300), minutes: Number(logMins) || 0 }])
-    setLogTitle(''); setLogMins('')
-  }
+  const openSheet = (kind: 'end' | 'note') => { setNote(session?.endNote ?? ''); setSheet(kind) }
 
   const submit = async () => {
     if (!session) return
     setBusy(true)
     try {
-      // A line typed but not added is still meant: add it.
-      const lines = logTitle.trim() ? [...logs, { title: logTitle.trim(), minutes: Number(logMins) || 0 }] : logs
-      for (const l of lines) {
-        await logWork(appUser, { title: l.title, date: session.date, minutes: l.minutes || undefined })
-      }
-      for (const x of workedOn) {
-        const m = Number(taskMins[x.id!] || 0)
-        if (m > 0) await logTime(appUser, x, m)
-      }
-      setLogs([]); setLogTitle(''); setLogMins(''); setTaskMins({})
       if (sheet === 'end') {
         const { fix, issue } = await getFixOrReason({ capturedBy: appUser.uid })
-        await saveNote(appUser, session, note, blockers, {
+        await saveNote(session, session.endNote ?? '', {
           endAt: Date.now(),
           extra: fix ? { endLocation: fix } : issue ? { endLocationIssue: issue } : {},
         })
       } else {
-        await saveNote(appUser, session, note, blockers, null)
+        await saveNote(session, note, null)
       }
       setSheet(null)
     } catch (e: any) {
@@ -266,7 +234,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
               {session.endAt ? span(session.endAt - session.startAt) : ''}
               {session.autoClosed ? ' · closed automatically' : ''}
             </div>
-            {!sheet && session.endNote && (
+            {!sheet && (session.endNote || session.blockers) && (
               <div data-testid="office-day-note" style={{ fontSize: 13, color: t.text2, marginTop: 8, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
                 {session.endNote}
                 {session.blockers && (
@@ -282,81 +250,69 @@ export default function OfficeDay({ tasksToday, todayLeave = null, workedOn = []
             )}
           </div>
           {!sheet && canEditNote && (
-            <GhostButton onClick={() => openSheet('edit')}>{session.endNote ? 'Edit note' : 'Add a note'}</GhostButton>
+            <GhostButton onClick={() => openSheet('note')}>{session.endNote || session.blockers ? 'Edit note' : 'Add a note'}</GhostButton>
           )}
         </>
       ) : null}
 
       {sheet && session && (
-        <div data-testid="end-day-sheet" style={{ flexBasis: '100%', display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
-          {sheet === 'end' && (
-            <div style={{ fontSize: 13, color: t.text3 }}>
-              Started {clock(session.startAt)} · {span(Date.now() - session.startAt)}
-              {tasksToday.total ? ` · ${tasksToday.done} of ${tasksToday.total} tasks done${openCount ? `, ${openCount} still open` : ''}` : ''}
-            </div>
-          )}
-          <div data-testid="end-day-actions" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 13, color: t.text2 }}>From your tasks today — filled in by itself</span>
-            <DayActions date={session.date} compact />
-          </div>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, color: t.text2 }}>Additional note on the day (optional)</span>
-            <textarea rows={3} value={note} maxLength={NOTE_MAX} onChange={e => setNote(e.target.value)}
-              aria-label="Additional note on the day"
-              placeholder="Anything the list above does not show — calls, meetings, things people asked for…"
-              style={{ ...inputStyle(t), resize: 'vertical', lineHeight: 1.5 }} />
-          </label>
-          {workedOn.length > 0 && (
-            <div data-testid="end-day-task-time" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 13, color: t.text2 }}>Time on your tasks today (optional)</span>
-              {workedOn.map(x => (
-                <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-                  borderTop: `0.5px solid ${t.border}`, padding: '7px 0' }}>
-                  <span style={{ flex: '1 1 180px', minWidth: 0, fontSize: 14, color: t.text }}>
-                    {x.title}
-                    {timeLabel(x) && <span style={{ display: 'block', fontSize: 12, color: t.text3 }}>{timeLabel(x)}</span>}
-                  </span>
-                  <ChipGroup value={taskMins[x.id!] ?? ''} onChange={v => setTaskMins(m => ({ ...m, [x.id!]: m[x.id!] === v ? '' : v }))}
-                    options={[{ id: '15' as const, label: '15m' }, { id: '30' as const, label: '30m' }, { id: '60' as const, label: '1h' },
-                      { id: '120' as const, label: '2h' }, { id: '240' as const, label: '4h' }]} />
-                </div>
-              ))}
-            </div>
-          )}
-          <div data-testid="end-day-logs" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, color: t.text2 }}>Work that wasn't a task (optional)</span>
-            {logs.map((l, i) => (
-              <div key={i} style={{ display: 'flex', alignItems: 'baseline', gap: 10, fontSize: 14, color: t.text,
-                borderTop: `0.5px solid ${t.border}`, padding: '7px 0' }}>
-                <span style={{ flex: 1, minWidth: 0 }}>{l.title}
-                  <span style={{ color: t.text3 }}>{l.minutes ? ` · ${minutesLabel(l.minutes)}` : ''}</span></span>
-                <button type="button" className="oc-action" onClick={() => setLogs(x => x.filter((_, j) => j !== i))}
-                  style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, color: t.text2, cursor: 'pointer' }}>Remove</button>
+        <div className="oc-overlay oc-dialog-wrap" role="dialog" aria-modal="true"
+          aria-label={sheet === 'end' ? 'Wrap up your day' : "Today's note"}>
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.55)' }}
+            onClick={() => { if (!busy) setSheet(null) }} />
+          <div data-testid="end-day-sheet" className="oc-dialog"
+            style={{ background: t.bg2, border: `0.5px solid ${t.border2}` }}>
+            <div style={{ padding: '20px 20px 4px' }}>
+              {/* The card's "End day" only opens this; the day ends on Confirm, which
+                  is worded differently so the same "End day" is never asked for twice. */}
+              <div style={{ fontSize: 17, fontWeight: 500, color: t.text }}>
+                {sheet === 'end' ? 'Wrap up your day' : "Today's note"}
               </div>
-            ))}
-            <input value={logTitle} onChange={e => setLogTitle(e.target.value)} maxLength={300}
-              aria-label="Work that wasn't a task" placeholder="e.g. Call with the printer about labels"
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addLog() } }}
-              style={inputStyle(t)} />
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <ChipGroup value={logMins} onChange={setLogMins}
-                options={[{ id: '15' as const, label: '15m' }, { id: '30' as const, label: '30m' },
-                  { id: '60' as const, label: '1h' }, { id: '120' as const, label: '2h' }]} />
-              <GhostButton disabled={!logTitle.trim()} onClick={addLog}>Add another</GhostButton>
+              {sheet === 'end' && (
+                <div style={{ fontSize: 13, color: t.text3, marginTop: 3 }}>
+                  Started {clock(session.startAt)} · {span(Date.now() - session.startAt)}
+                </div>
+              )}
             </div>
-          </div>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, color: t.text2 }}>Anything blocking you? {appUser.managerName ? `${appUser.managerName} is told.` : 'Your manager is told.'}</span>
-            <textarea rows={2} value={blockers} maxLength={BLOCKER_MAX} onChange={e => setBlockers(e.target.value)}
-              aria-label="Anything blocking you"
-              placeholder="Optional"
-              style={{ ...inputStyle(t), resize: 'vertical', lineHeight: 1.5 }} />
-          </label>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <PrimaryButton disabled={busy} onClick={submit}>
-              {busy ? 'Saving' : sheet === 'end' ? 'End day' : 'Save note'}
-            </PrimaryButton>
-            <GhostButton disabled={busy} onClick={() => setSheet(null)}>Cancel</GhostButton>
+
+            <div style={{ padding: '12px 20px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {sheet === 'end' ? (
+                <>
+                  {tasksToday.total > 0 && (
+                    <div data-testid="end-day-count" style={{ fontSize: 14, color: t.text, lineHeight: 1.5 }}>
+                      {tasksToday.done} of {tasksToday.total} of today's tasks done
+                      {openCount > 0 && (
+                        <span style={{ display: 'block', fontSize: 13, color: t.warn }}>
+                          {openCount === 1 ? 'The other one stays' : `The other ${openCount} stay`} open and carry to tomorrow. Ending the day doesn't complete them.
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div data-testid="end-day-actions" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span style={{ fontSize: 13, color: t.text2 }}>What you worked on today</span>
+                    <DayActions date={session.date} compact />
+                  </div>
+                </>
+              ) : (
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{ fontSize: 13, color: t.text2 }}>A note on today (optional)</span>
+                  <textarea rows={3} value={note} maxLength={NOTE_MAX} onChange={e => setNote(e.target.value)}
+                    aria-label="A note on today" placeholder="Anything your tasks do not show, in your words"
+                    style={{ ...inputStyle(t), resize: 'vertical', lineHeight: 1.5 }} />
+                </label>
+              )}
+            </div>
+
+            <div style={{ padding: '12px 20px 18px', borderTop: `0.5px solid ${t.border}`, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <PrimaryButton disabled={busy} onClick={submit}>
+                {busy ? 'Saving' : sheet === 'end' ? 'Confirm end of day' : 'Save note'}
+              </PrimaryButton>
+              <GhostButton disabled={busy} onClick={() => setSheet(null)}>Cancel</GhostButton>
+              {sheet === 'end' && onOpenTasks && (
+                <GhostButton disabled={busy} style={{ marginLeft: 'auto' }}
+                  onClick={() => { setSheet(null); onOpenTasks() }}>Log more →</GhostButton>
+              )}
+            </div>
           </div>
         </div>
       )}

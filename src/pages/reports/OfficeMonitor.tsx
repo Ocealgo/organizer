@@ -89,7 +89,8 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
     const done = mine.filter(isFinished).length
     const overdue = mine.filter(x => isOverdue(x, today)).length
     const closing = closedTotals(closedInRange.filter(x => x.assigneeUid === u.uid), waitingNow.filter(x => x.assigneeUid === u.uid))
-    const blocked = mine.filter(x => x.status === 'blocked').length
+    const blockedTasks = mine.filter(x => x.status === 'blocked')
+    const blocked = blockedTasks.length
     const plan = plans.find(p => p.uid === u.uid)
     const ach = plan ? (plan.status === 'closed' ? plan.achieved ?? {} : achievedFrom(plan, monthTasks)) : {}
     const planDone = Object.values(ach).reduce((a, b) => a + b, 0)
@@ -98,7 +99,7 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
     const loggedMins = logged.reduce((n, x) => n + (x.minutes ?? 0), 0)
     // A day counts as ended when they ended it; the 23:59 sweep is not them.
     const ended = theirDays.filter(d => d.status === 'closed' && !d.autoClosed)
-    const withNote = theirDays.filter(d => d.endNote?.trim()).length
+    const withNote = theirDays.filter(d => d.endNote?.trim() || d.blockers?.trim()).length
     const notEnded = theirDays.filter(d => d.autoClosed || (d.status === 'active' && d.date < today)).length
     const blockedDays = theirDays.filter(d => d.blockers?.trim())
     const dayRec = period === 'day' ? theirDays[0] : undefined
@@ -108,7 +109,7 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
           : 'Not started')
       : `${new Set(theirDays.map(d => d.date)).size} day${new Set(theirDays.map(d => d.date)).size === 1 ? '' : 's'} in`
     return { u, total: mine.length, done, open: mine.length - done, overdue, blocked, plan, planDone, attendance,
-      loggedCount: logged.length, loggedMins, ended: ended.length, withNote, notEnded, blockedDays, dayRec, closing }
+      loggedCount: logged.length, loggedMins, blockedTasks, ended: ended.length, withNote, notEnded, blockedDays, dayRec, closing }
   })
   const sum = (k: 'total' | 'done' | 'overdue' | 'blocked') => rows.reduce((n, r) => n + r[k], 0)
   const inNow = days.filter(d => d.date === today && d.status === 'active').length
@@ -145,7 +146,7 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
           <StatCard value={waitingSum} label="Waiting to close" context="Done, not closed yet" />
           <StatCard value={sum('overdue')} label="Overdue" context="Past their day, not done" />
           <StatCard value={inNow} label="In now" context="Office staff who started today" />
-          <StatCard value={blockers} label="Blockers" context={`Days someone wrote one · ${rangeName.toLowerCase()}`} />
+          <StatCard value={sum('blocked') + blockers} label="Blocked" context={`Tasks marked Blocked · ${rangeName.toLowerCase()}`} />
           <StatCard value={plans.filter(p => p.status === 'submitted' || p.status === 'month_submitted').length}
             label="Plans to review" context={new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long' })} />
         </StatGrid>
@@ -173,7 +174,15 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
                       <div style={{ color: t.text }}>{r.u.name}</div>
                       <div style={{ color: t.text3, fontSize: 12 }}>{r.u.designation || 'Office'}</div>
                     </td>
-                    <td data-testid="office-attendance" style={{ borderBottom: `0.5px solid ${t.border}`, color: r.attendance === 'Not started' ? t.text3 : t.text, whiteSpace: 'nowrap', paddingRight: 8 }}>{r.attendance}</td>
+                    <td data-testid="office-attendance" style={{ borderBottom: `0.5px solid ${t.border}`, color: r.attendance === 'Not started' ? t.text3 : t.text, whiteSpace: 'nowrap', paddingRight: 8 }}>
+                      {r.attendance}
+                      {/* Ending the day is not finishing the work: said where a closed day would read as done. */}
+                      {r.dayRec?.status === 'closed' && r.open > 0 && (
+                        <div data-testid="office-ended-open" style={{ fontSize: 12, color: t.warn }}>
+                          Day ended · {r.done} of {r.total} tasks done
+                        </div>
+                      )}
+                    </td>
                     <td style={{ borderBottom: `0.5px solid ${t.border}`, color: t.text }}>{r.done} / {r.total}</td>
                     <td style={{ borderBottom: `0.5px solid ${t.border}`, color: t.text2 }}>{r.open}</td>
                     <td style={{ borderBottom: `0.5px solid ${t.border}`, color: r.overdue ? t.warn : t.text3 }}>{r.overdue}</td>
@@ -184,7 +193,8 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
                       color: (period === 'day' ? r.dayRec?.blockers : r.blockedDays.length) ? t.warn : t.text2 }}>
                       {period === 'day'
                         ? (!r.dayRec ? '—'
-                          : r.dayRec.endNote ? (r.dayRec.blockers ? '⚠ Blocked' : 'Written')
+                          : r.dayRec.blockers?.trim() ? '⚠ Blocked'
+                          : r.dayRec.endNote ? 'Written'
                           : r.dayRec.autoClosed ? 'Not ended'
                           : r.dayRec.status === 'active' ? 'Still in' : 'No note')
                         : (r.ended + r.notEnded === 0 ? '—'
@@ -209,16 +219,25 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
                     </td>
                   </tr>
                   {/* The day's note, in their words, where the manager is already looking. */}
-                  {r.dayRec?.endNote && (
+                  {(r.dayRec?.endNote || r.dayRec?.blockers) && (
                     <tr data-testid={`office-note-${r.u.uid}`}>
                       <td colSpan={13} style={{ padding: '0 8px 12px 0', borderBottom: `0.5px solid ${t.border}`,
                         fontSize: 13, color: t.text2, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                        {r.dayRec.endNote}
-                        {r.dayRec.blockers && <div style={{ color: t.warn, marginTop: 4 }}>Blocked: {r.dayRec.blockers}</div>}
+                        {r.dayRec!.endNote}
+                        {r.dayRec!.blockers && <div style={{ color: t.warn, marginTop: 4 }}>Blocked: {r.dayRec.blockers}</div>}
                       </td>
                     </tr>
                   )}
-                  {/* Over a stretch, the blockers themselves: those are what need doing. */}
+                  {/* What is stuck, by task: the Blocked status is where a blocker is recorded now. */}
+                  {r.blockedTasks.map(x => (
+                    <tr key={x.id} data-testid={`office-blocked-task-${r.u.uid}`}>
+                      <td colSpan={13} style={{ padding: '0 8px 10px 0', borderBottom: `0.5px solid ${t.border}`,
+                        fontSize: 13, color: t.warn, lineHeight: 1.5 }}>
+                        Blocked: {x.title}
+                      </td>
+                    </tr>
+                  ))}
+                  {/* Over a stretch, the blockers written with a day (before they moved to tasks). */}
                   {period !== 'day' && r.blockedDays.map(d => (
                     <tr key={d.id} data-testid={`office-blocker-${r.u.uid}`}>
                       <td colSpan={13} style={{ padding: '0 8px 10px 0', borderBottom: `0.5px solid ${t.border}`,

@@ -130,9 +130,10 @@ test.describe('progress against it', () => {
     const repPage = await asAlso('rep')
     // The card leads with today, and nobody gave today a figure — so it says
     // so, rather than drawing "0 of 0" that reads as a target already missed.
-    // The month sits underneath as context, and the order counts there.
+    // The month sits underneath, per product and in total, and the order counts there.
     await expect(repPage.getByText('No target for today')).toBeVisible()
-    await expect(repPage.getByText('This month · 24 of 100 packets')).toBeVisible()
+    await expect(repPage.getByTestId('month-line-prod_wipes')).toContainText('24 / 100 · 24%')
+    await expect(repPage.getByTestId('month-line-total')).toContainText('24 / 100 · 24%')
   })
 
   /**
@@ -168,7 +169,7 @@ test.describe('progress against it', () => {
     await packetTarget('rep', todayLocal().slice(0, 7), 1000, { [todayLocal()]: 80 })
 
     await loginAs('rep')
-    await expect(page.getByText('This month · 24 of 1000 packets')).toBeVisible()
+    await expect(page.getByTestId('month-line-total')).toContainText('24 / 1000 · 2%')
     await expect(page.getByText('Today · 24 of 80 packets')).toBeVisible()
   })
 
@@ -179,7 +180,7 @@ test.describe('progress against it', () => {
     await packetTarget('rep', todayLocal().slice(0, 7), 1000, { '2020-01-02': 80 })
 
     await loginAs('rep')
-    await expect(page.getByText('This month · 24 of 1000 packets')).toBeVisible()
+    await expect(page.getByTestId('month-line-total')).toContainText('24 / 1000 · 2%')
     await expect(page.getByText(/^Today ·/)).toHaveCount(0)
   })
 })
@@ -222,7 +223,7 @@ test.describe('a target per product', () => {
     // And the rep is told the split they are working to, with today's share of
     // each worked out from the month rather than stored.
     const repPage = await asAlso('rep')
-    await expect(repPage.getByText('Baby Wet Wipes 72s')).toBeVisible()
+    await expect(repPage.getByText('Baby Wet Wipes 72s').first()).toBeVisible()
     // Today's share of a 38-packet day: 600 and 400 come to 22.8 and 15.2,
     // and the spare packet goes to the larger fraction — 23 and 15. The order
     // was 24 of the 72s, so that product is already over today and the other
@@ -254,9 +255,36 @@ test.describe('a target per product', () => {
     await packetTarget('rep', todayLocal().slice(0, 7), 1000, { [todayLocal()]: 80 })
 
     await loginAs('rep')
-    await expect(page.getByText('This month · 24 of 1000 packets')).toBeVisible()
-    // No breakdown stored, so none is invented.
-    await expect(page.getByText(/ \/ 600/)).toHaveCount(0)
+    // No breakdown stored, so none is invented: one line, for all products.
+    const total = page.getByTestId('month-line-total')
+    await expect(total).toContainText('All products')
+    await expect(total).toContainText('24 / 1000 · 2%')
+    await expect(page.getByTestId('month-line-prod_wipes')).toHaveCount(0)
+  })
+
+  /**
+   * Each product against its own pace, and the total against the whole day's.
+   * Only today has figures, so today's are what the month owes so far: 23 of
+   * the 72s and 15 of the 30s. The 24 ordered covers the 72s and none of the
+   * 30s, which leaves the total 14 short of its 38.
+   */
+  test('each product and the total say whether the rep is on track or behind', async ({ page, loginAs }) => {
+    await companyStock('prod_wipes', 500)
+    await companyAllocation()
+    await packetTarget('rep', todayLocal().slice(0, 7), 1000,
+      { [todayLocal()]: 38 }, { prod_wipes: 600, prod_mini: 400 })
+
+    await loginAs('rep')
+    const wipes = page.getByTestId('month-line-prod_wipes')
+    await expect(wipes).toContainText('24 / 600 · 4%')
+    await expect(wipes).toContainText('On track')
+    const mini = page.getByTestId('month-line-prod_mini')
+    await expect(mini).toContainText('0 / 400 · 0%')
+    await expect(mini).toContainText('Behind 15')
+    const total = page.getByTestId('month-line-total')
+    await expect(total).toContainText('Total')
+    await expect(total).toContainText('24 / 1000 · 2%')
+    await expect(total).toContainText('Behind 14')
   })
 })
 
@@ -435,7 +463,7 @@ test.describe('dividing a month across its days', () => {
     await expect(page.getByText('1000 across the days')).toBeVisible()
 
     const repPage = await asAlso('rep')
-    await expect(repPage.getByText('This month · 0 of 1000 packets')).toBeVisible()
+    await expect(repPage.getByTestId('month-line-total')).toContainText('0 / 1000 · 0%')
   })
 
   test('a day can be changed away from the even split', async ({ page, loginAs }) => {

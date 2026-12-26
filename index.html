@@ -72,6 +72,16 @@
         height: calc(100vh / var(--oc-zoom));
       }
 
+      /* A dialog: centred on a wide screen, a sheet from the bottom on a phone.
+         The body scrolls between a fixed title and fixed buttons. */
+      .oc-dialog-wrap { z-index: 1500; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+      .oc-dialog { position: relative; z-index: 1; width: 100%; max-width: 540px; border-radius: 16px;
+        max-height: calc(100vh / var(--oc-zoom) - 48px); display: flex; flex-direction: column; overflow: hidden; }
+      @media (max-width: 600px) {
+        .oc-dialog-wrap { align-items: flex-end; padding: 0; }
+        .oc-dialog { max-width: none; border-radius: 16px 16px 0 0; max-height: calc(100vh / var(--oc-zoom) - 32px); }
+      }
+
       /* ── Hit targets ────────────────────────────────────────────────────
          44px is the floor Apple and WCAG 2.5.5 both land on. These are the
          controls that sat under it — chips at about 34px, and the bare icon

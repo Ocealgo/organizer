@@ -301,7 +301,8 @@ export function minutesLabel(m: number): string {
 /**
  * The person a task is for moves it between To do, In progress, In review,
  * Blocked and Done. Whoever set it hears when it goes to In review or Blocked
- * (the two that ask something of them); not on Done, which the To close count
+ * (the two that ask something of them), and on someone's own task Blocked
+ * goes to their manager instead; not on Done, which the To close count
  * already shows, so a manager is not told about every finished task.
  */
 export async function moveTask(by: AppUser, t: Task, status: TaskStatus) {
@@ -315,6 +316,14 @@ export async function moveTask(by: AppUser, t: Task, status: TaskStatus) {
   historyLine(batch, t.id!, { action: 'status', from: t.status, to: status, by: by.uid, byName: by.name, at: now })
   if (t.reporterUid !== by.uid && (status === 'in_review' || status === 'blocked')) {
     alertTo(batch, t.reporterUid, 'task_status', `${by.name} moved "${t.title}" to ${STATUS_LABEL[status]}`, t.id!)
+  } else if (status === 'blocked' && t.reporterUid === by.uid && t.assigneeUid === by.uid) {
+    // Their own task: nobody set it to hear about it, so whoever they report
+    // to does (the admins, with no manager), as a blocker at the end of the day did.
+    batch.set(doc(collection(db, 'alerts')), {
+      type: 'task_status', message: `${by.name} is blocked on "${t.title}"`, relatedId: t.id!,
+      ...(by.managerId ? { toUid: by.managerId } : { toRole: 'admin_group' }),
+      url: url(t.id!), read: false, createdAt: now,
+    })
   }
   await batch.commit()
 }
