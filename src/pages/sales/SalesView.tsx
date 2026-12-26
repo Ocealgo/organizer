@@ -31,6 +31,7 @@ import DutyScreen from './DutyScreen'
 import OutletVisitScreen from './OutletVisitScreen'
 import RemoteContactScreen from './RemoteContactScreen'
 import OpportunitiesScreen from '../reports/OpportunitiesScreen'
+import { paceOf } from '../reports/salesInsights'
 import TasksTab from '../tasks/TasksTab'
 import { useOpenTasks, isOverdue } from '../../data/tasks'
 
@@ -120,6 +121,37 @@ export default function SalesView({ name }: Props) {
   const [creditReturnScreen, setCreditReturnScreen] = useState<SubScreen>('home')
   const [expenseDefaultToDay, setExpenseDefaultToDay] = useState(false)
   const [holidays, setHolidays] = useState<Holiday[]>([])
+  /**
+   * The month, per product and in total: the target, what has been ordered,
+   * the share of the target that is, and whether the rep is keeping pace.
+   *
+   * Keeping pace is measured the way the Reports screen measures it (paceOf):
+   * against what the days so far were meant to add up to — the planner's own
+   * day figures where it set them, otherwise the month spread evenly over its
+   * working days. So 40% reads as fine on the 10th and as behind on the 25th,
+   * and the rep and their manager see the same verdict.
+   *
+   * Only products with a target this month, as on the card above.
+   */
+  const myMonthLines = React.useMemo(() => {
+    if (!myTarget || !(myTarget.units > 0) || !appUser) return null
+    const month = currentMonth()
+    const today = todayStr()
+    const hol = new Set(holidays.map(h => h.date))
+    const line = (productId?: string) => {
+      const { reps } = paceOf([myTarget], myAllocs as any, month, today, hol, productId)
+      const r = reps[0]
+      if (!r || r.target <= 0) return null
+      const pct = Math.round((r.done / r.target) * 100)
+      const status: 'met' | 'onTrack' | 'behind' =
+        r.done >= r.target ? 'met' : r.done >= r.dueByToday ? 'onTrack' : 'behind'
+      return { target: r.target, done: r.done, pct, status, short: Math.max(0, r.dueByToday - r.done) }
+    }
+    const products = myProductLines
+      .map(l => { const x = line(l.id); return x && { id: l.id, name: l.name, ...x } })
+      .filter(Boolean) as ({ id: string; name: string } & NonNullable<ReturnType<typeof line>>)[]
+    return { total: line(), products }
+  }, [myTarget, myAllocs, holidays, myProductLines, appUser])
   // A holiday means no work: an automatic absence on one (written before the
   // holiday was declared) is void, and the rep never sees it.
   const voidOnDayOff = React.useCallback((l: LeaveRecord) => l.autoMarked === true
@@ -708,13 +740,46 @@ export default function SalesView({ name }: Props) {
                 </div>
               )}
 
-              {/* The month, as one quiet line of context underneath. */}
-              {monthGoal > 0 && (
-                <div style={{ fontSize: 12, color: t.text3, marginTop: 8,
-                              borderTop: `0.5px solid ${t.border}`, paddingTop: 8 }}>
-                  This month · {myOrdered} of {monthGoal} packets
-                </div>
-              )}
+              {/* The month: each product with a target, then the total — target,
+                  ordered, the share of it, and whether that is keeping pace. */}
+              {monthGoal > 0 && myMonthLines?.total && (() => {
+                const word = (x: { status: string; short: number }) =>
+                  x.status === 'met' ? 'Met' : x.status === 'onTrack' ? 'On track' : `Behind ${x.short}`
+                const tone = (x: { status: string }) => x.status === 'behind' ? t.danger : t.good
+                const row = (key: string, name: string, x: NonNullable<typeof myMonthLines.total>, strong = false) => (
+                  <div key={key} data-testid={`month-line-${key}`}
+                    style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 13,
+                             fontWeight: strong ? 600 : 400 }}>
+                    <span style={{ flex: 1, minWidth: 0, color: strong ? t.text : t.text2,
+                                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {name}
+                    </span>
+                    <span style={{ color: t.text2, whiteSpace: 'nowrap' }}>
+                      {x.done} / {x.target} · {x.pct}%
+                    </span>
+                    <span style={{ color: tone(x), whiteSpace: 'nowrap', minWidth: 74, textAlign: 'right',
+                                   fontWeight: 600, fontSize: 12 }}>
+                      {word(x)}
+                    </span>
+                  </div>
+                )
+                const { total, products } = myMonthLines
+                return (
+                  <div data-testid="month-targets" style={{ marginTop: 10, borderTop: `0.5px solid ${t.border}`, paddingTop: 9,
+                                display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ fontSize: 12, color: t.text3, letterSpacing: '0.04em' }}>
+                      This month · ordered / target
+                    </div>
+                    {products.map(p => row(p.id, p.name, p))}
+                    {row('total', products.length ? 'Total' : 'All products', total!, true)}
+                    {total!.status === 'behind' && (
+                      <div style={{ fontSize: 12, color: t.text3, lineHeight: 1.5 }}>
+                        Behind means fewer packets than the days so far were meant to add up to.
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
 
               {myTarget?.note && (
                 <div style={{ fontSize: 13, color: t.text2, marginTop: 6, lineHeight: 1.5 }}>

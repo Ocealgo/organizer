@@ -793,21 +793,6 @@ test('naming someone on the task with @ tells them they were mentioned', async (
   await expect(mgr.getByText('Sana Staff mentioned you on "Festival poster": Can you check this @Manoj Manager')).toBeVisible()
 })
 
-test('time put in can be logged against each task when ending the day', async ({ page, loginAs }) => {
-  const id = await task('staff', 'staff', dayFromToday(0), 'Brochure layout', { estimateMins: 60 })
-  await loginAs('staff')
-  await page.getByTestId('office-day').getByRole('button', { name: 'Start day' }).click()
-  await page.getByTestId('office-day').getByRole('button', { name: 'End day' }).click()
-  const sheet = page.getByTestId('end-day-task-time')
-  await expect(sheet).toContainText('Brochure layout')
-  await expect(sheet).toContainText('est 1h')
-  await sheet.getByRole('button', { name: '2h', exact: true }).click()
-  await page.getByLabel('Additional note on the day').fill('Layouts')
-  await page.getByTestId('end-day-sheet').getByRole('button', { name: 'End day' }).click()
-  await page.goto(`/?go=tasks&task=${id}`)
-  await expect(page.getByTestId('task-time')).toContainText('Estimated 1h · 2h spent · 1h over')
-})
-
 // ── The day, filled in from tasks ───────────────────────────────────────────
 
 test('My activity fills in from the manager\'s own task actions that day, with a note of their own', async ({ page, loginAs }) => {

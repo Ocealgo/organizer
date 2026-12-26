@@ -203,7 +203,7 @@ export default function WorkView({ primary }: {
         <Section label="Today">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <OfficeDay tasksToday={{ done, total: mine.length }}
-              workedOn={[...mine.filter(x => !x.logged && x.status !== 'closed'), ...earlier]}
+              onOpenTasks={() => { setTaskId(undefined); setScreen('tasks') }}
               todayLeave={leaves.find((l) => l.date === today
                 && (l.status === 'active' || l.status === 'unmark_requested' || l.status === 'pending_approval')) ?? null} />
 
