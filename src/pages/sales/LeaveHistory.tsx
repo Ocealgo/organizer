@@ -18,7 +18,12 @@ import {
   GhostButton, PrimaryButton, Field, inputStyle,
 } from '../../components/ui'
 
-interface Props { leaveRecords: LeaveRecord[]; onBack: () => void }
+interface Props {
+  leaveRecords: LeaveRecord[]
+  onBack: () => void
+  /** Open on this absence's appeal form, for whoever has already said it is wrong. */
+  appealId?: string | null
+}
 
 const STATUS_LABEL: Record<string, string> = {
   pending_approval: 'Awaiting approval',
@@ -26,7 +31,7 @@ const STATUS_LABEL: Record<string, string> = {
   unmark_requested: 'Cancellation requested',
 }
 
-export default function LeaveHistory({ leaveRecords, onBack }: Props) {
+export default function LeaveHistory({ leaveRecords, onBack, appealId = null }: Props) {
   const { appUser } = useAuth()
   const { t } = useTheme()
   const { modal, showConfirm, showAlert } = useConfirm()
@@ -36,7 +41,7 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
   const [leaveReason, setLeaveReason] = useState<LeaveReason | ''>('')
   const [markingLeave, setMarkingLeave] = useState(false)
   /** Which automatic absence the officer is appealing. */
-  const [revokeFor, setRevokeFor] = useState<string | null>(null)
+  const [revokeFor, setRevokeFor] = useState<string | null>(appealId)
 
   const today = localDateStr()
 
@@ -57,11 +62,19 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
     () => appUser ? monthOf(appUser.uid, selectedMonth, today, sessions, leaveRecords, holidays) : [],
     [appUser, selectedMonth, today, sessions, leaveRecords, holidays])
 
+  const scrollToLeave = (id: string) =>
+    setTimeout(() => document.getElementById(`leave-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
+  useEffect(() => {
+    if (!appealId) return
+    const timer = scrollToLeave(appealId)
+    return () => clearTimeout(timer)
+  }, [appealId])
+
   /** The calendar's appeal opens the same appeal the list below has. */
   const appealFromCalendar = (d: Day) => {
     if (!d.leave?.id) return
     setRevokeFor(d.leave.id)
-    setTimeout(() => document.getElementById(`leave-${d.leave!.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
+    scrollToLeave(d.leave.id)
   }
 
   const changeMonth = (delta: number) => {

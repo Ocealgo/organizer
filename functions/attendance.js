@@ -357,8 +357,8 @@ async function tell(db, rep, date, leaveType, deadline, cfg) {
     type: 'duty_not_started',
     message:
       `${isOffice(rep) ? 'Day not started' : 'No punch-in'} by ${deadline}, so ${leaveType === 'full_day' ? 'a full day' : 'a half day'} `
-      + 'of leave was recorded automatically.' + afternoon + ' If that is wrong, open Leave, cancel it and say '
-      + 'what happened — your manager decides.',
+      + 'of leave was recorded automatically.' + afternoon + ' If that is wrong, open Leave, tap "This is wrong" '
+      + 'and give the hours you worked — your manager decides.',
     relatedId: rep.uid,
     toUid: rep.uid,
     url: '/?go=leaves',

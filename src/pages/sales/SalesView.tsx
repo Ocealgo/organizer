@@ -40,6 +40,13 @@ interface Props { name: string }
 const todayStr = () => localDateStr()
 const currentMonth = () => localMonthStr()
 
+const clockTime = (ms: number) =>
+  new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+
+/** When the app last marked it: a half day made a full one keeps its first markedAt. */
+const lastMarkedAt = (l: LeaveRecord) =>
+  (l.auditLog ?? []).filter(e => e.action === 'admin_marked').slice(-1)[0]?.at ?? l.markedAt
+
 type SubScreen = 'home' | 'duty' | 'outlet' | 'contact' | 'opportunities' | 'visits' | 'parties' | 'stock' | 'expenses' | 'credits' | 'allocations' | 'history' | 'leaves' | 'tasks'
 
 export default function SalesView({ name }: Props) {
@@ -71,6 +78,8 @@ export default function SalesView({ name }: Props) {
   /** Today's packets, against whatever the day's beat asks for. */
   const [myOrderedToday, setMyOrderedToday] = useState(0)
   const [todayLeaveRaw, setTodayLeave] = useState<LeaveRecord | null>(null)
+  /** The absence whose appeal form Attendance should open on. */
+  const [appealId, setAppealId] = useState<string | null>(null)
   /**
    * The month per product, and what today owes of each.
    *
@@ -491,7 +500,11 @@ export default function SalesView({ name }: Props) {
    * Two copies of one action is what produced that, so there is one now. This
    * hands over to it rather than growing a third.
    */
-  const goToLeaveAppeal = () => setScreen('leaves')
+  const goToLeaveAppeal = () => {
+    // An automatic absence opens on its form; their own leave has none to open.
+    setAppealId(todayLeave?.autoMarked ? todayLeave.id ?? null : null)
+    setScreen('leaves')
+  }
   /**
    * A half day off is half a day off.
    *
@@ -560,7 +573,8 @@ export default function SalesView({ name }: Props) {
   if (screen === 'credits')     return <CreditBook onBack={() => { const ret = creditReturnScreen; setDeepLinkPaymentPartyId(undefined); setDeepLinkPaymentId(undefined); setCreditReturnScreen('home'); setScreen(ret) }} initialPartyId={deepLinkPaymentPartyId} focusPaymentId={deepLinkPaymentId} salesRepOnly={!!deepLinkPaymentId} />
   if (screen === 'allocations') return <AllocationManager onBack={() => { const ret = allocReturnScreen; setHighlightAllocationId(undefined); setAllocSalesRepOnly(false); setAllocReturnScreen('home'); setScreen(ret) }} parties={parties} canDispatch={false} canMarkPaid={false} highlightId={highlightAllocationId} salesRepOnly={allocSalesRepOnly} />
   if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onOpenTask={appUser?.role === 'sales_manager' ? id => { setTaskToOpen(id); setTaskFrom('history'); setScreen('tasks') } : undefined} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
-  if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} onBack={() => setScreen('home')} />
+  if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} appealId={appealId}
+    onBack={() => { setAppealId(null); setScreen('home') }} />
   if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen} backToCaller
     onLogCall={c => { setCallStart({ leadId: c.leadId, partyId: c.partyId }); setScreen('contact') }}
     onBack={() => { setScreen(taskToOpen ? taskFrom : 'home'); setTaskToOpen(undefined) }} />
@@ -826,7 +840,10 @@ export default function SalesView({ name }: Props) {
                       ? 'You asked to unmark this. Waiting for approval.'
                       : todayLeave.leaveHalf
                         ? `${todayLeave.decision?.byName ?? 'Your manager'} approved the ${todayLeave.leaveHalf === 'afternoon' ? 'morning' : 'afternoon'}. The ${todayLeave.leaveHalf} is still leave.`
-                      : `Approved at ${new Date(todayLeave.markedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}.`}
+                      : todayLeave.autoMarked
+                        // Nobody approved it: the app concluded it.
+                        ? `Marked automatically at ${clockTime(lastMarkedAt(todayLeave))} — no punch-in.`
+                        : `Approved at ${clockTime(todayLeave.markedAt)}.`}
                 </div>
               </div>
               {todayLeave.status === 'active' && !todayLeave.leaveHalf && (

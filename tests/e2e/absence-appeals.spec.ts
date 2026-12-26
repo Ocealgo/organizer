@@ -121,6 +121,22 @@ test('rejected: the absence stays, and the answer is on Decided', async ({ page,
   await expect(page.getByTestId(`decided-${id}`)).toContainText('Rejected — the full day stays')
 })
 
+test('This is wrong on the home screen opens the form for that day, and nobody is said to have approved it', async ({ page, loginAs }) => {
+  const id = await autoMarkedLeave('manager', todayLocal(), 'half_day')
+  await loginAs('manager', { keepLanding: true })
+  await expect(page.getByText(/Marked automatically at .* — no punch-in/)).toBeVisible()
+  await expect(page.getByText(/Approved at/)).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'This is wrong', exact: true }).click()
+  await expect(page.locator(`#leave-${id}`).getByTestId('appeal-form')).toBeInViewport()
+
+  // Only that button opens it: Attendance from the menu is the plain month.
+  await page.getByRole('button', { name: /back/i }).first().click()
+  await page.getByRole('button', { name: /^My attendance/ }).click()
+  await expect(page.locator(`#leave-${id}`)).toBeVisible()
+  await expect(page.getByTestId('appeal-form')).toHaveCount(0)
+})
+
 test('a field rep: no day is written for them, and Start the day is unlocked', async ({ page, loginAs, asAlso }) => {
   const id = await claimedAppeal('rep', todayLocal(), { marked: 'half_day', part: 'whole', start: '09:00' })
   await loginAs('rep')

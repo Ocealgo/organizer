@@ -503,8 +503,8 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
             Half a day is recorded against this morning, so your day starts at {blockedUntil}.
           </div>
           <div style={{ fontSize: 13, color: t.text3, lineHeight: 1.7, marginTop: 14 }}>
-            If that half day is wrong, open Leave, ask for it to be cancelled and say what
-            happened. Your manager decides, and the morning comes back if they agree.
+            If that half day is wrong, open Attendance, tap This is wrong and give the hours
+            you worked. Your manager decides, and the morning comes back if they agree.
           </div>
         </div>
       </div>
