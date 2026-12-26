@@ -245,7 +245,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, onOpenTasks }
             {!sheet && (
               <div data-testid="office-day-actions" style={{ marginTop: 10 }}>
                 <div style={{ fontSize: 12, color: t.text3, marginBottom: 2 }}>From your tasks</div>
-                <DayActions date={session.date} compact />
+                <DayActions date={session.date} compact listUpTo={5} />
               </div>
             )}
           </div>
@@ -290,7 +290,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, onOpenTasks }
                   )}
                   <div data-testid="end-day-actions" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <span style={{ fontSize: 13, color: t.text2 }}>What you worked on today</span>
-                    <DayActions date={session.date} compact />
+                    <DayActions date={session.date} compact listUpTo={5} />
                   </div>
                 </>
               ) : (
