@@ -1511,8 +1511,11 @@ export default function AdminDashboard() {
   const onLeaveTodayCount = leaveRecords.filter(
     (l) => l.date === todayStr && l.status === "active",
   ).length;
+  // Requests and appeals alike: both sit on the Attendance screen for an
+  // answer. A manager's own is not theirs to answer, so it is not counted.
   const pendingLeaveCount = leaveRecords.filter(
-    (l) => l.status === "pending_approval",
+    (l) => (l.status === "pending_approval" || l.status === "unmark_requested")
+      && l.uid !== appUser?.uid,
   ).length;
 
   // ── Figures behind the attention line, stats and module rows ─────────────
@@ -1841,7 +1844,7 @@ export default function AdminDashboard() {
     { key: "pay", screen: "credits", n: pendingPayments.length, title: "Payments to approve",
       desc: "Collected by sales, waiting on your confirmation" },
     { key: "leave", screen: "leaves", n: pendingLeaveCount, title: "Leave to approve",
-      desc: "Requests waiting on you" },
+      desc: "Requests and appeals waiting on you" },
     { key: "signup", screen: "people", n: signUpsWaiting, title: "Sign-ups to approve",
       desc: "New accounts asking to come in" },
     { key: "close", screen: "toClose", n: hasOfficeTeam ? toCloseCount : 0, title: "Work to close",

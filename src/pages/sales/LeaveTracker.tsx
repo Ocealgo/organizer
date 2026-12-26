@@ -12,6 +12,9 @@ import DateInput from '../../components/DateInput'
 import DayPicker, { dayOffLabel, HolidayNote } from '../../components/DayPicker'
 import AttendanceRegister from '../../attendance/AttendanceRegister'
 import { datesOfMonth, fmtDays, leaveDaysOf } from '../../attendance/attendance'
+import AppealDecision from './AppealDecision'
+import DecidedLeave from './DecidedLeave'
+import { useMidday } from '../../data/appeals'
 import { FilterBox, ScrollList } from '../../components/FilterBox'
 import {
   PageHeader, TabBar, StatGrid, StatCard, Section, EmptyState, Eyebrow,
@@ -20,7 +23,7 @@ import {
 
 interface Props { onBack: () => void }
 
-type LeaveTab = 'register' | 'leave' | 'holidays'
+type LeaveTab = 'register' | 'leave' | 'decided' | 'holidays'
 type LeaveWhen = 'day' | 'month' | 'all'
 
 const todayStr = () => localDateStr()
@@ -69,6 +72,8 @@ export default function LeaveTracker({ onBack }: Props) {
   const { appUser } = useAuth()
   const { modal, showConfirm, showAlert } = useConfirm()
 
+  /** Where an approved half of a claim ends or starts. */
+  const midday = useMidday()
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([])
   const [salesUsers, setSalesUsers] = useState<AppUser[]>([])
   const [tab, setTab] = useState<LeaveTab>('register')
@@ -369,6 +374,17 @@ export default function LeaveTracker({ onBack }: Props) {
     </div>
   )
 
+  /**
+   * A waiting appeal or cancellation. One with the hours claimed is decided on
+   * those hours; leave the person asked for, and appeals sent before claims
+   * existed, keep the plain Remove or Keep.
+   */
+  const unmarkRow = (leave: LeaveRecord) => leave.claim && leave.autoMarked
+    ? <AppealDecision key={leave.id} leave={leave} person={salesUsers.find(u => u.uid === leave.uid)}
+        midday={midday} confirm={showConfirm} alert={showAlert} />
+    : <RequestRow key={leave.id} leave={leave} yes="Remove" no="Keep"
+        onYes={() => handleApproveUnmark(leave)} onNo={() => handleRejectUnmark(leave)} />
+
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 40 }}>
       <PageHeader
@@ -386,6 +402,7 @@ export default function LeaveTracker({ onBack }: Props) {
         tabs={[
           { id: 'register', label: 'Register' },
           { id: 'leave', label: 'Leave' },
+          { id: 'decided', label: 'Decided' },
           { id: 'holidays', label: 'Holidays' },
         ]}
       />
@@ -468,10 +485,7 @@ export default function LeaveTracker({ onBack }: Props) {
               <Section label={`Unmark requests · ${pendingUnmark.length}`}>
                 <ScrollList count={pendingUnmark.length} label="requests">
                 <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-                  {pendingUnmark.map(leave => (
-                    <RequestRow key={leave.id} leave={leave} yes="Remove" no="Keep"
-                      onYes={() => handleApproveUnmark(leave)} onNo={() => handleRejectUnmark(leave)} />
-                  ))}
+                  {pendingUnmark.map(unmarkRow)}
                 </div>
                 </ScrollList>
               </Section>
@@ -482,6 +496,9 @@ export default function LeaveTracker({ onBack }: Props) {
             </FilterBox>
           </>
         )}
+
+        {/* ── DECIDED: every request and appeal answered, so none disappears once it is ── */}
+        {tab === 'decided' && <DecidedLeave leaves={ownLeave} />}
 
         {/* ── LEAVE: one list, a day (today by default), a month, or everything ── */}
         {tab === 'leave' && (
@@ -540,8 +557,7 @@ export default function LeaveTracker({ onBack }: Props) {
                     {dayPending.map(leave => leave.status === 'pending_approval'
                       ? <RequestRow key={leave.id} leave={leave} yes="Approve" no="Reject"
                           onYes={() => handleApproveLeave(leave)} onNo={() => handleRejectLeave(leave)} />
-                      : <RequestRow key={leave.id} leave={leave} yes="Remove" no="Keep"
-                          onYes={() => handleApproveUnmark(leave)} onNo={() => handleRejectUnmark(leave)} />)}
+                      : unmarkRow(leave))}
                   </div>
                 )}
               </Section>
@@ -694,6 +710,7 @@ export default function LeaveTracker({ onBack }: Props) {
                           <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>{leave.name}</div>
                           <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
                             {longDate(leave.date)} · {leave.leaveType === 'half_day' ? 'Half day' : 'Full day'}
+                            {leave.leaveHalf ? ` (${leave.leaveHalf})` : ''}
                             {leave.reason ? ` · ${leave.reason}` : ''}
                           </div>
                         </div>

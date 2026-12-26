@@ -68,7 +68,7 @@ own reminder locally and does not use push at all.
 
 | Type | Message | Goes to | Raised when |
 |---|---|---|---|
-| `leave_approved` | *Your full day leave on 12 Sep was approved.* | the person who asked | an admin or manager approves leave — `LeaveTracker.tsx` |
+| `leave_approved` | *Your full day leave on 12 Sep was approved.* | the person who asked | an admin or manager approves leave — `LeaveTracker.tsx` — or answers an appeal — `src/data/appeals.ts` |
 | `expense_submitted` | *Your expenses for w/c 8 Sep were cleared — ₹2,400.* | the person who claimed | an admin clears a week — `ExpenseLogger.tsx` |
 | `expense_submitted` | *Your expenses for w/c 8 Sep were sent back: bill missing. Please edit and submit again.* | the person who claimed | an admin rejects a week — `ExpenseLogger.tsx` |
 | `visit_share_requested` | *Ravi shared Anand Stores' visit log with you for 12 Sep* | the colleague named | a rep shares a visit — `VisitLogger.tsx` |
@@ -119,7 +119,7 @@ Reaches **admin, super admin and every sales manager**.
 | Type | Message | Raised when |
 |---|---|---|
 | `leave_requested` | *Ravi requested a full day off on 14 Sep · Personal* | a rep marks leave — `LeaveHistory.tsx` |
-| `leave_requested` | *Ravi asked to cancel a half day of leave on 14 Sep* | a rep asks to unmark leave |
+| `leave_requested` | *Ravi asked to cancel a half day of leave on 14 Sep* | a rep asks to unmark leave; on an automatic absence it adds the hours claimed and the reason — `src/data/appeals.ts` |
 | `expense_submitted` | *Ravi submitted expenses for w/c 8 Sep — ₹2,400* | a week is submitted — `ExpenseLogger.tsx` |
 | `expense_submitted` | *Ravi declared nothing to claim for w/c 8 Sep* | a nil return is declared |
 | `credit_settlement` | *₹5,000 collected from Anand Stores by Ravi during a visit* | cash taken on a visit — `OutletVisitScreen.tsx` |

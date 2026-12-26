@@ -861,10 +861,32 @@ export const LEAVE_REASONS = ['Sick', 'Personal', 'Family', 'Other'] as const
 export type LeaveReason = typeof LEAVE_REASONS[number]
 
 export interface LeaveAuditEntry {
-  action: 'leave_requested' | 'leave_approved' | 'leave_rejected' | 'admin_marked' | 'marked' | 'unmark_requested' | 'unmark_approved' | 'unmark_rejected'
+  action: 'leave_requested' | 'leave_approved' | 'leave_rejected' | 'admin_marked' | 'marked' | 'unmark_requested' | 'unmark_approved' | 'unmark_rejected' | 'holiday_declared'
   by: string
   byName: string
   at: number
+}
+
+export type LeaveHalf = 'morning' | 'afternoon'
+export type LeavePart = 'whole' | LeaveHalf
+
+/** The hours somebody says they worked on a day the app marked them absent. */
+export interface LeaveClaim {
+  part: LeavePart
+  startAt: number
+  /** Absent: still working when they sent it. */
+  endAt?: number
+}
+
+/** A manager's answer to that: the part of the day approved, `none` when it was rejected. */
+export interface LeaveDecision {
+  part: LeavePart | 'none'
+  by: string
+  byName: string
+  at: number
+  /** The hours approved, from the claim. Absent on a rejection. */
+  startAt?: number
+  endAt?: number
 }
 
 export interface LeaveRecord {
@@ -900,6 +922,14 @@ export interface LeaveRecord {
    * of those is evidence.
    */
   autoMarked?: boolean
+  /** On an appeal against an automatic absence. Appeals before Dec 2026 have none. */
+  claim?: LeaveClaim
+  decision?: LeaveDecision
+  /**
+   * Which half is still leave after an appeal was approved for the other one.
+   * Absent on every other half day, where it is the morning.
+   */
+  leaveHalf?: LeaveHalf
   auditLog?: LeaveAuditEntry[]
 }
 
@@ -1127,6 +1157,13 @@ export interface DutySession {
    */
   autoClosed?: boolean
   autoClosedAt?: number
+
+  /**
+   * The leave record whose approved appeal wrote this day. The start (and the
+   * finish, if it has one from the start) is what the person claimed, not a
+   * time the app recorded, and every screen says so.
+   */
+  fromAppeal?: string
 
   status: DutyStatus
   createdAt: number

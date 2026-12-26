@@ -382,7 +382,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
   // ── day already finished ──────────────────────────────────────────────────
   if (mode === 'done' && session) {
     const rows: [string, string][] = [
-      ['Started', new Date(session.startAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })],
+      [session.fromAppeal ? 'Started (claimed)' : 'Started', new Date(session.startAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })],
       ['Finished', new Date(session.endAt!).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })],
     ]
     if (session.startOdometerKm !== undefined) rows.push(['Opening reading', `${session.startOdometerKm} km`])
@@ -503,8 +503,8 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
             Half a day is recorded against this morning, so your day starts at {blockedUntil}.
           </div>
           <div style={{ fontSize: 13, color: t.text3, lineHeight: 1.7, marginTop: 14 }}>
-            If that half day is wrong, open Leave, ask for it to be cancelled and say what
-            happened. Your manager decides, and the morning comes back if they agree.
+            If that half day is wrong, open Attendance, tap This is wrong and give the hours
+            you worked. Your manager decides, and the morning comes back if they agree.
           </div>
         </div>
       </div>

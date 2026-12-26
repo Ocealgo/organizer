@@ -855,6 +855,27 @@ export async function appealed(leaveId: string, reason = 'Phone battery died'): 
   })
 }
 
+/** Everything on the person's duty days for a date, for checking what an approval wrote. */
+export async function dutyDays(who: UserKey, date: string): Promise<Record<string, any>[]> {
+  const snap = await getFirestore(admin()).collection('duty_sessions')
+    .where('uid', '==', USERS[who].uid).where('date', '==', date).get()
+  return snap.docs.map(d => d.data())
+}
+
+/** An appeal with the hours claimed, waiting on a manager. Times are "HH:MM" on the day itself. */
+export async function claimedAppeal(
+  who: UserKey, date: string,
+  opts: { marked: 'full_day' | 'half_day'; part: 'whole' | 'morning' | 'afternoon'; start: string; end?: string },
+): Promise<string> {
+  const id = await autoMarkedLeave(who, date, opts.marked)
+  const at = (hhmm: string) => new Date(`${date}T${hhmm}:00`).getTime()
+  await getFirestore(admin()).doc(`leave_records/${id}`).update({
+    status: 'unmark_requested', unmarkReason: 'Phone battery died',
+    claim: { part: opts.part, startAt: at(opts.start), ...(opts.end ? { endAt: at(opts.end) } : {}) },
+  })
+  return id
+}
+
 /** A lead somebody already made: a number called that is not a shop yet. */
 export async function lead(
   owner: UserKey, phone: string, name: string,

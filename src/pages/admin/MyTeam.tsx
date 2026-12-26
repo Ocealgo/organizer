@@ -63,7 +63,7 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, tasksTod
     const taskLine = theirs.length === 0 ? 'No tasks today' : openTasks === 0 ? `${theirs.length} tasks · all done` : `${openTasks} of ${theirs.length} tasks open`
     const status = onLeave ? 'On leave'
       : !field ? (officeDay
-          ? (officeDay.status === 'active' ? `In since ${clock(officeDay.startAt)}` : `Ended ${officeDay.endAt ? clock(officeDay.endAt) : ''}`)
+          ? (officeDay.status === 'active' ? `In since ${clock(officeDay.startAt)}${officeDay.fromAppeal ? ' (claimed)' : ''}` : `Ended ${officeDay.endAt ? clock(officeDay.endAt) : ''}`)
           : 'Not started')
       : duty.some((d: any) => d.status === 'active') ? 'Out now'
       : duty.length > 0 ? 'Day closed'

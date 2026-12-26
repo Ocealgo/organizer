@@ -179,7 +179,9 @@ export default function OfficeDay({ tasksToday, todayLeave = null, onOpenTasks }
   // a half day is not itself the way to work the morning.
   const leaveStands = !!todayLeave && (todayLeave.status === 'active' || todayLeave.status === 'unmark_requested')
   const now = nowHHMM()
-  const inHalfDayMorning = leaveStands && todayLeave!.leaveType === 'half_day' && now < cut.halfDayResumeAt
+  const inHalfDayMorning = leaveStands && todayLeave!.leaveType === 'half_day'
+    // The morning was approved on appeal: the leave is the afternoon.
+    && todayLeave!.leaveHalf !== 'afternoon' && now < cut.halfDayResumeAt
   const onFullLeave = leaveStands && todayLeave!.leaveType === 'full_day'
   /** What happens if they do not start, while it can still be avoided. */
   const deadline = !cut.applies || todayLeave ? null
@@ -218,7 +220,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, onOpenTasks }
         <>
           <div>
             <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>
-              On since {clock(session.startAt)}
+              On since {clock(session.startAt)}{session.fromAppeal ? ' (claimed)' : ''}
             </div>
             <div style={{ fontSize: 13, color: t.text3, marginTop: 2 }}>{span(Date.now() - session.startAt)} so far</div>
           </div>
@@ -228,7 +230,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, onOpenTasks }
         <>
           <div style={{ flex: '1 1 220px', minWidth: 0 }}>
             <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>
-              Day done · {clock(session.startAt)} – {session.endAt ? clock(session.endAt) : '—'}
+              Day done · {session.fromAppeal ? 'claimed ' : ''}{clock(session.startAt)} – {session.endAt ? clock(session.endAt) : '—'}
             </div>
             <div style={{ fontSize: 13, color: t.text3, marginTop: 2 }}>
               {session.endAt ? span(session.endAt - session.startAt) : ''}
@@ -270,7 +272,7 @@ export default function OfficeDay({ tasksToday, todayLeave = null, onOpenTasks }
               </div>
               {sheet === 'end' && (
                 <div style={{ fontSize: 13, color: t.text3, marginTop: 3 }}>
-                  Started {clock(session.startAt)} · {span(Date.now() - session.startAt)}
+                  Started {clock(session.startAt)}{session.fromAppeal ? ' (claimed)' : ''} · {span(Date.now() - session.startAt)}
                 </div>
               )}
             </div>

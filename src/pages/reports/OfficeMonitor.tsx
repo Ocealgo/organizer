@@ -105,7 +105,7 @@ export default function OfficeMonitor({ onBack, onOpenPerson }: {
     const dayRec = period === 'day' ? theirDays[0] : undefined
     const attendance = period === 'day'
       ? (theirDays[0]
-          ? (theirDays[0].status === 'active' ? `In ${clock(theirDays[0].startAt)}` : `${clock(theirDays[0].startAt)} – ${clock(theirDays[0].endAt)}`)
+          ? (theirDays[0].fromAppeal ? 'Claimed · ' : '') + (theirDays[0].status === 'active' ? `In ${clock(theirDays[0].startAt)}` : `${clock(theirDays[0].startAt)} – ${clock(theirDays[0].endAt)}`)
           : 'Not started')
       : `${new Set(theirDays.map(d => d.date)).size} day${new Set(theirDays.map(d => d.date)).size === 1 ? '' : 's'} in`
     return { u, total: mine.length, done, open: mine.length - done, overdue, blocked, plan, planDone, attendance,
