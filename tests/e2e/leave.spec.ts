@@ -60,6 +60,10 @@ test.describe('an automatic absence the officer disputes', () => {
     await expect(appeal).toBeVisible()
 
     await appeal.click()
+    // The morning was marked, so which part is not asked: only the hours.
+    await expect(page.getByText('What did you work?')).toHaveCount(0)
+    await page.getByLabel('Started at').fill('09:00')
+    await page.getByLabel('Finished at').fill('12:30')
     await page.getByPlaceholder(/Phone battery died/).fill('Phone battery died on the bus.')
     await page.getByRole('button', { name: 'Send to my manager' }).click()
 

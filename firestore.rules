@@ -491,6 +491,15 @@ service cloud.firestore {
     }
 
     // ── LEAVE ───────────────────────────────────────────────────────────────
+    // The hours somebody claims on an appeal. No finish means still working.
+    function claimOk(c) {
+      return c is map
+        && c.keys().hasOnly(['part', 'startAt', 'endAt'])
+        && c.part in ['whole', 'morning', 'afternoon']
+        && c.startAt is number
+        && (!('endAt' in c) || (c.endAt is number && c.endAt > c.startAt));
+    }
+
     match /leave_records/{id} {
       // view_reports is included because SalesReport queries by date range
       // across the whole team, with no uid filter to satisfy a self-only rule.
@@ -504,14 +513,25 @@ service cloud.firestore {
             && request.resource.data.uid == request.auth.uid
             && request.resource.data.status == 'pending_approval');
 
-      // A user may only move their own ACTIVE leave to unmark_requested.
+      // A user may only move their own ACTIVE leave to unmark_requested, and
+      // change nothing else about it: the day, how much of it, and whether the
+      // app marked it are not theirs to rewrite on the way. Half already
+      // approved on appeal (leaveHalf) is an answer, not open to a second one.
       // Approving, rejecting and removing are permission-gated — and never by
-      // the person taking the leave, however many permissions they hold.
-      allow update: if maySignOffFor(resource.data.uid, 'approve_leave')
+      // the person taking the leave, however many permissions they hold. That
+      // includes an admin with an absence of their own, whom maySignOffFor
+      // alone would let through.
+      allow update: if (maySignOffFor(resource.data.uid, 'approve_leave')
+            && !(resource.data.uid == request.auth.uid
+                 && (resource.data.get('autoMarked', false) == true
+                     || resource.data.status == 'unmark_requested')))
         || (approved()
             && resource.data.uid == request.auth.uid
             && resource.data.status == 'active'
-            && request.resource.data.status == 'unmark_requested');
+            && !('leaveHalf' in resource.data)
+            && request.resource.data.status == 'unmark_requested'
+            && onlyChanged(['status', 'unmarkRequestedAt', 'unmarkReason', 'claim', 'auditLog'])
+            && (isUnchanged('claim') || claimOk(request.resource.data.claim)));
 
       allow delete: if isAdmin();
     }
@@ -609,6 +629,31 @@ service cloud.firestore {
         && d.get('blockers', '') is string && d.get('blockers', '').size() <= 1000;
     }
 
+    // A day written for somebody else, and the only way one can be: by whoever
+    // may sign off their leave, for a manager or office worker (a field rep's
+    // day needs a meter reading only they can take), to answer an automatic
+    // absence of theirs on that date that is waiting on an appeal. get() reads
+    // the record as it was before this write and getAfter() as it will be, so
+    // the appeal has to be answered in the same batch.
+    function dayFromAppeal(d) {
+      let path = /databases/$(database)/documents/leave_records/$(d.fromAppeal);
+      let leave = get(path).data;
+      return d.uid != request.auth.uid
+        && maySignOffFor(d.uid, 'approve_leave')
+        && roleOf(d.uid) in ['sales_manager', 'staff']
+        && leave.uid == d.uid
+        && leave.date == d.date
+        && leave.get('autoMarked', false) == true
+        && leave.status == 'unmark_requested'
+        && getAfter(path).data.status in ['active', 'removed']
+        && getAfter(path).data.decision.startAt == d.startAt
+        && d.odometerStatus == 'no_vehicle'
+        && d.odometerIssueNote is string
+        && !d.keys().hasAny(['startOdometerKm', 'endOdometerKm', 'claimedDistanceKm'])
+        && (d.status == 'active' ? !('endAt' in d)
+            : (d.status == 'closed' && d.endAt > d.startAt));
+    }
+
     match /duty_sessions/{id} {
       // view_leave too: the attendance register is a duty day per cell, and
       // whoever approves leave has to see the days it is about.
@@ -624,6 +669,8 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'active'
         && !('endOdometerKm' in request.resource.data)
+        // Only an approver's batch may say a day came from an appeal.
+        && !('fromAppeal' in request.resource.data)
         && (
              request.resource.data.get('odometerStatus', 'recorded') != 'recorded'
                ? request.resource.data.odometerIssueNote is string
@@ -634,6 +681,10 @@ service cloud.firestore {
                       || request.resource.data.startOdometerPhotoFailed is string))
            );
 
+      allow create: if approved()
+        && 'fromAppeal' in request.resource.data
+        && dayFromAppeal(request.resource.data);
+
       // The officer may only close their own open session. The start reading,
       // its photo and the start time can never be rewritten.
       allow update: if approved()
@@ -641,6 +692,7 @@ service cloud.firestore {
         && resource.data.status == 'active'
         && isUnchanged('uid')
         && isUnchanged('startAt')
+        && isUnchanged('fromAppeal')
         && isUnchanged('startOdometerKm')
         && isUnchanged('startOdometerPhoto')
         && isUnchanged('startOdometerPhotoFailed')

@@ -11,6 +11,8 @@ import { useConfirm } from '../../hooks/useConfirm'
 import { addSignOffAlert } from '../../data/team'
 import { localMonthStr, localDateStr, isSunday } from '../../utils/date'
 import DateInput from '../../components/DateInput'
+import AppealForm from './AppealForm'
+import { claimText } from '../../attendance/appeals'
 import {
   PageHeader, Section, EmptyState, ChipGroup, Note,
   GhostButton, PrimaryButton, Field, inputStyle,
@@ -33,10 +35,8 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
   const [pendingLeaveType, setPendingLeaveType] = useState<'full_day' | 'half_day' | null>(null)
   const [leaveReason, setLeaveReason] = useState<LeaveReason | ''>('')
   const [markingLeave, setMarkingLeave] = useState(false)
-  /** Which leave the officer is appealing, and what they say happened. */
+  /** Which automatic absence the officer is appealing. */
   const [revokeFor, setRevokeFor] = useState<string | null>(null)
-  const [revokeReason, setRevokeReason] = useState('')
-  const [revokeBlocked, setRevokeBlocked] = useState<string | null>(null)
 
   const today = localDateStr()
 
@@ -60,7 +60,7 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
   /** The calendar's appeal opens the same appeal the list below has. */
   const appealFromCalendar = (d: Day) => {
     if (!d.leave?.id) return
-    setRevokeFor(d.leave.id); setRevokeReason(''); setRevokeBlocked(null)
+    setRevokeFor(d.leave.id)
     setTimeout(() => document.getElementById(`leave-${d.leave!.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
   }
 
@@ -120,34 +120,20 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
   }
 
   /**
-   * Ask for a leave to be taken off, saying why.
-   *
-   * The reason is the whole point when the leave was marked automatically. The
-   * app wrote that record because no punch-in arrived, which it cannot tell
-   * apart from a dead battery, a godown with no signal, or a meeting somebody
-   * arranged by phone. The officer is the only person who knows which, and a
-   * manager deciding without that is guessing twice.
+   * Ask for leave they requested themselves to be taken off. One the app
+   * marked is appealed instead, with the hours worked: see AppealForm.
    */
   const handleRequestRevoke = async (leave: LeaveRecord) => {
-    const why = revokeReason.trim()
-    if (leave.autoMarked && !why) {
-      setRevokeBlocked('Say what happened — your manager decides on this.')
-      return
-    }
-    setRevokeBlocked(null)
     await updateDoc(doc(db, 'leave_records', leave.id!), {
       status: 'unmark_requested',
       unmarkRequestedAt: Date.now(),
-      ...(why ? { unmarkReason: why } : {}),
       auditLog: [...((leave as any).auditLog || []), {
         action: 'unmark_requested', by: appUser!.uid, byName: appUser!.name, at: Date.now()
       }],
     })
-    setRevokeFor(null); setRevokeReason('')
     await addSignOffAlert(appUser, {
       type: 'leave_requested',
-      message: `${appUser!.name} asked to cancel ${leave.leaveType === 'full_day' ? 'a full day' : 'a half day'} of leave on ${leave.date}`
-        + (why ? ` — ${why}` : ''),
+      message: `${appUser!.name} asked to cancel ${leave.leaveType === 'full_day' ? 'a full day' : 'a half day'} of leave on ${leave.date}`,
       relatedId: leave.id!,
     })
   }
@@ -236,7 +222,8 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
                  * A manager still decides. This only keeps the question
                  * askable.
                  */
-                const canAppeal = l.autoMarked === true || l.date >= today
+                // Half already approved is an answer; there is no second appeal on it.
+                const canAppeal = l.autoMarked === true ? !l.leaveHalf : l.date >= today
                 return (
                   <div key={l.id} id={`leave-${l.id}`} style={{ borderTop: `0.5px solid ${t.border}`, padding: '14px 0' }}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
@@ -244,6 +231,7 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
                         <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>{dayLabel}</div>
                         <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
                           {l.leaveType === 'full_day' ? 'Full day' : 'Half day'}
+                          {l.leaveHalf ? ` · ${l.leaveHalf} only` : ''}
                           {l.reason ? ` · ${l.reason}` : ''}
                         </div>
                         {l.autoMarked && (
@@ -252,12 +240,24 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
                           // the only one who can correct it.
                           <div style={{ fontSize: 12, color: t.warn, marginTop: 4, lineHeight: 1.5 }}>
                             Marked automatically — no punch-in was received.
-                            {l.status === 'active' && ' If that is wrong, cancel it and say what happened.'}
+                            {l.status === 'active' && !l.leaveHalf && ' If that is wrong, say when you worked and what happened.'}
                           </div>
                         )}
                         {l.unmarkReason && (
                           <div style={{ fontSize: 12, color: t.text3, marginTop: 4, lineHeight: 1.5 }}>
                             You said: {l.unmarkReason}
+                          </div>
+                        )}
+                        {l.claim && l.status === 'unmark_requested' && (
+                          <div style={{ fontSize: 12, color: t.text3, marginTop: 4, lineHeight: 1.5 }}>
+                            You {claimText(l.claim)}
+                          </div>
+                        )}
+                        {l.decision && l.status === 'active' && (
+                          <div style={{ fontSize: 12, color: t.text2, marginTop: 4, lineHeight: 1.5 }}>
+                            {l.leaveHalf
+                              ? `${l.decision.byName} approved the ${l.leaveHalf === 'afternoon' ? 'morning' : 'afternoon'}. The ${l.leaveHalf} is still leave.`
+                              : `${l.decision.byName} rejected your appeal.`}
                           </div>
                         )}
                       </div>
@@ -275,14 +275,11 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
                         {l.status === 'active' && canAppeal && (
                           <button className="oc-action"
                             onClick={() => {
-                              // An automatic one needs an explanation, so it
-                              // opens a box. One the officer asked for
-                              // themselves does not, and goes straight through.
-                              if (l.autoMarked) {
-                                setRevokeFor(l.id!); setRevokeReason(''); setRevokeBlocked(null)
-                              } else {
-                                void handleRequestRevoke(l)
-                              }
+                              // An automatic one needs the hours and an
+                              // explanation, so it opens a form. One the
+                              // officer asked for themselves goes straight through.
+                              if (l.autoMarked) setRevokeFor(l.id!)
+                              else void handleRequestRevoke(l)
                             }}
                             style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, fontWeight: 400, color: t.text3, cursor: 'pointer' }}>
                             {/* The same words the home screen uses for the
@@ -295,27 +292,8 @@ export default function LeaveHistory({ leaveRecords, onBack }: Props) {
                       </div>
                     </div>
 
-                    {revokeFor === l.id && (
-                      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        <input
-                          value={revokeReason}
-                          onChange={e => setRevokeReason(e.target.value)}
-                          placeholder="Phone battery died · no signal at the godown · meeting arranged by phone"
-                          // Only an automatic leave opens this box, and that one needs a reason.
-                          style={inputStyle(t, { missing: !revokeReason.trim() })}
-                        />
-                        {revokeBlocked && (
-                          <div style={{ fontSize: 13, color: t.warn }}>{revokeBlocked}</div>
-                        )}
-                        <div className="oc-wrap" style={{ gap: 10 }}>
-                          <GhostButton onClick={() => void handleRequestRevoke(l)}>
-                            Send to my manager
-                          </GhostButton>
-                          <GhostButton onClick={() => { setRevokeFor(null); setRevokeBlocked(null) }}>
-                            Cancel
-                          </GhostButton>
-                        </div>
-                      </div>
+                    {revokeFor === l.id && l.status === 'active' && (
+                      <AppealForm leave={l} onDone={() => setRevokeFor(null)} onCancel={() => setRevokeFor(null)} alert={showAlert} />
                     )}
                   </div>
                 )

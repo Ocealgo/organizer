@@ -520,7 +520,9 @@ export default function SalesView({ name }: Props) {
     !!l && (l.status === 'active' || l.status === 'unmark_requested')
 
   const halfDayLeave = !!todayLeave && todayLeave.leaveType === 'half_day' && leaveStands(todayLeave)
-  const inHalfDayMorning = halfDayLeave && now < halfDayResumeAt
+  // An appeal approved for the morning leaves the afternoon as the leave: the
+  // morning is theirs, so nothing holds Start day.
+  const inHalfDayMorning = halfDayLeave && todayLeave!.leaveHalf !== 'afternoon' && now < halfDayResumeAt
 
 
   // Route to sub-screens — hooks are above so this is safe
@@ -822,10 +824,12 @@ export default function SalesView({ name }: Props) {
                     ? 'Waiting for an admin to approve it.'
                     : todayLeave.status === 'unmark_requested'
                       ? 'You asked to unmark this. Waiting for approval.'
+                      : todayLeave.leaveHalf
+                        ? `${todayLeave.decision?.byName ?? 'Your manager'} approved the ${todayLeave.leaveHalf === 'afternoon' ? 'morning' : 'afternoon'}. The ${todayLeave.leaveHalf} is still leave.`
                       : `Approved at ${new Date(todayLeave.markedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}.`}
                 </div>
               </div>
-              {todayLeave.status === 'active' && (
+              {todayLeave.status === 'active' && !todayLeave.leaveHalf && (
                 <GhostButton onClick={goToLeaveAppeal} style={{ flexShrink: 0 }}>
                   {todayLeave.autoMarked ? 'This is wrong' : 'Unmark'}
                 </GhostButton>
@@ -952,13 +956,13 @@ export default function SalesView({ name }: Props) {
                     ? 'Closed automatically — no closing reading was given'
                     : `${dutySession?.claimedDistanceKm ?? 0} km recorded`
                   : isOnDuty
-                    ? `Started at ${new Date(dutySession!.startAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · closing reading and photo`
+                    ? `Started at ${new Date(dutySession!.startAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}${dutySession!.fromAppeal ? ' (claimed, approved)' : ' · closing reading and photo'}`
                     : isSundayToday
                       ? 'Nothing to log today. Your next day starts tomorrow.'
                       : inHalfDayMorning
                         ? `Half a day is recorded against this morning. You can start at ${halfDayResumeAt}.`
                         : 'Meter reading, photo and location'}
-              value={!dutyLoading && isOnDuty ? `${dutySession?.startOdometerKm} km` : undefined}
+              value={!dutyLoading && isOnDuty && typeof dutySession?.startOdometerKm === 'number' ? `${dutySession?.startOdometerKm} km` : undefined}
               warn={!dutyLoading && !isOnDuty && !isDayClosed && !isOnFullLeave
                 && !isSundayToday && !inHalfDayMorning}
               // A day already open stays openable so it can be closed — every

@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { before, after, beforeEach, describe, it } from 'node:test'
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing'
-import { doc, setDoc, getDoc, updateDoc, deleteDoc, setLogLevel, collection, collectionGroup, query, where, getDocs } from 'firebase/firestore'
+import { doc, setDoc, getDoc, updateDoc, deleteDoc, writeBatch, setLogLevel, collection, collectionGroup, query, where, getDocs } from 'firebase/firestore'
 
 setLogLevel('error')
 
@@ -2230,6 +2230,134 @@ describe('office day', () => {
 
   it('nobody CAN start a day for somebody else', async () => {
     await assertFails(setDoc(doc(asUser(O), 'duty_sessions', 'd2'), day(U.rep)))
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Appeals against an automatic absence: who may claim, who may answer, and the
+// duty day an approval may write.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('absence appeals', () => {
+  const O = 'appeal_office_1' // office staff, reports to manager_1
+  const DAY = '2026-12-07'
+  const claim = { part: 'whole', startAt: 100 }
+  beforeEach(() => seed((db) => setDoc(doc(db, 'users', O), {
+    email: 'ao@ocealgo.test', name: O, role: 'staff', status: 'approved', createdAt: 1, managerId: U.mgr,
+  })))
+  const absence = (uid, over = {}) => ({
+    uid, name: uid, role: 'staff', date: DAY, leaveType: 'half_day', status: 'active', autoMarked: true,
+    markedAt: 1, markedBy: 'system', markedByName: 'Automatic', auditLog: [], ...over,
+  })
+  const put = (data, id = 'lv1') => seed((db) => setDoc(doc(db, 'leave_records', id), data))
+  const waiting = (uid, over = {}) => put(absence(uid, { status: 'unmark_requested', claim, ...over }))
+  const appeal = (over = {}) => ({ status: 'unmark_requested', unmarkRequestedAt: 9, unmarkReason: 'Phone died', claim, auditLog: [], ...over })
+
+  /** The batch an approval writes: the leave answered, and the day it opens. */
+  const approve = (by, uid, { day = {}, leave = {}, alone = false } = {}) => {
+    const db = asUser(by)
+    const batch = writeBatch(db)
+    if (!alone) batch.update(doc(db, 'leave_records', 'lv1'), {
+      status: 'removed', decision: { part: 'whole', by, byName: by, at: 200, startAt: 100 }, ...leave,
+    })
+    batch.set(doc(db, 'duty_sessions', 'appeal_lv1'), {
+      uid, name: uid, date: DAY, kind: 'office', startAt: 100, status: 'active', createdAt: 200,
+      odometerStatus: 'no_vehicle', odometerIssueNote: 'From an approved appeal', fromAppeal: 'lv1', ...day,
+    })
+    return batch.commit()
+  }
+
+  it('the owner CAN appeal with the hours claimed', async () => {
+    await put(absence(O))
+    await assertSucceeds(updateDoc(doc(asUser(O), 'leave_records', 'lv1'), appeal()))
+  })
+
+  it('the owner CANNOT change anything else while appealing', async () => {
+    await put(absence(O))
+    const mine = doc(asUser(O), 'leave_records', 'lv1')
+    for (const extra of [{ date: '2026-12-08' }, { leaveType: 'full_day' }, { autoMarked: false }, { leaveHalf: 'afternoon' },
+      { decision: { part: 'whole' } }, { uid: U.rep }, { note: 'x' }])
+      await assertFails(updateDoc(mine, appeal(extra)))
+  })
+
+  it('the claim has to be a claim', async () => {
+    await put(absence(O))
+    const mine = doc(asUser(O), 'leave_records', 'lv1')
+    for (const bad of [{ part: 'evening', startAt: 1 }, { part: 'whole' }, { part: 'whole', startAt: 5, endAt: 4 }, { part: 'whole', startAt: 1, by: 'me' }])
+      await assertFails(updateDoc(mine, appeal({ claim: bad })))
+  })
+
+  it('half already approved CANNOT be appealed again', async () => {
+    await put(absence(O, { leaveHalf: 'afternoon' }))
+    await assertFails(updateDoc(doc(asUser(O), 'leave_records', 'lv1'), appeal()))
+  })
+
+  it('nobody CAN approve their own appeal: not the owner, a manager, or an admin', async () => {
+    for (const uid of [O, U.mgrPlus, U.admin]) {
+      await waiting(uid)
+      await assertFails(updateDoc(doc(asUser(uid), 'leave_records', 'lv1'), { status: 'removed' }))
+      await assertFails(updateDoc(doc(asUser(uid), 'leave_records', 'lv1'), { status: 'active', leaveHalf: 'afternoon' }))
+      await assertFails(approve(uid, uid))
+    }
+    // Nor skip the appeal and take the absence off directly.
+    await put(absence(U.admin))
+    await assertFails(updateDoc(doc(asUser(U.admin), 'leave_records', 'lv1'), { status: 'removed' }))
+  })
+
+  it('their manager CAN approve an office worker\'s appeal and start their day in one batch', async () => {
+    await waiting(O)
+    await assertSucceeds(approve(U.mgr, O))
+  })
+
+  it('an admin CAN do the same for a sales manager, already finished', async () => {
+    await waiting(U.mgr, { role: 'sales_manager' })
+    await assertSucceeds(approve(U.admin, U.mgr, { day: { status: 'closed', endAt: 150 } }))
+  })
+
+  it('a day CANNOT be written for a field rep, even by an admin', async () => {
+    await waiting(U.rep, { role: 'offline_sales' })
+    await assertFails(approve(U.admin, U.rep))
+  })
+
+  it('somebody else\'s manager CANNOT, nor one manager for another, nor a colleague', async () => {
+    await waiting(O)
+    await assertFails(approve(U.mgrPlus, O))
+    await assertFails(approve(U.rep, O))
+    await waiting(U.mgr, { role: 'sales_manager' })
+    await assertFails(approve(U.mgrPlus, U.mgr))
+  })
+
+  it('the appeal has to be a waiting automatic absence, of that person, on that date', async () => {
+    await put(absence(O))
+    await assertFails(approve(U.mgr, O))
+    await waiting(O, { autoMarked: false })
+    await assertFails(approve(U.mgr, O))
+    await waiting(U.rep2)
+    await assertFails(approve(U.admin, O))
+    await waiting(O)
+    await assertFails(approve(U.mgr, O, { day: { date: '2026-12-08' } }))
+    await assertFails(approve(U.mgr, O, { day: { fromAppeal: 'nothing' } }))
+  })
+
+  it('the day CANNOT be written without answering the appeal, or with other hours or a meter reading', async () => {
+    await waiting(O)
+    await assertFails(approve(U.mgr, O, { alone: true }))
+    await assertFails(approve(U.mgr, O, { leave: { status: 'unmark_requested' } }))
+    await assertFails(approve(U.mgr, O, { day: { startAt: 50 } }))
+    await assertFails(approve(U.mgr, O, { day: { odometerStatus: 'recorded', startOdometerKm: 10, startOdometerPhoto: 'x' } }))
+    await assertFails(approve(U.mgr, O, { day: { status: 'closed' } }))
+  })
+
+  it('nobody CAN say their own day came from an appeal', async () => {
+    await assertFails(setDoc(doc(asUser(O), 'duty_sessions', 'd1'), {
+      uid: O, name: O, date: DAY, kind: 'office', startAt: 1, status: 'active', createdAt: 1,
+      odometerStatus: 'no_vehicle', odometerIssueNote: 'Office day', fromAppeal: 'lv1',
+    }))
+  })
+
+  it('the person CAN end the day an appeal started', async () => {
+    await waiting(O)
+    await approve(U.mgr, O)
+    await assertSucceeds(updateDoc(doc(asUser(O), 'duty_sessions', 'appeal_lv1'), { endAt: 300, status: 'closed', endNote: '' }))
   })
 })
 

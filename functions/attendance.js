@@ -27,6 +27,8 @@
 const { onSchedule } = require('firebase-functions/v2/scheduler')
 const { getFirestore } = require('firebase-admin/firestore')
 
+const { upgradable } = require('./attendanceRules')
+
 const REGION = 'asia-south1'
 const TZ = 'Asia/Kolkata'
 
@@ -214,12 +216,12 @@ async function warn(db, date, stage, deadline, cfg) {
        * half day, untouched, which the full-day stage will turn into a whole
        * day. Skipping it here meant the only people who could still lose an
        * afternoon were the only people not warned about it. Leave somebody
-       * asked for, or one under appeal, is not ours to warn about.
+       * asked for, one under appeal, or one settled by an approved appeal is
+       * not ours to warn about.
        */
-      const upgradable = stage === 'full' && leave.autoMarked === true
-        && leave.leaveType === 'half_day' && leave.status === 'active'
+      const canUpgrade = stage === 'full' && upgradable(leave)
         && cfg.halfDayResumeAt < cfg.fullDayAt
-      if (!upgradable) { onLeave++; continue }
+      if (!canUpgrade) { onLeave++; continue }
       await db.collection('alerts').add({
         type: 'duty_not_started',
         message:
@@ -267,7 +269,8 @@ async function warn(db, date, stage, deadline, cfg) {
  *
  * `full` upgrades the morning's half day rather than adding a second record —
  * somebody absent all day was absent once, not twice. It only ever edits its
- * own: a leave a person marked, or one already under appeal, is not ours.
+ * own: a leave a person marked, one already under appeal, or a half day a
+ * manager settled by approving part of an appeal, is not ours.
  */
 async function mark(db, date, stage, deadline, cfg) {
   const { reps, started, leaveByUid } = await outstanding(db, date, cfg)
@@ -301,10 +304,7 @@ async function mark(db, date, stage, deadline, cfg) {
     const leaveType = stage === 'full' ? 'full_day' : 'half_day'
 
     if (existing) {
-      const ours = existing.autoMarked === true
-      const isHalf = existing.leaveType === 'half_day'
-      const untouched = existing.status === 'active'
-      if (!(stage === 'full' && ours && isHalf && untouched)) continue
+      if (!(stage === 'full' && upgradable(existing))) continue
       if (!afternoonWasReachable) continue
 
       await db.doc(`leave_records/${existing.id}`).update({

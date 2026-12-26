@@ -382,7 +382,7 @@ export default function DutyScreen({ appUser, session, onBack, blockedUntil, off
   // ── day already finished ──────────────────────────────────────────────────
   if (mode === 'done' && session) {
     const rows: [string, string][] = [
-      ['Started', new Date(session.startAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })],
+      [session.fromAppeal ? 'Started (claimed)' : 'Started', new Date(session.startAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })],
       ['Finished', new Date(session.endAt!).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })],
     ]
     if (session.startOdometerKm !== undefined) rows.push(['Opening reading', `${session.startOdometerKm} km`])

@@ -1,4 +1,7 @@
 import type { DutySession, Holiday, LeaveRecord } from '../types'
+// With the extension, because the unit tests load this straight into Node.
+import { claimText, clockOf, correctionOf } from './appeals.ts'
+import type { Correction } from './appeals.ts'
 
 /**
  * A rep's attendance, a day at a time — read the same way by the rep's own
@@ -37,6 +40,8 @@ export interface Day {
   automatic: boolean
   /** An appeal is with the manager. */
   appealPending: boolean
+  /** An appeal was approved, in full or for half: who by, and the hours claimed. */
+  correction?: Correction
   /**
    * A Sunday or a declared holiday. Set whatever else the day was, so a day
    * worked on one shows both facts: that it was a day off, and that it was
@@ -93,9 +98,12 @@ export function dayOf(
   const leave = all.find(standing) ?? all.find(l => l.status === 'pending_approval')
   const automatic = !!leave?.autoMarked
   const appealPending = leave?.status === 'unmark_requested'
+  // Leave that stands speaks for itself; otherwise an absence somebody took
+  // off is what the day has to show.
+  const correction = (leave ? correctionOf(leave) : all.map(correctionOf).find(Boolean)) ?? undefined
   const sunday = new Date(date + 'T00:00:00').getDay() === 0
   const holiday = holidayOn.get(date)
-  const base = { date, session, leave, holiday, automatic, appealPending, dayOff: sunday || !!holiday }
+  const base = { date, session, leave, holiday, automatic, appealPending, correction, dayOff: sunday || !!holiday }
 
   // Worked. Half a day of leave on a worked day is still half a day.
   if (session) {
@@ -111,11 +119,34 @@ export function dayOf(
     return { ...base, mark: (automatic ? 'absent' : 'leave') as Mark }
   }
   if (leave?.status === 'pending_approval') return { ...base, mark: 'requested' as Mark }
+  // The absence was appealed and taken off. A field rep has no duty day of
+  // their own then, but the day was approved as worked.
+  if (correction) return { ...base, mark: 'present' as Mark }
   if (sunday) return { ...base, mark: 'off' as Mark }
   if (date > today) return { ...base, mark: 'future' as Mark }
   if (date === today) return { ...base, mark: 'not_yet' as Mark }
   return { ...base, mark: 'none' as Mark }
 }
+
+/**
+ * The approved appeal on a day, in words: the hours are always "claimed", and
+ * somebody is always named for them.
+ */
+function correctionText(d: Day): string {
+  const c = d.correction!
+  const s = d.session
+  // A day left running and ended by the person since: that finish is real.
+  const hours = c.startAt === undefined ? 'automatic absence taken off'
+    : c.endAt === undefined && s?.fromAppeal && s.endAt ? `claimed from ${clockOf(c.startAt)}, ended ${clockOf(s.endAt)}`
+    // Still working when it was approved, and no day of theirs to say when it ended.
+    : c.endAt === undefined && !s ? `claimed from ${clockOf(c.startAt)}`
+    : claimText({ startAt: c.startAt, endAt: c.endAt })
+  return `${hours} · approved by ${c.byName}`
+}
+
+/** Half a day, after an appeal: which half was worked and which is leave. */
+const halfText = (d: Day) => d.leave?.leaveHalf === 'afternoon'
+  ? 'Half day — morning worked, afternoon is leave' : 'Half day — afternoon worked, morning is leave'
 
 /**
  * A day in a few words, for a manager scanning the team — Monitor field reps' lists
@@ -127,12 +158,15 @@ export function statusOf(d: Day): { text: string; tone: 'good' | 'warn' | 'off' 
   const off = d.holiday ? `Holiday — ${d.holiday}` : 'Sunday'
   switch (d.mark) {
     case 'present': {
+      if (d.correction && (!s || s.fromAppeal))
+        return { text: `${d.dayOff ? `${off} · worked` : 'Present'} · ${correctionText(d)}`, tone: 'good' }
       const when = s?.endAt ? `${hhmm(s.startAt)}–${hhmm(s.endAt)}` : `out since ${hhmm(s?.startAt)}`
       return { text: `${d.dayOff ? `${off} · worked` : 'Present'} · ${when}`, tone: 'good' }
     }
     case 'auto_closed':
-      return { text: `${d.dayOff ? `${off} · worked` : 'Present'} · from ${hhmm(s?.startAt)}, day not ended`, tone: 'warn' }
+      return { text: `${d.dayOff ? `${off} · worked` : 'Present'} · ${s?.fromAppeal ? 'claimed ' : ''}from ${hhmm(s?.startAt)}, day not ended`, tone: 'warn' }
     case 'half':
+      if (d.correction && d.leave?.leaveHalf) return { text: `${halfText(d)} · ${correctionText(d)}`, tone: 'warn' }
       return { text: d.appealPending ? 'Half day — appeal waiting'
         : (d.automatic ? 'Half day — no punch-in in the morning' : 'Half day leave')
           + (s ? ` · worked from ${hhmm(s.startAt)}` : ''), tone: 'warn' }
@@ -264,15 +298,23 @@ export function describe(d: Day): string {
   return describeWorked(d)
 }
 
+const correctionStart = (d: Day) => d.correction ? `claimed, approved by ${d.correction.byName}` : 'claimed'
+
 function describeWorked(d: Day): string {
   const s = d.session
   const km = s && typeof s.claimedDistanceKm === 'number' ? ` · ${s.claimedDistanceKm} km` : ''
   switch (d.mark) {
     case 'present':
+      if (d.correction) {
+        // Their own day, plus the hours an appeal added to it.
+        if (s && !s.fromAppeal) return `${s.endAt ? `Worked ${hhmm(s.startAt)}–${hhmm(s.endAt)}${km}` : `Started ${hhmm(s.startAt)} · still out`} · ${correctionText(d)}`
+        return `Present — ${correctionText(d)}`
+      }
       return s?.endAt ? `Worked ${hhmm(s.startAt)}–${hhmm(s.endAt)}${km}` : `Started ${hhmm(s?.startAt)} · still out`
     case 'auto_closed':
-      return `Started ${hhmm(s?.startAt)} · not ended, closed automatically at ${hhmm(s?.endAt)} · no distance claimed`
+      return `Started ${hhmm(s?.startAt)}${s?.fromAppeal ? ` (${correctionStart(d)})` : ''} · not ended, closed automatically at ${hhmm(s?.endAt)} · no distance claimed`
     case 'half':
+      if (d.correction && d.leave?.leaveHalf) return `${halfText(d)} · ${correctionText(d)}`
       return (d.automatic ? 'Half day, marked automatically — no punch-in by the morning cutoff'
         : 'Half day of leave, approved')
         + (s ? ` · worked from ${hhmm(s.startAt)}` : '')

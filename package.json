@@ -7,6 +7,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "emulators": "firebase emulators:start --only firestore,auth",
+    "test:unit": "node --test \"tests/unit/*.test.mjs\"",
     "test:rules": "firebase emulators:exec --only firestore --project demo-ocealgo \"node --test\"",
     "backend:deploy:dev": "firebase deploy --only firestore,storage --project dev",
     "backend:deploy:prod": "firebase deploy --only firestore,storage --project prod",

@@ -383,7 +383,7 @@ export default function FieldReport({ onBack, initialWho, embedded, range: given
                         {s.name}
                       </span>
                       <span style={{ display: 'block', fontSize: 13, color: t.text3, marginTop: 3 }}>
-                        {s.date} · {hhmm(s.startAt)}
+                        {s.date} · {s.fromAppeal ? 'claimed ' : ''}{hhmm(s.startAt)}
                         {s.endAt ? `–${hhmm(s.endAt)}` : ' · still out'}
                         {/* The nightly job ended it, not the rep: said so beside the time. */}
                         {s.autoClosed && <span style={{ color: t.warn }}> · auto-closed</span>}
@@ -412,7 +412,7 @@ export default function FieldReport({ onBack, initialWho, embedded, range: given
                       {/* The day itself */}
                       <div style={{ marginBottom: 14 }}>
                         <div style={{ marginBottom: 8 }}><Eyebrow>The day</Eyebrow></div>
-                        <Detail label="Punched in" value={hhmm(s.startAt)}
+                        <Detail label={s.fromAppeal ? 'Start claimed on appeal' : 'Punched in'} value={hhmm(s.startAt)}
                           loc={s.startLocation} locIssue={s.startLocationIssue} locExpected />
                         <Detail label="Punched out"
                           value={s.autoClosed ? 'Never — closed automatically'
@@ -472,7 +472,7 @@ export default function FieldReport({ onBack, initialWho, embedded, range: given
                         const stops: RouteStop[] = []
                         if (s.startLocation) stops.push({
                           lat: s.startLocation.lat, lng: s.startLocation.lng,
-                          title: 'Started the day', detail: hhmm(s.startAt),
+                          title: s.fromAppeal ? 'Started the day (claimed)' : 'Started the day', detail: hhmm(s.startAt),
                         })
                         vs.forEach(v => {
                           if (!v.punchInLocation) return

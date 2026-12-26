@@ -104,7 +104,8 @@ export default function AttendanceCalendar({ days, onAppeal }: Props) {
               { weekday: 'long', day: 'numeric', month: 'long' })}
           </div>
           <div style={{ fontSize: 14, color: t.text, lineHeight: 1.5 }}>{describe(pickedDay) || 'Nothing yet.'}</div>
-          {onAppeal && pickedDay.automatic && pickedDay.leave && !pickedDay.appealPending && (
+          {/* Half approved is an answer already given; there is no second appeal on it. */}
+          {onAppeal && pickedDay.automatic && pickedDay.leave && !pickedDay.appealPending && !pickedDay.leave.leaveHalf && (
             <button className="oc-action" onClick={() => onAppeal(pickedDay)}
               style={{ marginTop: 10, background: 'none', border: `0.5px solid ${t.border2}`, borderRadius: 12,
                        padding: '8px 12px', fontSize: 13, color: t.text, cursor: 'pointer' }}>

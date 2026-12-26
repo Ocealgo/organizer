@@ -98,9 +98,11 @@ export async function lastDutyDay(uid: string, beforeDate: string): Promise<Last
       where('uid', '==', uid),
       where('date', '<', beforeDate),
       orderBy('date', 'desc'),
-      limit(1),
+      limit(5),
     ))
-    const prev = snap.docs[0]?.data() as DutySession | undefined
+    // A day written from an approved appeal says "no vehicle" because nobody
+    // asked, so it is not how they travelled and says nothing about the meter.
+    const prev = snap.docs.map(d => d.data() as DutySession).find(d => !d.fromAppeal)
     if (!prev) return nothing
     return {
       closingKm: prev.endOdometerKm ?? prev.startOdometerKm ?? null,
