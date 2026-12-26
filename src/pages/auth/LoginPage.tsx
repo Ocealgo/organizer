@@ -42,9 +42,10 @@ const SANDBOX = import.meta.env.VITE_USE_EMULATORS === "true";
 type QuickLogin = { label: string; email: string; sub: string };
 
 /**
- * `npm run sandbox` adds more people than the e2e seed has: a second manager,
- * and Field and Office staff (Kiran, Rahul, Divya, Anu, Nikhil come from the
- * sandbox demo-data script, so those buttons only work once it has run).
+ * `npm run sandbox` adds more people than the e2e seed has: Kiran and Arjun,
+ * and the office staff Divya, Rahul, Neha and Anjali (from scripts/sandbox.mjs,
+ * so those buttons only work once it has run). Keep this list in step with the
+ * accounts that script prints, or a button signs in as nobody.
  * e2e builds keep the short list.
  */
 const FULL_SANDBOX = import.meta.env.VITE_SANDBOX === "true";
@@ -56,20 +57,21 @@ const SANDBOX_GROUPS: { title: string; logins: QuickLogin[] }[] = FULL_SANDBOX
         { label: "Super admin", email: "super@ocealgo.test", sub: "Sara Superadmin" },
       ] },
       { title: "Managers", logins: [
-        { label: "Manoj Manager", email: "manager@ocealgo.test", sub: "Ravi, Arjun, Sana, Divya" },
-        { label: "Meena Manager", email: "manager2@ocealgo.test", sub: "Priya, Kiran, Anu" },
+        { label: "Manoj Manager", email: "manager@ocealgo.test", sub: "Sana, Divya, Rahul, Anjali" },
+        { label: "Kiran Manager", email: "manager3@ocealgo.test", sub: "Arjun · field reps only" },
+        { label: "Meena Manager", email: "manager2@ocealgo.test", sub: "Nobody reports to her" },
       ] },
       { title: "Field staff · field app", logins: [
-        { label: "Ravi Rep", email: "rep@ocealgo.test", sub: "Reports to Manoj" },
-        { label: "Priya Rep", email: "rep2@ocealgo.test", sub: "Reports to Meena" },
-        { label: "Kiran Field", email: "field1@ocealgo.test", sub: "Reports to Meena" },
-        { label: "Rahul Field", email: "field2@ocealgo.test", sub: "No manager" },
+        { label: "Ravi Rep", email: "rep@ocealgo.test", sub: "No manager named" },
+        { label: "Priya Rep", email: "rep2@ocealgo.test", sub: "No manager named" },
+        { label: "Arjun Rep", email: "rep3@ocealgo.test", sub: "Reports to Kiran" },
       ] },
       { title: "Office staff · work screen", logins: [
-        { label: "Sana Staff", email: "staff@ocealgo.test", sub: "Digital Marketing · Manoj" },
+        { label: "Sana Staff", email: "staff@ocealgo.test", sub: "Office staff · Manoj" },
         { label: "Divya Office", email: "office1@ocealgo.test", sub: "Graphic Designer · Manoj" },
-        { label: "Anu Accounts", email: "office2@ocealgo.test", sub: "Accountant · Meena" },
-        { label: "Nikhil Office", email: "office3@ocealgo.test", sub: "Digital Marketing · no manager" },
+        { label: "Rahul Office", email: "office2@ocealgo.test", sub: "Content Writer · Manoj" },
+        { label: "Neha Office", email: "office3@ocealgo.test", sub: "Accounts Assistant · no manager" },
+        { label: "Anjali Office", email: "newstaff@ocealgo.test", sub: "Marketing Executive · joined today" },
       ] },
     ]
   : [
