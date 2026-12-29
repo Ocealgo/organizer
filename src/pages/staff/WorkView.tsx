@@ -17,7 +17,7 @@ import { useTasks, useOpenTasks, moveTask, dueOf, overdueLabel, STATUS_LABEL, PR
 import { useTeam } from '../../data/team'
 import TaskForm from '../tasks/TaskForm'
 import { minutesLabel, isFinished, isOverdue, checklistProgress, timeLabel } from '../../data/tasks'
-import { useConfirm } from '../../hooks/useConfirm'
+import { useDonePrompt } from '../../hooks/useDonePrompt'
 import OfficeDay from './OfficeDay'
 import { useTaskGate } from '../../data/taskGate'
 import { localDateStr, localMonthStr } from '../../utils/date'
@@ -44,7 +44,7 @@ export default function WorkView({ primary }: {
   // Before Start the day the tasks are for reading only.
   const { locked } = useTaskGate(appUser)
   const { labels: allLabels } = useTaskLabels()
-  const { modal, showConfirm } = useConfirm()
+  const { doneModal, askDone } = useDonePrompt()
   const team = useTeam()
   const today = localDateStr()
   const { tasks: todays } = useTasks(appUser, today, today)
@@ -144,15 +144,16 @@ export default function WorkView({ primary }: {
             aria-label={isDone ? `Mark "${x.title}" not done` : `Mark "${x.title}" done`}
             disabled={locked} title={locked ? 'Start your day first' : undefined}
             onClick={async () => {
-              // Ticking is one tap on a small circle, so it always asks first —
-              // and says so when checklist steps are still open.
+              // Ticking is one tap on a small circle, so it always asks first,
+              // with the day it was done, and says so when checklist steps are still open.
               const left = (x.checklist ?? []).filter(i => !i.done).length
-              if (!isDone && !await showConfirm('Mark it done?',
-                left > 0
-                  ? `“${x.title}” moves to Done, though ${left} of ${x.checklist!.length} checklist steps are not ticked.`
-                  : `“${x.title}” moves to Done, ready for your manager to close.`,
-                'Mark done')) return
-              await moveTask(appUser, x, isDone ? 'todo' : 'done')
+              if (isDone) { await moveTask(appUser, x, 'todo'); return }
+              const subs = Math.max(0, (x.subTotal ?? 0) - (x.subDone ?? 0))
+              const doneOn = await askDone(x, [
+                left > 0 ? `${left} of ${x.checklist!.length} checklist steps are not ticked.` : '',
+                subs > 0 ? `${subs} sub-task${subs === 1 ? ' is' : 's are'} still open.` : '',
+              ].filter(Boolean).join('\n') || `“${x.title}” moves to Done, ready for your manager to close.`)
+              if (doneOn) await moveTask(appUser, x, 'done', doneOn)
             }}
             style={{ width: 26, height: 26, flexShrink: 0, borderRadius: 12,
               cursor: locked ? 'not-allowed' : 'pointer', opacity: locked ? 0.45 : 1,
@@ -197,7 +198,7 @@ export default function WorkView({ primary }: {
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
-      {modal}
+      {doneModal}
       <PageHeader eyebrow="Your work" title={`Hello, ${appUser.name.split(' ')[0]}`} subtitle={who} />
       <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', gap: 28 }}>
         <Section label="Today">

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data/team'
-import { useTasksWithStatus, closeTask, closeTasks, reopenTask, mayClose, doneDay, onTime, sourceOf, SOURCE_LABEL } from '../../data/tasks'
+import { useTasksWithStatus, closeTask, closeTasks, reopenTask, mayClose, doneDay, enteredDay, enteredLater, onTime, sourceOf, SOURCE_LABEL } from '../../data/tasks'
 import { isAdminRole } from '../../auth/permissions'
 import type { AppUser, Task } from '../../types'
 import type { Team } from '../../data/team'
@@ -91,6 +91,7 @@ export default function ToClose({ onBack }: { onBack: () => void }) {
                       <span style={{ display: 'block', fontSize: 14, color: t.text }}>{x.title}</span>
                       <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
                         {x.assigneeName} · planned {short(x.date)} · done {short(doneDay(x))}
+                        {enteredLater(x) ? ` · entered ${short(enteredDay(x))}` : ''}
                         <span style={{ color: late ? t.warn : t.text3 }}>{late ? ' · late' : ' · on time'}</span>
                         {' · '}{SOURCE_LABEL[sourceOf(x)]}
                         {x.reopenCount ? ` · reopened ${x.reopenCount}×` : ''}

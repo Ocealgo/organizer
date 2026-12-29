@@ -6,6 +6,7 @@ import { onSnapshot } from './live'
 import { isAdminRole, isFieldStaff, isOfficeStaff } from '../auth/permissions'
 import type { AppUser, Task, TaskStatus, TaskPriority, TaskHistory, TaskFile, TaskCheckItem, TaskKind, TaskRelationType } from '../types'
 import { TASK_KIND_LABEL, MAX_MEETING_PEOPLE } from '../types'
+import { doneDay, dueOf, doneOnFor } from './doneDate'
 import { localDateStr } from '../utils/date'
 import { plainText } from '../utils/plainText'
 
@@ -53,8 +54,8 @@ export function statusLabelFor(_viewer: { role: AppUser['role'] } | null | undef
   return STATUS_LABEL[s]
 }
 
-/** The day it must be finished by: its target date when it has one, else its day. */
-export const dueOf = (t: Pick<Task, 'date' | 'targetDate'>) => t.targetDate || t.date
+// When it is due, when it was done, and whether that was on time.
+export { dueOf, doneDay, enteredDay, enteredLater, onTime } from './doneDate'
 
 /** Not finished, and its due day has gone. */
 // A request's day is a wish, never a deadline: it is not overdue.
@@ -74,10 +75,6 @@ export function sourceOf(t: Task): TaskSource {
   return t.reporterUid === t.assigneeUid ? 'self' : 'assigned'
 }
 
-/** The day it was marked Done, YYYY-MM-DD (local), or null. */
-export const doneDay = (t: Task) => t.completedAt ? localDateStr(new Date(t.completedAt)) : null
-/** Finished on or before its due day (target date, or its planned day). */
-export const onTime = (t: Task) => { const d = doneDay(t); return !!d && d <= dueOf(t) }
 export const PRIORITY_LABEL: Record<TaskPriority, string> = {
   low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent',
 }
@@ -304,16 +301,22 @@ export function minutesLabel(m: number): string {
  * (the two that ask something of them), and on someone's own task Blocked
  * goes to their manager instead; not on Done, which the To close count
  * already shows, so a manager is not told about every finished task.
+ *
+ * `doneOn` is the day it was done, when marking it Done for an earlier one:
+ * kept on the task and on the history line, beside when it was entered.
  */
-export async function moveTask(by: AppUser, t: Task, status: TaskStatus) {
+export async function moveTask(by: AppUser, t: Task, status: TaskStatus, doneOn?: string) {
   if (t.status === status || status === 'closed' || t.status === 'closed') return
   const now = Date.now()
+  const earlier = status === 'done' ? doneOnFor(doneOn, now) : null
   const batch = writeBatch(db)
   batch.update(doc(db, 'tasks', t.id!), {
     status, updatedAt: now,
     completedAt: status === 'done' ? now : null,
+    // Moved out of Done, or done today: no earlier day is left behind.
+    doneOn: earlier ?? deleteField(),
   })
-  historyLine(batch, t.id!, { action: 'status', from: t.status, to: status, by: by.uid, byName: by.name, at: now })
+  historyLine(batch, t.id!, { action: 'status', from: t.status, to: status, ...(earlier ? { doneOn: earlier } : {}), by: by.uid, byName: by.name, at: now })
   if (t.reporterUid !== by.uid && (status === 'in_review' || status === 'blocked')) {
     alertTo(batch, t.reporterUid, 'task_status', `${by.name} moved "${t.title}" to ${STATUS_LABEL[status]}`, t.id!)
   } else if (status === 'blocked' && t.reporterUid === by.uid && t.assigneeUid === by.uid) {
@@ -325,6 +328,22 @@ export async function moveTask(by: AppUser, t: Task, status: TaskStatus) {
       url: url(t.id!), read: false, createdAt: now,
     })
   }
+  await batch.commit()
+}
+
+/**
+ * Correct the day Done work was done, until it is closed. When it was
+ * entered never changes, and the history
+ * keeps the day it was and the day it became.
+ */
+export async function changeDoneDay(by: AppUser, t: Task, day: string) {
+  const was = doneDay(t)
+  if (t.status !== 'done' || !t.completedAt || !was || day === was) return
+  const now = Date.now()
+  const batch = writeBatch(db)
+  // The day it was entered needs no day of its own.
+  batch.update(doc(db, 'tasks', t.id!), { doneOn: doneOnFor(day, t.completedAt) ?? deleteField(), updatedAt: now })
+  historyLine(batch, t.id!, { action: 'done_date', from: was, to: day, by: by.uid, byName: by.name, at: now })
   await batch.commit()
 }
 
@@ -374,7 +393,7 @@ export async function reopenTask(by: AppUser, t: Task, note: string) {
   const batch = writeBatch(db)
   batch.update(doc(db, 'tasks', t.id!), {
     status: 'in_progress', reopenCount: (t.reopenCount ?? 0) + 1, lastReopenNote: why,
-    completedAt: null, closedAt: null, closedByUid: null, closedByName: null, updatedAt: now,
+    completedAt: null, doneOn: deleteField(), closedAt: null, closedByUid: null, closedByName: null, updatedAt: now,
   })
   historyLine(batch, t.id!, { action: 'reopened', from: t.status, to: why, by: by.uid, byName: by.name, at: now })
   if (t.assigneeUid !== by.uid) {

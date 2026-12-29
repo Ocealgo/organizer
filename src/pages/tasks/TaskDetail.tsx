@@ -9,11 +9,12 @@ import type { Team } from '../../data/team'
 import {
   STATUS_LABEL, WORKER_STATUSES, PRIORITY_LABEL, SOURCE_LABEL, isFinished, isOverdue, mayClose, sourceOf, statusLabelFor,
   useSubTasks, useTaskGlance, setRelation, RELATION_LABEL, MAX_RELATIONS,
-  moveTask, editTask, reassignTask, addComment, editComment, deleteComment, removeLink, hostOf,
+  doneDay, enteredLater, changeDoneDay, moveTask, editTask, reassignTask, addComment, editComment, deleteComment, removeLink, hostOf,
   closeTask, reopenTask, toggleItem, addItems, removeItem, logTime, minutesLabel, overEstimate,
   type TaskGlance, checklistProgress, MAX_CHECKLIST, CHECKLIST_TEXT_MAX, taskCode, useFollowUps, kindLabel, mayDelete, deleteTask, isLive, answerRequest, withdrawRequest, REQUEST_LABEL, REQUEST_NOTE_MAX, mayBringIn, mentionsIn, MAX_BRING_IN, shareTask, useTaskSharing } from '../../data/tasks'
 import { useSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
+import { useDonePrompt } from '../../hooks/useDonePrompt'
 import type { Task, TaskCallBack, TaskComment, TaskHistory, TaskLink, TaskPriority, TaskRelation, TaskRelationType } from '../../types'
 import { PageHeader, Field, FormBox, GhostButton, IconButton, panelStyle, PrimaryButton, Note, ChipGroup, Eyebrow, inputStyle } from '../../components/ui'
 import DateInput from '../../components/DateInput'
@@ -118,6 +119,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   /** Logging time, opened from ⋯. */
   const [timeOpen, setTimeOpen] = useState(false)
   const { modal, showConfirm, showDanger } = useConfirm()
+  const { doneModal, askDone, askDoneDay } = useDonePrompt()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reopening, setReopening] = useState(false)
@@ -219,13 +221,20 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const relations = task.relations ?? []
   const canStopSeries = !!series?.active && (series.reporterUid === appUser.uid || closer)
 
-  /** Marking Done with steps unticked is allowed, after asking. */
+  /**
+   * Marking Done always asks first, with the day it was done. Steps or
+   * sub-tasks still open are said above the date, and allowed.
+   */
   const moveTo = async (s: Task['status']) => {
-    if (s === 'done' && openItems > 0
-      && !await showConfirm('Mark it done?', `${openItems} of ${items.length} checklist steps are not ticked.`, 'Mark done')) return
-    if (s === 'done' && subsWarning
-      && !await showConfirm('Mark it done?', `${subsWarning} Mark this one done anyway?`, 'Mark done')) return
-    await act(`Moving it to ${STATUS_LABEL[s]}`, `Moved to ${STATUS_LABEL[s]}`)(() => moveTask(appUser, task, s))
+    let doneOn: string | null = null
+    if (s === 'done') {
+      doneOn = await askDone(task, [
+        openItems > 0 ? `${openItems} of ${items.length} checklist steps are not ticked.` : '',
+        subsWarning,
+      ].filter(Boolean).join('\n') || undefined)
+      if (!doneOn) return
+    }
+    await act(`Moving it to ${STATUS_LABEL[s]}`, `Moved to ${STATUS_LABEL[s]}`)(() => moveTask(appUser, task, s, doneOn ?? undefined))
   }
   /** People who may be named with @: everyone on the task but the writer. */
   const mentionable = task.viewerUids.filter(u => u !== appUser.uid)
@@ -275,7 +284,8 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
   const describe = (h: TaskHistory) => {
     switch (h.action) {
       case 'created': return `created it for ${h.to}`
-      case 'status': return `moved it from ${label(h.from as Task['status']) ?? h.from} to ${label(h.to as Task['status']) ?? h.to}`
+      case 'status': return `moved it from ${label(h.from as Task['status']) ?? h.from} to ${label(h.to as Task['status']) ?? h.to}${h.doneOn ? `, done on ${short(h.doneOn)}` : ''}`
+      case 'done_date': return `changed the done date from ${short(h.from!)} to ${short(h.to!)}`
       case 'assigned': return `gave it to ${h.to} (was ${h.from})`
       case 'edited': return `changed the ${h.to}`
       case 'commented': return 'commented'
@@ -448,7 +458,15 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
 
         {(task.completedAt || closed || task.reopenCount) ? (
           <div data-testid="task-closing" style={{ ...panelStyle(t), fontSize: 13, color: t.text2, lineHeight: 1.6 }}>
-            {task.completedAt ? <div>Done {stamp(task.completedAt)}</div> : null}
+            {task.completedAt ? <div>Done {enteredLater(task) ? `${short(doneDay(task)!)} · entered ${stamp(task.completedAt)}` : stamp(task.completedAt)}
+              {canMove && task.status === 'done' && (
+                <> · <button type="button" className="oc-action" onClick={async () => {
+                  const day = await askDoneDay(task)
+                  if (day) await act('Saving the date', 'Date saved')(() => changeDoneDay(appUser, task, day))
+                }} style={{ background: 'none', border: 'none', padding: '6px 0', font: 'inherit', color: t.text,
+                  textDecoration: 'underline', cursor: 'pointer' }}>Change date</button></>
+              )}
+            </div> : null}
             {closed && <div>Closed by {task.closedByName} · {stamp(task.closedAt)}</div>}
             {task.reopenCount ? (
               <div style={{ color: t.warn }}>
@@ -958,6 +976,7 @@ export default function TaskDetail({ id, team, onBack, onOpenTask, onLogCall }: 
         </div>}
 
         {modal}
+        {doneModal}
         </fieldset>
         {/* History: folded away until asked for. Outside the fieldset, so it
             still opens before the day is started. */}
