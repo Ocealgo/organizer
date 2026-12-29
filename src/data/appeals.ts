@@ -42,7 +42,7 @@ export async function sendAppeal(me: AppUser, leave: LeaveRecord, claim: LeaveCl
 
 const tellPerson = (leave: LeaveRecord, message: string) => addDoc(collection(db, 'alerts'), {
   type: 'leave_approved', message, relatedId: leave.id!, toUid: leave.uid,
-  url: '/?go=leaves', read: false, createdAt: Date.now(),
+  url: '/?go=leaves&tab=attendance', read: false, createdAt: Date.now(),
 })
 
 /**

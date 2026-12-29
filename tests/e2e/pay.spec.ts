@@ -81,7 +81,8 @@ test('an admin sets a salary and locks last month, and the rep sees it as final'
 
   // The rep: covered until asked for, and an estimate until it is locked.
   const rep = await asAlso('rep')
-  await rep.getByRole('button', { name: /My attendance/ }).click()
+  await rep.getByRole('button', { name: /^Leave & attendance/ }).click()
+  await rep.getByRole('button', { name: 'Salary', exact: true }).click()
   await rep.getByRole('button', { name: 'Previous month' }).click()
   const mine = rep.getByTestId('my-pay')
   await expect(mine).toBeVisible()

@@ -10,6 +10,7 @@ import type { LeaveRecord, Task } from '../../types'
 const shortDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
 import { PageHeader, RowGroup, ListRow, Section, GhostButton } from '../../components/ui'
 import LeaveHistory from '../sales/LeaveHistory'
+import type { LeaveTab } from '../sales/LeaveHistory'
 import { groupLeaves } from '../../attendance/leaveBalance'
 import TasksTab from '../tasks/TasksTab'
 import { useTaskLabels, labelsOf } from '../../data/taskLabels'
@@ -51,6 +52,8 @@ export default function WorkView({ primary }: {
   const { tasks: todays } = useTasks(appUser, today, today)
   const { tasks: open_ } = useOpenTasks(appUser)
   const { plan } = usePlan(appUser?.uid, localMonthStr())
+  /** The tab a notification asked for. */
+  const [leaveTab, setLeaveTab] = useState<LeaveTab | undefined>()
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
 
   useEffect(() => {
@@ -65,7 +68,10 @@ export default function WorkView({ primary }: {
   useEffect(() => {
     const open = (p: URLSearchParams) => {
       const go = p.get('go')
-      if (go === 'leaves') setScreen('leave')
+      if (go === 'leaves') {
+        setLeaveTab(p.get('tab') === 'attendance' ? 'attendance' : 'leave')
+        setScreen('leave')
+      }
       if (go === 'plan') setScreen('plan')
       // go=today (the end-of-day reminder) is the home screen itself.
       if (go === 'today') setScreen('home')
@@ -91,7 +97,8 @@ export default function WorkView({ primary }: {
 
   if (!appUser) return null
 
-  if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} onBack={() => setScreen('home')} />
+  if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} tab={leaveTab}
+    onBack={() => { setLeaveTab(undefined); setScreen('home') }} />
   if (screen === 'plan') return <MyPlan onBack={() => setScreen('home')} onOpenTasks={() => setScreen('tasks')} />
   // Keyed by the task: a second tapped notification, with the board already
   // open, must open its own task, and initialTaskId is only read on mount.
@@ -272,10 +279,10 @@ export default function WorkView({ primary }: {
             {primary && (
               <ListRow title={primary.title} desc={primary.desc} onClick={() => setScreen('primary')} />
             )}
-            <ListRow title="Leave"
+            <ListRow title="Leave & attendance"
               desc={pendingLeave > 0
                 ? `${pendingLeave} request${pendingLeave === 1 ? '' : 's'} waiting on ${appUser.managerName || 'a manager'}`
-                : 'Ask for a day off and see what was approved'}
+                : 'Apply for leave, see your month and your salary'}
               onClick={() => setScreen('leave')} />
           </RowGroup>
         </Section>
