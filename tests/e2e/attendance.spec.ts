@@ -241,6 +241,24 @@ function twoWorkdaysThisMonth(): [string, string] {
   return [out[0], out[1]]
 }
 
+test('a Sunday is a red S in the register, even one the app marked', async ({ page, loginAs }) => {
+  const d = testDate()
+  const first = new Date(d.getFullYear(), d.getMonth(), 1)
+  while (first.getDay() !== 0) first.setDate(first.getDate() + 1)
+  const sunday = `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}-${String(first.getDate()).padStart(2, '0')}`
+  await autoMarkedLeave('rep', sunday, 'full_day')
+  await loginAs('admin')
+  await page.getByRole('button', { name: /^Attendance/ }).first().click()
+
+  const cell = page.getByTestId('register-row-e2e_rep').locator(`td[title^="${sunday}"]`)
+  await expect(cell).toHaveText('S')
+  await expect(cell).toHaveAttribute('data-mark', 'off')
+  const [r, g, b] = await cell.evaluate(el => getComputedStyle(el).color.match(/\d+/g)!.map(Number))
+  expect(r).toBeGreaterThan(g + 60)
+  expect(r).toBeGreaterThan(b + 60)
+  await expect(page.getByTestId('register-automatic-e2e_rep')).toHaveText('0')
+})
+
 test.describe('leave counted in days', () => {
   test('two half days are one day of leave, in the register', async ({ page, loginAs }) => {
     const [a, b] = twoWorkdaysThisMonth()

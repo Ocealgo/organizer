@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { answersOf, atTime, buildClaim, correctionOf, decideClaim, needsFinish } from '../../src/attendance/appeals.ts'
-import { dayOf, describe as say, summaryOf } from '../../src/attendance/attendance.ts'
+import { dayOf, describe as say, MARK_LETTER, summaryOf } from '../../src/attendance/attendance.ts'
 
 const { isSunday, upgradable } = createRequire(import.meta.url)('../../functions/attendanceRules.js')
 
@@ -194,6 +194,33 @@ describe('the Decided list', () => {
       ['a', 'Morning approved — the afternoon is leave', 'Manoj', 'Phone died'],
     ])
     assert.deepEqual(list[1].claim, claim)
+  })
+})
+
+describe('a Sunday', () => {
+  const SUN = '2026-12-27'
+  const marked = (over = {}) => ({ id: 's', uid: 'u', date: SUN, leaveType: 'full_day', status: 'active', autoMarked: true, ...over })
+  const on = (leaves, sessions = []) => dayOf('u', SUN, '2026-12-30', sessions, leaves, new Map())
+
+  it('is S, a day off, however the app marked it', () => {
+    assert.equal(MARK_LETTER[on([]).mark], 'S')
+    for (const l of [marked(), marked({ leaveType: 'half_day' }), marked({ status: 'unmark_requested' })]) {
+      const d = on([l])
+      assert.equal(d.mark, 'off')
+      assert.equal(d.appealPending, false)
+      const s = summaryOf([d])
+      assert.deepEqual([s.absent, s.half, s.appealsPending], [0, 0, 0])
+    }
+  })
+
+  it('worked is still present, whatever was marked', () => {
+    const session = { uid: 'u', date: SUN, status: 'closed', startAt: 1, endAt: 2 }
+    assert.equal(on([marked({ leaveType: 'half_day' })], [session]).mark, 'present')
+  })
+
+  it('leaves the same mark standing on a Monday', () => {
+    const l = marked({ date: '2026-12-28' })
+    assert.equal(dayOf('u', '2026-12-28', '2026-12-30', [], [l], new Map()).mark, 'absent')
   })
 })
 

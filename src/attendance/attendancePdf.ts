@@ -104,7 +104,7 @@ export async function downloadAttendancePdf(
   doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(...MUTED)
   doc.text(doc.splitTextToSize(
     'P present · H/2 half day · A absent '
-    + '(marked automatically: no punch-in) · L leave · L? leave requested · H holiday · – no record. '
+    + '(marked automatically: no punch-in) · L leave · L? leave requested · S Sunday · H holiday · – no record. '
     + 'Shaded columns are Sundays and holidays; a P on one was worked on a day off. '
     + 'Leave taken: a full day of leave or an absence counts 1, a half day counts 0.5 — two half days are one day; '
     + 'Applied is leave asked for and approved, Automatic is leave marked for no punch-in.',

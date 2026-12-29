@@ -217,7 +217,7 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
       <div style={{ fontSize: 12, color: t.text3, lineHeight: 1.7 }}>
         <b style={{ color: t.good }}>P</b> present
         {' · '}<b style={{ color: t.warn }}>½</b> half day · <b style={{ color: t.warn }}>A</b> absent
-        {' · '}<b style={{ color: t.text2 }}>L</b> leave · <b style={{ color: t.off }}>H</b> holiday · <b>–</b> no record
+        {' · '}<b style={{ color: t.text2 }}>L</b> leave · <b style={{ color: t.off }}>S</b> Sunday · <b style={{ color: t.off }}>H</b> holiday · <b>–</b> no record
         {' · '}a shaded <b style={{ color: t.good }}>P</b> underlined in red was worked on a day off.
         {' '}<b>Leave taken</b> adds up the days off: a leave or an absence is one, a half day is half, so two half days make one —
         {' '}split into <b>Applied</b> (asked for and approved) and <b>Automatic</b> (no punch-in).
