@@ -63,6 +63,19 @@ Each phase is its own branch from `develop`.
 
 **Done when:** the January LOP list matches a hand-worked example for every case above.
 
+### Phase 2b: Salary deduction (`feat/leave-salary`)
+
+After phase 2, once its LOP list has matched a manual count for a month.
+
+- Monthly salary per person, with the date it applies from. A raise never changes an earlier month.
+- **One day's pay = monthly salary ÷ actual days in that month** (decided 30 December 2026). ₹26,000 is ₹838.71 a day in a 31-day month and ₹928.57 in a 28-day February.
+- Deduction = one day's pay × LOP days, rounded to the rupee once, at the end.
+- Month-end list: salary, LOP days, deduction, amount after deduction. An admin checks and locks the month, then downloads it in Excel. Open appeals are shown first.
+- Salaries are stored apart from the user profile, which every approved user can read. Only super admins see or edit them.
+- Not included: PF, ESI, professional tax, TDS, payslips.
+
+To decide: Sundays and holidays are never LOP, so someone unpaid for a whole month would still be paid for them. Default: no work and no paid leave in the whole month means no salary for it.
+
 ### Phase 3: Help for the manager (`feat/leave-checks`)
 
 - Warning when someone else in the team is away on the same dates.
