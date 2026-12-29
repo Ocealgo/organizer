@@ -8,7 +8,7 @@ import type { RequestForm } from '../../attendance/leaveBalance'
 import { datesText, sendRequest, useMorningCutoff } from '../../data/leave'
 import { localDateStr, localTimeStr } from '../../utils/date'
 import DateInput from '../../components/DateInput'
-import { ChipGroup, Field, Note, PrimaryButton, inputStyle } from '../../components/ui'
+import { Card, ChipGroup, Field, Note, PrimaryButton, inputStyle } from '../../components/ui'
 
 const HINT: Record<LeaveCategory, string> = {
   EL: 'For personal work, family needs and planned breaks.',
@@ -79,7 +79,7 @@ export default function LeaveRequestForm({ me, leaves, holidays, confirm, alert 
   }
 
   return (
-    <div data-testid="leave-form" style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 460 }}>
+    <Card testId="leave-form" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <Field label="Type" required missing={!category} note={category ? HINT[category] : undefined}>
         <ChipGroup value={category as LeaveCategory} onChange={setCategory}
           options={[{ id: 'EL', label: CATEGORY_LABEL.EL }, { id: 'SL', label: CATEGORY_LABEL.SL }]} />
@@ -130,6 +130,6 @@ export default function LeaveRequestForm({ me, leaves, holidays, confirm, alert 
       <div>
         <PrimaryButton onClick={send} disabled={!category || !plan || sending || (reasonDue && !note.trim())}>{sending ? 'Sending' : 'Send request'}</PrimaryButton>
       </div>
-    </div>
+    </Card>
   )
 }
