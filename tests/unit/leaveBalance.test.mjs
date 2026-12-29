@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  balanceOf, categoryOf, creditsFrom, daysWord, groupLeaves, lengthOf, planDays, planRequest,
+  balanceOf, categoryOf, creditsFrom, daysWord, groupLeaves, lengthOf, needsReason, planDays, planRequest,
 } from '../../src/attendance/leaveBalance.ts'
 
 const START = '2027-01'
@@ -22,6 +22,14 @@ const oneAMonth = (year, category) => Array.from({ length: 12 }, (_, i) =>
   // The 13th, or the 14th where that is a Sunday: a Sunday would cost nothing.
   paid(['13', '14'].map(d => `${year}-${String(i + 1).padStart(2, '0')}-${d}`)
     .find(d => new Date(`${d}T00:00:00Z`).getUTCDay() !== 0), { category }))
+
+describe('a reason for sick leave', () => {
+  it('is asked for once a day of it is later than tomorrow, and never for earned leave', () => {
+    const asks = (category, to) => needsReason({ category, to }, '2027-01-31')
+    assert.deepEqual([asks('SL', '2027-01-31'), asks('SL', '2027-02-01'), asks('SL', '2027-02-02')], [false, false, true])
+    assert.equal(asks('EL', '2027-03-01'), false)
+  })
+})
 
 describe('credits', () => {
   it('nothing before the policy, one of each on 1 January, twelve of each by December', () => {

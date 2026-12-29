@@ -42,7 +42,7 @@ Each phase is its own branch from `develop`.
 
 ### Phase 1: Types, balance and requests (`feat/leave-balance`)
 
-- Request form: EL or SL, from and to dates, full day or half day (morning / afternoon), optional note.
+- Request form: EL or SL, from and to dates, full day or half day (morning / afternoon), optional note. Sick leave on any day later than tomorrow needs a written reason.
 - The form shows the balance and what the request will use: "3 days: 2 paid, 1 Loss of Pay".
 - Checks: 7 days ahead for 3+ EL days; same-day requests only before the morning cutoff; Sundays and holidays skipped, not counted.
 - Employee's Attendance screen shows EL and SL: credited, used, booked, left.

@@ -15,8 +15,12 @@ import type { LeaveCategory, LeaveHalf, LeaveRecord, LeaveType } from '../types'
  * No Firebase in here. Reading and writing live in src/data/leave.ts.
  */
 
-/** The first month anybody is credited for. */
-export const POLICY_START = '2027-01'
+/**
+ * The first month anybody is credited for. The sandbox and the e2e runs start
+ * it earlier (.env.sandbox, .env.test), so there is a month to try it on; a
+ * live build has neither file.
+ */
+export const POLICY_START: string = import.meta.env?.VITE_LEAVE_POLICY_START ?? '2027-01'
 /** EL that may be taken into the next year. */
 export const EL_CARRY_MAX = 12
 /** EL + SL in one calendar month before an admin has to approve. */
@@ -289,6 +293,14 @@ export function workingDays(from: string, to: string, holidays: ReadonlySet<stri
   for (let d = from, i = 0; d <= to && i <= MAX_SPAN; d = addDays(d, 1), i++) if (!isOff(d, holidays)) out.push(d)
   return out
 }
+
+/**
+ * Sick leave is for being ill now. Any day of it later than tomorrow is a plan,
+ * an operation or a treatment, and has to say so. The rules ask the same of
+ * each day (leaveRequestOk).
+ */
+export const needsReason = (form: Pick<RequestForm, 'category' | 'to'>, today: string) =>
+  form.category === 'SL' && form.to > addDays(today, 1)
 
 /** A request as the person fills it in: what it would cost, or the first thing wrong with it. */
 export function planRequest(

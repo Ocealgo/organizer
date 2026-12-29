@@ -12,6 +12,8 @@ interface ImportMetaEnv {
   readonly VITE_USE_EMULATORS?: string;
   /** Set by .env.sandbox only — turns on the sandbox's own tools. */
   readonly VITE_SANDBOX?: string;
+  /** Set by .env.sandbox and .env.test only — see POLICY_START in leaveBalance.ts. */
+  readonly VITE_LEAVE_POLICY_START?: string;
   readonly VITE_EMULATOR_HOST?: string;
   /** Tiles and geocoding for the map — see components/MapPicker.tsx. */
   /** Web Push certificate from Firebase console → Cloud Messaging. */

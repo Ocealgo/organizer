@@ -663,6 +663,20 @@ describe('leave', () => {
     await assertSucceeds(setDoc(mine, leave(U.rep, { leaveType: 'half_day', leaveHalf: 'afternoon', category: 'SL' })))
   })
 
+  it('sick leave later than tomorrow CANNOT be asked for without a reason', async () => {
+    const at = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    const ask = (id, over) => setDoc(doc(asUser(U.rep), 'leave_records', id), leave(U.rep, { category: 'SL', ...over }))
+    await assertSucceeds(ask('s0', { date: at(0) }))
+    await assertSucceeds(ask('s1', { date: at(1) }))
+    await assertFails(ask('s2', { date: at(2) }))
+    await assertFails(ask('s2', { date: at(2), note: '   ' }))
+    await assertSucceeds(ask('s2', { date: at(2), note: 'Eye operation' }))
+    // Earned leave, and requests from before leave had types, need none.
+    await assertSucceeds(ask('s3', { date: at(9), category: 'EL' }))
+    await assertSucceeds(setDoc(doc(asUser(U.rep), 'leave_records', 's4'), leave(U.rep, { date: at(9), reason: 'Sick' })))
+    await assertSucceeds(each(U.rep, month({ category: 'SL', date: at(9) }), (b, ref, d) => b.set(ref, d)))
+  })
+
   it('a rep CAN withdraw their own waiting request, and nothing else', async () => {
     await seed(async (db) => {
       await setDoc(doc(db, 'leave_records', 'mine'), leave(U.rep))

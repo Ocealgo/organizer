@@ -516,6 +516,10 @@ service cloud.firestore {
         && d.leaveType in ['full_day', 'half_day']
         && d.get('category', 'EL') in ['EL', 'SL']
         && (!('leaveHalf' in d) || (d.leaveType == 'half_day' && d.leaveHalf in ['morning', 'afternoon']))
+        // A sick day later than tomorrow has to say why.
+        && (d.get('category', 'EL') != 'SL'
+            || istStart(d.date) <= request.time + duration.value(1, 'd')
+            || (d.get('note', '') is string && d.get('note', '').trim().size() > 0))
         && d.keys().hasOnly(['uid', 'name', 'role', 'date', 'leaveType', 'leaveHalf', 'category', 'requestId',
              'reason', 'note', 'markedAt', 'markedBy', 'markedByName', 'status', 'auditLog']);
     }

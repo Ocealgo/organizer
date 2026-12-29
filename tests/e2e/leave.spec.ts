@@ -175,6 +175,26 @@ test.describe('a rep requesting leave', () => {
     await expect.poll(async () => (await leaveBook('rep')).length).toBe(0)
   })
 
+  test('sick leave later than tomorrow cannot be sent without a reason', async ({ page, loginAs }) => {
+    await noLeaveRecorded()
+    await loginAs('rep')
+    await page.getByRole('button', { name: /My attendance/ }).click()
+    // Two to four days ahead, whichever is not a Sunday.
+    const d = testDate()
+    d.setDate(d.getDate() + 3)
+    if (d.getDay() === 0) d.setDate(d.getDate() + 1)
+    await page.getByRole('button', { name: 'Sick leave', exact: true }).click()
+    await page.getByLabel('First day').fill(localDateStr(d))
+    await expect(page.getByTestId('leave-cost')).toBeVisible()
+    await expect(page.getByText('Sick leave later than tomorrow needs a reason')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send request' })).toBeDisabled()
+
+    await page.getByLabel('Reason').fill('Eye operation')
+    await page.getByRole('button', { name: 'Send request' }).click()
+    await page.getByRole('button', { name: 'Send request' }).last().click()
+    await expect.poll(async () => (await leaveBook('rep')).map(l => l.note)).toEqual(['Eye operation'])
+  })
+
   test('today is closed once the morning cutoff has passed', async ({ page, loginAs }) => {
     await noLeaveRecorded()
     await loginAs('rep')
@@ -260,8 +280,6 @@ test.describe('leave of several days', () => {
   })
 
   test('more than six days together is not a manager\'s to approve', async ({ page, loginAs, asAlso }) => {
-    // Balances and limits begin with the policy.
-    test.skip(day(0) < '2027-01-01', 'before the leave policy starts')
     await loginAs('rep')
     await ask(page, day(7))
     const manager = await asAlso('managerPlus')

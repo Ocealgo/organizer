@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { AppUser, LeaveCategory, LeaveHalf, LeaveRecord } from '../../types'
 import { useTheme } from '../../context/ThemeContext'
 import {
-  CATEGORY_LABEL, POLICY_START, addDays, creditsFrom, daysWord, planRequest, workingDays,
+  CATEGORY_LABEL, POLICY_START, addDays, creditsFrom, daysWord, needsReason, planRequest, workingDays,
 } from '../../attendance/leaveBalance'
 import type { RequestForm } from '../../attendance/leaveBalance'
 import { datesText, sendRequest, useMorningCutoff } from '../../data/leave'
@@ -52,11 +52,13 @@ export default function LeaveRequestForm({ me, leaves, holidays, confirm, alert 
     [category, start, end, length, half, leaves, holidays, cutoff, today, creditMonth])
   const problem = 'error' in result && (category || !/notice/.test(result.error)) ? result.error : null
   const plan = 'plan' in result ? result.plan : null
+  const reasonDue = !!category && needsReason({ category, to: end }, today)
 
   const send = async () => {
     if (!category || sending) return
     // Worked out again on the click: the cutoff may have passed since the last look.
     const { form, result: now } = work(category)
+    if (needsReason(form, localDateStr()) && !note.trim()) return
     if ('error' in now) { await alert('Cannot send this', now.error); return }
     const p = now.plan
     const ok = await confirm(
@@ -105,9 +107,10 @@ export default function LeaveRequestForm({ me, leaves, holidays, confirm, alert 
         )}
       </div>
 
-      <Field label="Note (optional)">
-        <input value={note} onChange={e => setNote(e.target.value)} maxLength={200} aria-label="Note"
-          placeholder="Anything your manager should know" style={inputStyle(t)} />
+      <Field label={reasonDue ? 'Reason' : 'Note (optional)'} required={reasonDue} missing={!note.trim()}
+        note={reasonDue ? 'Sick leave later than tomorrow needs a reason. Your manager will see it.' : undefined}>
+        <input value={note} onChange={e => setNote(e.target.value)} maxLength={200} aria-label={reasonDue ? 'Reason' : 'Note'}
+          placeholder={reasonDue ? 'An operation, a treatment, a doctor\'s advice' : 'Anything your manager should know'} style={inputStyle(t)} />
       </Field>
 
       {problem ? <div data-testid="leave-problem" style={{ fontSize: 13, color: t.warn }}>{problem}</div>
@@ -125,7 +128,7 @@ export default function LeaveRequestForm({ me, leaves, holidays, confirm, alert 
         )}
 
       <div>
-        <PrimaryButton onClick={send} disabled={!category || !plan || sending}>{sending ? 'Sending' : 'Send request'}</PrimaryButton>
+        <PrimaryButton onClick={send} disabled={!category || !plan || sending || (reasonDue && !note.trim())}>{sending ? 'Sending' : 'Send request'}</PrimaryButton>
       </div>
     </div>
   )
