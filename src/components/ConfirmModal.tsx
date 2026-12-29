@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useTheme } from '../context/ThemeContext'
 
 export interface ModalConfig {
@@ -6,11 +7,15 @@ export interface ModalConfig {
   confirmLabel?: string
   cancelLabel?: string
   type?: 'confirm' | 'danger' | 'alert'
+  /** Off while what is asked for below the message is not answered properly. */
+  confirmDisabled?: boolean
+  /** Something to fill in, between the message and the buttons. */
+  children?: ReactNode
   onConfirm: () => void
   onCancel?: () => void
 }
 
-export default function ConfirmModal({ message, detail, confirmLabel, cancelLabel, type = 'confirm', onConfirm, onCancel }: ModalConfig) {
+export default function ConfirmModal({ message, detail, confirmLabel, cancelLabel, type = 'confirm', confirmDisabled, children, onConfirm, onCancel }: ModalConfig) {
   const { t } = useTheme()
   const isAlert = type === 'alert'
   const isDanger = type === 'danger'
@@ -35,22 +40,25 @@ export default function ConfirmModal({ message, detail, confirmLabel, cancelLabe
         )}
 
         <div style={{ fontSize: 17, fontWeight: 500, color: t.text, lineHeight: 1.35,
-                      marginBottom: detail ? 8 : 22 }}>
+                      marginBottom: detail ? 8 : children ? 14 : 22 }}>
           {message}
         </div>
 
         {detail && (
           <div style={{ fontSize: 14, fontWeight: 400, color: t.text3, lineHeight: 1.6,
-                        marginBottom: 22, whiteSpace: 'pre-line' }}>
+                        marginBottom: children ? 16 : 22, whiteSpace: 'pre-line' }}>
             {detail}
           </div>
         )}
 
+        {children}
+
         <div style={{ display: 'flex', gap: 10 }}>
-          <button onClick={onConfirm}
+          <button onClick={onConfirm} disabled={confirmDisabled}
             style={{
               background: t.text, border: 'none', borderRadius: 12,
-              padding: '11px 16px', fontSize: 13, fontWeight: 500, color: t.bg, cursor: 'pointer',
+              padding: '11px 16px', fontSize: 13, fontWeight: 500, color: t.bg,
+              cursor: confirmDisabled ? 'not-allowed' : 'pointer', opacity: confirmDisabled ? 0.45 : 1,
             }}>
             {confirmLabel || (isAlert ? 'OK' : isDanger ? 'Delete' : 'Confirm')}
           </button>

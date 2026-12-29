@@ -6,6 +6,7 @@ import { useTeam, scopesFor, inScope as scopeTest, type Scope } from '../../data
 import { useTasks, useOpenTasks, useRecentlyFinished, RECENT_DAYS, STATUS_ORDER, PRIORITY_LABEL, isFinished, isOverdue, statusLabelFor, dueOf, overdueLabel, mayClose, moveTask, closeTask, checklistProgress, timeLabel, overEstimate, taskCode, matchesSearch, kindLabel, useRequests, REQUEST_LABEL } from '../../data/tasks'
 import { useActiveSeries, stopSeries, repeatLabel } from '../../data/taskSeries'
 import { useConfirm } from '../../hooks/useConfirm'
+import { useDonePrompt } from '../../hooks/useDonePrompt'
 import TaskBoard from './TaskBoard'
 import { isOfficeStaff, isFieldStaff, isAdminRole } from '../../auth/permissions'
 import CustomSelect from '../../components/CustomSelect'
@@ -152,6 +153,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
   const [showShared, setShowShared] = useState(false)
   const [showAsked, setShowAsked] = useState(false)
   const { modal, showConfirm } = useConfirm()
+  const { doneModal, askDone } = useDonePrompt()
 
   /** The people the scope covers who can have tasks, for the Person filter. */
   const scopeOk = useMemo(() => scopeTest(appUser, team, scope), [appUser, team, scope])
@@ -291,13 +293,20 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
     ]
   })()
 
-  /** Dropping on Done with steps unticked asks first, as the task screen does. */
+  /** Dropping on Done asks first, with the day it was done, as the task screen does. */
   const drop = async (x: Task, s: TaskStatus) => {
     setMoveError('')
     const left = (x.checklist ?? []).filter(i => !i.done).length
-    if (s === 'done' && left > 0
-      && !await showConfirm('Mark it done?', `${left} of ${x.checklist!.length} checklist steps are not ticked.`, 'Mark done')) return
-    try { await (s === 'closed' ? closeTask(appUser, x) : moveTask(appUser, x, s)) }
+    const subs = Math.max(0, (x.subTotal ?? 0) - (x.subDone ?? 0))
+    let doneOn: string | null = null
+    if (s === 'done') {
+      doneOn = await askDone(x, [
+        left > 0 ? `${left} of ${x.checklist!.length} checklist steps are not ticked.` : '',
+        subs > 0 ? `${subs} sub-task${subs === 1 ? ' is' : 's are'} still open.` : '',
+      ].filter(Boolean).join('\n') || undefined)
+      if (!doneOn) return
+    }
+    try { await (s === 'closed' ? closeTask(appUser, x) : moveTask(appUser, x, s, doneOn ?? undefined)) }
     catch (e: any) { setMoveError(e?.message || 'Could not move it. Try again.') }
   }
   const mySeries = series.filter(x => wanted(x.assigneeUid))
@@ -536,6 +545,7 @@ export default function TasksTab({ onBack, initialTaskId, focusUid, startAdding,
         )}
         </>)}
         {modal}
+        {doneModal}
       </div>
     </div>
   )

@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { before, after, beforeEach, describe, it } from 'node:test'
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing'
-import { doc, setDoc, getDoc, updateDoc, deleteDoc, writeBatch, setLogLevel, collection, collectionGroup, query, where, getDocs } from 'firebase/firestore'
+import { doc, setDoc, getDoc, updateDoc, deleteDoc, writeBatch, setLogLevel, collection, collectionGroup, query, where, getDocs, deleteField } from 'firebase/firestore'
 
 setLogLevel('error')
 
@@ -1966,6 +1966,64 @@ describe('tasks', () => {
     completedAt: null, closedAt: null, closedByUid: null, closedByName: null, updatedAt: 6,
   })
   const doneTask = (assignee, reporter, over = {}) => task(assignee, reporter, { status: 'done', completedAt: 4, ...over })
+
+  // ── done on an earlier day ──
+  const ist = (day, hhmm = '09:40') => Date.parse(`${day}T${hhmm}:00+05:30`)
+  const markDone = (by, id, doneOn, completedAt = ist('2026-12-10')) =>
+    updateDoc(doc(asUser(by), 'tasks', id), { status: 'done', completedAt, updatedAt: completedAt, ...(doneOn ? { doneOn } : {}) })
+  const planned = (over = {}) => task(O1, U.mgr, { date: '2026-12-08', createdAt: ist('2026-12-07'), ...over })
+
+  it('the assignee CAN mark it Done for an earlier day, back to its planned day or the day it was made', async () => {
+    await seedTask('t1', planned())
+    await assertSucceeds(markDone(O1, 't1', '2026-12-09'))
+    await seedTask('t2', planned())
+    await assertSucceeds(markDone(O1, 't2', '2026-12-07'))
+    // Made after its planned day: the planned day still counts.
+    await seedTask('t3', planned({ createdAt: ist('2026-12-10') }))
+    await assertSucceeds(markDone(O1, 't3', '2026-12-08'))
+    // Just past midnight in India, still the day before in UTC.
+    await seedTask('t4', planned())
+    await assertSucceeds(markDone(O1, 't4', '2026-12-09', ist('2026-12-10', '00:30')))
+  })
+
+  it('a done day CANNOT be too early, today or later, or not a date', async () => {
+    await seedTask('t1', planned())
+    await assertFails(markDone(O1, 't1', '2026-12-06'))
+    await assertFails(markDone(O1, 't1', '2026-12-10'))
+    await assertFails(markDone(O1, 't1', '2026-12-11'))
+    await assertFails(markDone(O1, 't1', 'yesterday'))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'done', completedAt: ist('2026-12-10'), doneOn: 20261209 }))
+  })
+
+  it('a done day CANNOT be given by anyone else, with another status, or at birth; the assignee CAN change it until it is closed', async () => {
+    await seedTask('t1', planned())
+    await assertFails(markDone(U.mgr, 't1', '2026-12-09'))
+    await assertFails(markDone(O2, 't1', '2026-12-09'))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), { status: 'in_review', doneOn: '2026-12-09', updatedAt: 2 }))
+    await assertFails(put(O1, 't2', task(O1, O1, { status: 'done', completedAt: ist('2026-12-10'), doneOn: '2026-12-09' })))
+    await assertSucceeds(markDone(O1, 't1', '2026-12-09'))
+    const change = (by, doneOn) => updateDoc(doc(asUser(by), 'tasks', 't1'), { doneOn, updatedAt: 3 })
+    await assertSucceeds(change(O1, '2026-12-08'))
+    await assertFails(change(O1, '2026-12-06'))
+    await assertFails(change(O1, '2026-12-10'))
+    await assertFails(change(U.mgr, '2026-12-09'))
+    await assertSucceeds(change(O1, deleteField()))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't1'), close(U.mgr)))
+    await assertFails(change(O1, '2026-12-09'))
+  })
+
+  it('leaving Done, or a reopen, clears the done day and CANNOT leave it behind; closing keeps it', async () => {
+    const back = { status: 'done', completedAt: ist('2026-12-10'), doneOn: '2026-12-09' }
+    const undo = { status: 'todo', completedAt: null, updatedAt: 5 }
+    await seedTask('t1', planned(back))
+    await assertFails(updateDoc(doc(asUser(O1), 'tasks', 't1'), undo))
+    await assertSucceeds(updateDoc(doc(asUser(O1), 'tasks', 't1'), { ...undo, doneOn: deleteField() }))
+    await seedTask('t2', planned(back))
+    await assertFails(updateDoc(doc(asUser(U.mgr), 'tasks', 't2'), reopen(1)))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't2'), { ...reopen(1), doneOn: deleteField() }))
+    await seedTask('t3', planned(back))
+    await assertSucceeds(updateDoc(doc(asUser(U.mgr), 'tasks', 't3'), close(U.mgr)))
+  })
 
   it('the assignee\'s own manager CAN close Done work; another manager CANNOT', async () => {
     await seedTask('t1', doneTask(O1, O1))

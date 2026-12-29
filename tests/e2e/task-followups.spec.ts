@@ -48,6 +48,7 @@ test('the ⋯ lists only what this person may do; a done task still takes a foll
   await page.goto(link(id))
   await page.getByTestId('task-status-control').getByRole('button').click()
   await page.getByRole('menuitem', { name: 'Done', exact: true }).click()
+  await page.getByRole('button', { name: 'Mark done', exact: true }).click()
   // Sana did not set it: no Edit or Delete for her.
   await page.getByRole('button', { name: 'Task actions' }).click()
   await expect(page.getByRole('menuitem', { name: 'Edit task' })).toHaveCount(0)

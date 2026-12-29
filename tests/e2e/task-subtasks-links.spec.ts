@@ -44,6 +44,7 @@ test('a manager splits a task into sub-tasks; the parent counts them as they are
   await sana.getByTestId('today-tasks').getByRole('button', { name: /^Print the leaflets/ }).click()
   await sana.getByTestId('task-status-control').getByRole('button').click()
   await sana.getByRole('menuitem', { name: 'Done', exact: true }).click()
+  await sana.getByRole('button', { name: 'Mark done', exact: true }).click()
   await page.goto(link(id))
   await expect(page.getByTestId('task-subtasks')).toContainText('Sub-tasks · 1 of 1 done')
 })
@@ -83,6 +84,7 @@ test('linking a task as blocked moves it to Blocked; the other end shows it; don
   // Done: the waiting task's person hears, and it no longer waits.
   await page.getByTestId('task-status-control').getByRole('button').click()
   await page.getByRole('menuitem', { name: 'Done', exact: true }).click()
+  await page.getByRole('button', { name: 'Mark done', exact: true }).click()
   await expect.poll(() => storedField(`tasks/${waiting}`, 'openBlockers')).toBe(0)
   await page.getByRole('button', { name: /^Notifications/ }).click()
   await expect(page.getByText(/“Product photos” is done: “Social posts” was waiting on it/)).toBeVisible()

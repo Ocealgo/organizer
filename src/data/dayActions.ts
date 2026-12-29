@@ -32,6 +32,8 @@ export interface DayAction {
   date: string
   from?: string
   to?: string
+  /** Marked Done for an earlier day: that day. */
+  doneOn?: string
   note?: string
   at: number
 }
@@ -40,6 +42,9 @@ const dayBounds = (date: string) => {
   const start = new Date(date + 'T00:00:00').getTime()
   return { start, end: start + 86400000 - 1 }
 }
+
+const shortDay = (iso: string) =>
+  new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 
 const monthName = (m: string) =>
   new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long' })
@@ -88,7 +93,7 @@ export function useActionsBetween(uid: string | undefined, from: string, to: str
           forName: kind === 'task' ? data?.assigneeName : data?.name,
           forUid: kind === 'task' ? data?.assigneeUid : data?.uid,
           ...(kind === 'task' && data?.kind ? { taskKind: data.kind as TaskKind } : {}),
-          action: h.action, date: localDateStr(new Date(h.at)), from: h.from, to: h.to, note: h.note, at: h.at,
+          action: h.action, date: localDateStr(new Date(h.at)), from: h.from, to: h.to, doneOn: h.doneOn, note: h.note, at: h.at,
         } as DayAction
       }))
       if (!alive) return
@@ -138,7 +143,8 @@ export function summarise(actions: DayAction[], me: Pick<AppUser, 'uid'>): DayLi
         break
       case 'status': {
         const to = a.to as TaskStatus
-        add(`status_${to}`, to === 'done' ? 'Marked done' : `Moved to ${STATUS_LABEL[to] ?? to}`, a, quoted(a) + forWhom(a))
+        add(`status_${to}`, to === 'done' ? 'Marked done' : `Moved to ${STATUS_LABEL[to] ?? to}`, a,
+          quoted(a) + forWhom(a) + (a.doneOn ? `, done on ${shortDay(a.doneOn)}` : ''))
         break
       }
       case 'closed': add('closed', 'Closed', a, quoted(a) + forWhom(a)); break
@@ -147,6 +153,7 @@ export function summarise(actions: DayAction[], me: Pick<AppUser, 'uid'>): DayLi
       case 'time': add('time', 'Logged time', a, `${a.to} on ${quoted(a)}`); break
       case 'checklist': add('checklist', 'Changed checklists', a, quoted(a)); break
       case 'assigned': add('assigned', 'Handed over', a, `${quoted(a)} to ${a.to}`); break
+      case 'done_date': add('done_date', 'Changed the done date', a, `${quoted(a)}${a.to ? ` to ${shortDay(a.to)}` : ''}`); break
       case 'edited': add('edited', 'Edited', a, quoted(a)); break
       case 'linked': case 'attached': add('added', 'Added links or files to', a, quoted(a)); break
       case 'unlinked': case 'detached': add('removed', 'Removed links or files from', a, quoted(a)); break
@@ -159,7 +166,7 @@ export function summarise(actions: DayAction[], me: Pick<AppUser, 'uid'>): DayLi
   }
   // Most telling first: what was finished and closed, then started, then the rest.
   const order = ['meeting', 'status_done', 'closed', 'reopened', 'created', 'status_in_progress', 'status_in_review', 'status_blocked',
-    'status_todo', 'request_accepted', 'request_declined', 'request_withdrawn', 'time', 'assigned', 'commented', 'checklist', 'edited', 'added', 'removed']
+    'status_todo', 'request_accepted', 'request_declined', 'request_withdrawn', 'time', 'assigned', 'commented', 'checklist', 'done_date', 'edited', 'added', 'removed']
   const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? (k.startsWith('plan_') ? order.length + 1 : order.length) : i }
   return [...lines.values()].sort((a, b) => rank(a.key) - rank(b.key))
 }

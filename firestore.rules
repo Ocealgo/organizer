@@ -1167,6 +1167,24 @@ service cloud.firestore {
       return s in ['todo', 'in_progress', 'in_review', 'blocked', 'done'];
     }
 
+    // The day it was done, given when marking it Done for an earlier day than
+    // the one it is marked on (completedAt, read in India's time). Not before
+    // its planned day, or the day it was made if that is earlier. Mirrors
+    // earliestDone in src/data/doneDate.ts.
+    function dayNum(ms) {
+      return istDay(timestamp.value(ms) + duration.value(330, 'm'));
+    }
+    function istDay(ts) {
+      return ts.year() * 10000 + ts.month() * 100 + ts.day();
+    }
+    function doneOnOk(d) {
+      return !('doneOn' in d)
+        || (d.doneOn is string
+            && d.doneOn.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && int(d.doneOn.replace('-', '')) < dayNum(d.completedAt)
+            && (d.doneOn >= d.date || int(d.doneOn.replace('-', '')) >= dayNum(d.createdAt)));
+    }
+
     // Who closes and reopens finished work: the assignee's reporting manager,
     // or any admin or super admin. Never the person themself, except admins,
     // who may close their own.
@@ -1267,7 +1285,7 @@ service cloud.firestore {
         && loggedOk(request.resource.data)
         // Born open (or Done, for logged work): never already closed or reopened.
         && workerStatus(request.resource.data.status)
-        && !request.resource.data.keys().hasAny(['closedAt', 'closedByUid', 'closedByName', 'reopenCount', 'lastReopenNote'])
+        && !request.resource.data.keys().hasAny(['closedAt', 'closedByUid', 'closedByName', 'reopenCount', 'lastReopenNote', 'doneOn'])
         && request.resource.data.commentCount == 0
         // Nobody is brought in at birth: that is what a mention in a comment does.
         && !('addedUids' in request.resource.data)
@@ -1353,16 +1371,17 @@ service cloud.firestore {
 
       // The person it is for moves it between To do, In progress, In review,
       // Blocked and Done, whoever set it. Done carries the moment it was done;
-      // anything else carries none.
+      // anything else carries none. An earlier day it was really done on may be
+      // given then, or changed after, until it is closed.
       allow update: if approved()
         && resource.data.assigneeUid == request.auth.uid
         && liveTask(resource.data)
         && workerStatus(resource.data.status)
         && workerStatus(request.resource.data.status)
-        && onlyChanged(['status', 'completedAt', 'updatedAt'])
+        && onlyChanged(['status', 'completedAt', 'doneOn', 'updatedAt'])
         && (request.resource.data.status == 'done'
-              ? request.resource.data.completedAt is int
-              : request.resource.data.get('completedAt', null) == null);
+              ? (request.resource.data.completedAt is int && doneOnOk(request.resource.data))
+              : (request.resource.data.get('completedAt', null) == null && !('doneOn' in request.resource.data)));
 
       // Whoever set it edits it: title, day, priority, notes, who it is for.
       // Not its status, and nothing once it is closed. Reassigning is checked
@@ -1414,13 +1433,14 @@ service cloud.firestore {
       allow update: if mayCloseTask(resource.data.assigneeUid)
         && resource.data.status in ['done', 'closed']
         && request.resource.data.status == 'in_progress'
-        && onlyChanged(['status', 'reopenCount', 'lastReopenNote', 'completedAt',
+        && onlyChanged(['status', 'reopenCount', 'lastReopenNote', 'completedAt', 'doneOn',
                         'closedAt', 'closedByUid', 'closedByName', 'updatedAt'])
         && request.resource.data.reopenCount == resource.data.get('reopenCount', 0) + 1
         && request.resource.data.lastReopenNote is string
         && request.resource.data.lastReopenNote.size() > 0
         && request.resource.data.lastReopenNote.size() <= 500
         && request.resource.data.get('completedAt', null) == null
+        && !('doneOn' in request.resource.data)
         && request.resource.data.get('closedAt', null) == null
         && request.resource.data.get('closedByUid', null) == null;
 

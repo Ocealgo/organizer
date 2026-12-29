@@ -2352,6 +2352,12 @@ export interface Task {
   updatedAt?: number
   /** When it was last marked Done. Kept when it is closed. */
   completedAt?: number | null
+  /**
+   * The day it was really done, YYYY-MM-DD, when whoever marked it Done gave
+   * an earlier day than the one they marked it on. Absent otherwise. Read
+   * through doneDay (src/data/doneDate.ts), never on its own.
+   */
+  doneOn?: string
   /** Closing: when, and by whom (their manager, or an admin). */
   closedAt?: number | null
   closedByUid?: string | null
@@ -2545,9 +2551,11 @@ export interface TaskFile {
 /** Append-only: one line per change to a task. */
 export interface TaskHistory {
   id?: string
-  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'comment_edited' | 'comment_deleted' | 'labels' | 'related' | 'unrelated' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared'
+  action: 'created' | 'status' | 'edited' | 'assigned' | 'commented' | 'comment_edited' | 'comment_deleted' | 'labels' | 'related' | 'unrelated' | 'linked' | 'unlinked' | 'attached' | 'detached' | 'closed' | 'reopened' | 'checklist' | 'time' | 'request' | 'shared' | 'done_date'
   from?: string
   to?: string
+  /** Marked Done for an earlier day: that day. `at` stays when it was entered. */
+  doneOn?: string
   by: string; byName: string
   at: number
 }
