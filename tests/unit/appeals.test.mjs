@@ -8,7 +8,7 @@ import { createRequire } from 'node:module'
 import { answersOf, atTime, buildClaim, correctionOf, decideClaim, needsFinish } from '../../src/attendance/appeals.ts'
 import { dayOf, describe as say, summaryOf } from '../../src/attendance/attendance.ts'
 
-const { upgradable } = createRequire(import.meta.url)('../../functions/attendanceRules.js')
+const { isSunday, upgradable } = createRequire(import.meta.url)('../../functions/attendanceRules.js')
 
 const DAY = '2026-12-21' // a Monday
 const NEXT = '2026-12-22'
@@ -198,6 +198,13 @@ describe('the Decided list', () => {
 })
 
 describe('the sweep', () => {
+  it('rests on Sunday and only on Sunday', () => {
+    // Saturday 26 December 2026 to the Saturday after, across the year's end.
+    const week = ['2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']
+    assert.deepEqual(week.filter(isSunday), ['2026-12-27'])
+    assert.equal(isSunday('2027-01-03'), true)
+  })
+
   it('leaves a half day settled by an approved appeal alone', () => {
     assert.equal(upgradable(marked('half_day', { leaveHalf: 'afternoon', decision: { part: 'morning' } })), false)
     assert.equal(upgradable(marked('half_day', { leaveHalf: 'morning', decision: { part: 'afternoon' } })), false)
