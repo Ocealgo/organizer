@@ -78,7 +78,7 @@ Do not pay from it until one month's list has matched a manual count.
   - An admin's own salary: seen by them, edited only by a super admin. Other admins do not see it.
   - Managers: their team's LOP days, no salaries.
   - Everyone else: their own only.
-- My attendance shows a person their own month: salary, LOP dates, deduction, "After Loss of Pay". Hidden until tapped. "Estimate" until the month is locked, then "Final". Each LOP date opens that day, where an automatic absence can be appealed.
+- My attendance shows a person their own month: salary, LOP dates, deduction, "After Loss of Pay". A card, "My salary for January", says how many days are Loss of Pay; the amounts are hidden until it is tapped. "Estimate" until the month is locked, then "Final". Each LOP date opens that day, where an automatic absence can be appealed.
 - Someone who joined part-way through a month is paid for the days from their joining date, if an admin has entered it.
 - Someone whose account is deactivated leaves the list. Lock their last month before deactivating them.
 - Not included: PF, ESI, professional tax, TDS, payslips.

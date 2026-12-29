@@ -85,8 +85,9 @@ test('an admin sets a salary and locks last month, and the rep sees it as final'
   await rep.getByRole('button', { name: 'Previous month' }).click()
   const mine = rep.getByTestId('my-pay')
   await expect(mine).toBeVisible()
+  await expect(mine).toContainText('1 day Loss of Pay')
   await expect(mine).not.toContainText('₹')
-  await rep.getByRole('button', { name: 'Show', exact: true }).click()
+  await mine.getByRole('button', { name: /My salary for/ }).click()
   await expect(mine).toContainText(net)
   await expect(mine).toContainText('Estimate')
 
