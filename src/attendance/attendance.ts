@@ -53,7 +53,7 @@ export interface Day {
 /** One letter per mark, so a mark never rests on its colour alone. */
 export const MARK_LETTER: Record<Mark, string> = {
   present: 'P', auto_closed: 'P', half: '½', absent: 'A', leave: 'L', requested: 'L?',
-  off: '', holiday: 'H', not_yet: '', future: '', none: '–',
+  off: 'S', holiday: 'H', not_yet: '', future: '', none: '–',
 }
 
 export const MARK_LABEL: Record<Mark, string> = {
@@ -95,13 +95,16 @@ export function dayOf(
 ): Day {
   const session = sessions.find(s => s.uid === uid && s.date === date)
   const all = leaves.filter(l => l.uid === uid && l.date === date)
-  const leave = all.find(standing) ?? all.find(l => l.status === 'pending_approval')
+  const sunday = new Date(date + 'T00:00:00').getDay() === 0
+  // Nobody is absent on a Sunday. The sweep ran on Sundays until 30 December
+  // 2026, and what it marked then is still stored; it counts for nothing.
+  const leave = all.find(l => standing(l) && !(sunday && l.autoMarked))
+    ?? all.find(l => l.status === 'pending_approval')
   const automatic = !!leave?.autoMarked
   const appealPending = leave?.status === 'unmark_requested'
   // Leave that stands speaks for itself; otherwise an absence somebody took
   // off is what the day has to show.
   const correction = (leave ? correctionOf(leave) : all.map(correctionOf).find(Boolean)) ?? undefined
-  const sunday = new Date(date + 'T00:00:00').getDay() === 0
   const holiday = holidayOn.get(date)
   const base = { date, session, leave, holiday, automatic, appealPending, correction, dayOff: sunday || !!holiday }
 

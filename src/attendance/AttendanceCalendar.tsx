@@ -91,7 +91,7 @@ export default function AttendanceCalendar({ days, onAppeal }: Props) {
       <div style={{ fontSize: 11, color: t.text3, lineHeight: 1.7 }}>
         <b style={{ color: t.good }}>P</b> present · <b style={{ color: t.warn }}>P·</b> present, day not ended
         {' · '}<b style={{ color: t.warn }}>½</b> half day · <b style={{ color: t.warn }}>A</b> absent
-        {' · '}<b style={{ color: t.text2 }}>L</b> leave · <b style={{ color: t.off }}>H</b> holiday
+        {' · '}<b style={{ color: t.text2 }}>L</b> leave · <b style={{ color: t.off }}>S</b> Sunday · <b style={{ color: t.off }}>H</b> holiday
         {' · '}<b>–</b> no record · <span style={{ color: t.off }}>red border</span> a day off, <b style={{ color: t.good }}>P</b> inside if worked
       </div>
 
