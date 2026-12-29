@@ -71,7 +71,12 @@ After phase 2, once its LOP list has matched a manual count for a month.
 - **One day's pay = monthly salary ÷ actual days in that month** (decided 30 December 2026). ₹26,000 is ₹838.71 a day in a 31-day month and ₹928.57 in a 28-day February.
 - Deduction = one day's pay × LOP days, rounded to the rupee once, at the end.
 - Month-end list: salary, LOP days, deduction, amount after deduction. An admin checks and locks the month, then downloads it in Excel. Open appeals are shown first.
-- Salaries are stored apart from the user profile, which every approved user can read. Only super admins see or edit them.
+- Salaries are stored apart from the user profile, which every approved user can read. The database rules enforce who sees them:
+  - Admins and super admins: see and edit staff and managers' salaries, check and lock the month, download it.
+  - An admin's own salary: seen by them, edited only by a super admin. Other admins do not see it.
+  - Managers: their team's LOP days, no salaries.
+  - Everyone else: their own only.
+- My attendance shows a person their own month: salary, LOP dates, deduction, "After Loss of Pay". Hidden until tapped. "Estimate" until the month is locked, then "Final". Each LOP date opens that day, where an automatic absence can be appealed.
 - Not included: PF, ESI, professional tax, TDS, payslips.
 
 To decide: Sundays and holidays are never LOP, so someone unpaid for a whole month would still be paid for them. Default: no work and no paid leave in the whole month means no salary for it.
