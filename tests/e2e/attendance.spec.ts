@@ -135,8 +135,7 @@ test('leave cannot be asked for on a holiday', async ({ page, loginAs }) => {
 
   await loginAs('rep')
   await page.getByRole('button', { name: /My attendance/ }).click()
-  await page.getByRole('button', { name: 'Full day', exact: true }).click()
-  await page.locator('input[type=date]').last().fill(ahead)
+  await page.getByLabel('First day').fill(ahead)
   await expect(page.getByText('That day is a holiday — Festival. No leave is needed.')).toBeVisible()
 })
 

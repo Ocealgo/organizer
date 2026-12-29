@@ -30,7 +30,7 @@ export default function DecidedLeave({ leaves }: { leaves: LeaveRecord[] }) {
               <div key={a.key} data-testid={`decided-${a.leave.id}`} style={{ borderTop: `0.5px solid ${t.border}`, padding: '14px 0' }}>
                 <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>{a.leave.name}</div>
                 <div style={{ fontSize: 13, color: t.text3, marginTop: 3 }}>
-                  {day(a.leave.date)} · {a.kind === 'request' ? 'Leave request'
+                  {day(a.leave.date)}{a.to ? ` to ${day(a.to)}` : ''} · {a.length} · {a.kind === 'request' ? 'Leave request'
                     : a.leave.autoMarked ? 'Appeal against an automatic absence' : 'Cancellation request'}
                 </div>
                 {a.claim && (

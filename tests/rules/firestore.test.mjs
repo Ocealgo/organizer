@@ -634,6 +634,75 @@ describe('leave', () => {
       { status: 'unmark_requested', unmarkRequestedAt: 9 }))
   })
 
+  // A request is written as one batch, a day each. 31 days is the longest one.
+  const month = (over) => Array.from({ length: 31 }, (_, i) =>
+    leave(U.rep, { date: `2027-03-${String(i + 1).padStart(2, '0')}`, category: 'EL', requestId: 'r1', note: 'Home', ...over }))
+  const each = (user, data, fn) => {
+    const db = asUser(user), batch = writeBatch(db)
+    data.forEach((d, i) => fn(batch, doc(db, 'leave_records', `r1_${i}`), d))
+    return batch.commit()
+  }
+
+  it('a month-long request CAN be sent, approved by a manager, and cancelled before it starts', async () => {
+    await assertSucceeds(each(U.rep, month(), (b, ref, d) => b.set(ref, d)))
+    await assertSucceeds(each(U.mgrPlus, month(), (b, ref) => b.update(ref, { status: 'active', lopDays: 1 })))
+    // Dated from tomorrow, so it is still ahead whenever this runs.
+    const ahead = (i) => new Date(Date.now() + (i + 1) * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    await seed(async (db) => {
+      for (const [i, d] of month({ status: 'active' }).entries())
+        await setDoc(doc(db, 'leave_records', `r1_${i}`), { ...d, date: ahead(i) })
+    })
+    await assertSucceeds(each(U.rep, month(), (b, ref) => b.update(ref, { status: 'removed', auditLog: [] })))
+  })
+
+  it('a rep CANNOT say what a request costs, answer it, or call it automatic', async () => {
+    const mine = doc(asUser(U.rep), 'leave_records', 'lv_new')
+    for (const extra of [{ lopDays: 0 }, { autoMarked: true }, { decision: { part: 'whole' } }, { rejectReason: 'x' },
+      { category: 'XL' }, { leaveHalf: 'morning' }, { markedBy: U.admin }, { date: 'soon' }])
+      await assertFails(setDoc(mine, leave(U.rep, extra)))
+    await assertSucceeds(setDoc(mine, leave(U.rep, { leaveType: 'half_day', leaveHalf: 'afternoon', category: 'SL' })))
+  })
+
+  it('a rep CAN withdraw their own waiting request, and nothing else', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'leave_records', 'mine'), leave(U.rep))
+      await setDoc(doc(db, 'leave_records', 'theirs'), leave(U.rep2))
+      await setDoc(doc(db, 'leave_records', 'approved'), leave(U.rep, { status: 'active' }))
+    })
+    await assertSucceeds(deleteDoc(doc(asUser(U.rep), 'leave_records', 'mine')))
+    await assertFails(deleteDoc(doc(asUser(U.rep), 'leave_records', 'theirs')))
+    await assertFails(deleteDoc(doc(asUser(U.rep), 'leave_records', 'approved')))
+  })
+
+  it('a rep CAN cancel approved leave before its day, and only that', async () => {
+    const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    const put = (over) => seed((db) => setDoc(doc(db, 'leave_records', 'lv1'), leave(U.rep, { status: 'active', ...over })))
+    const cancel = (over = {}, by = U.rep) => updateDoc(doc(asUser(by), 'leave_records', 'lv1'), { status: 'removed', auditLog: [], ...over })
+    await put({ date: day(1), lopDays: 1 })
+    await assertFails(cancel({}, U.rep2))
+    await assertFails(cancel({ lopDays: 0 }))
+    await assertFails(updateDoc(doc(asUser(U.rep), 'leave_records', 'lv1'), { lopDays: 0 }))
+    await assertSucceeds(cancel())
+    await put({ date: day(0) })
+    await assertFails(cancel())
+    await put({ date: day(-1) })
+    await assertFails(cancel())
+    await put({ date: day(1), autoMarked: true })
+    await assertFails(cancel())
+  })
+
+  it('a rep CAN ask to cancel a half day whose half they chose', async () => {
+    await seed((db) => setDoc(doc(db, 'leave_records', 'lv1'),
+      leave(U.rep, { status: 'active', leaveType: 'half_day', leaveHalf: 'afternoon' })))
+    await assertSucceeds(updateDoc(doc(asUser(U.rep), 'leave_records', 'lv1'), { status: 'unmark_requested', unmarkRequestedAt: 9 }))
+  })
+
+  it('only an admin CAN set the day somebody joined', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', U.rep), { joinedOn: '2027-02-01' }))
+    await assertFails(updateDoc(doc(asUser(U.rep), 'users', U.rep), { joinedOn: '2020-01-01' }))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'users', U.rep), { joinedOn: '2020-01-01' }))
+  })
+
   it('an admin CAN approve a leave request', async () => {
     await seed((db) => setDoc(doc(db, 'leave_records', 'lv1'), leave(U.rep)))
     await assertSucceeds(updateDoc(doc(asUser(U.admin), 'leave_records', 'lv1'), { status: 'active' }))

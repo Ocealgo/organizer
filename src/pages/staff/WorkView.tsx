@@ -10,6 +10,7 @@ import type { LeaveRecord, Task } from '../../types'
 const shortDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
 import { PageHeader, RowGroup, ListRow, Section, GhostButton } from '../../components/ui'
 import LeaveHistory from '../sales/LeaveHistory'
+import { groupLeaves } from '../../attendance/leaveBalance'
 import TasksTab from '../tasks/TasksTab'
 import { useTaskLabels, labelsOf } from '../../data/taskLabels'
 import { LabelChips } from '../../components/TaskLabels'
@@ -109,7 +110,7 @@ export default function WorkView({ primary }: {
     )
   }
 
-  const pendingLeave = leaves.filter(l => l.status === 'pending_approval').length
+  const pendingLeave = groupLeaves(leaves.filter(l => l.status === 'pending_approval')).length
   // Job title, not role: roles are an admin's concern (see accountTag).
   const who = [
     appUser.designation,

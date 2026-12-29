@@ -2,6 +2,7 @@ import type { DutySession, Holiday, LeaveRecord } from '../types'
 // With the extension, because the unit tests load this straight into Node.
 import { claimText, clockOf, correctionOf } from './appeals.ts'
 import type { Correction } from './appeals.ts'
+import { leaveLabel } from './leaveBalance.ts'
 
 /**
  * A rep's attendance, a day at a time — read the same way by the rep's own
@@ -147,6 +148,10 @@ function correctionText(d: Day): string {
   return `${hours} · approved by ${c.byName}`
 }
 
+/** " · Earned leave", on leave somebody asked for. */
+const forWhat = (d: Day) => (d.leave && leaveLabel(d.leave) ? ` · ${leaveLabel(d.leave)}` : '')
+const whichHalf = (d: Day) => (d.leave?.leaveHalf ? ` (${d.leave.leaveHalf})` : '')
+
 /** Half a day, after an appeal: which half was worked and which is leave. */
 const halfText = (d: Day) => d.leave?.leaveHalf === 'afternoon'
   ? 'Half day — morning worked, afternoon is leave' : 'Half day — afternoon worked, morning is leave'
@@ -171,11 +176,11 @@ export function statusOf(d: Day): { text: string; tone: 'good' | 'warn' | 'off' 
     case 'half':
       if (d.correction && d.leave?.leaveHalf) return { text: `${halfText(d)} · ${correctionText(d)}`, tone: 'warn' }
       return { text: d.appealPending ? 'Half day — appeal waiting'
-        : (d.automatic ? 'Half day — no punch-in in the morning' : 'Half day leave')
+        : (d.automatic ? 'Half day — no punch-in in the morning' : `Half day leave${whichHalf(d)}`)
           + (s ? ` · worked from ${hhmm(s.startAt)}` : ''), tone: 'warn' }
     case 'absent':
       return { text: d.appealPending ? 'Absent — appeal waiting' : 'Absent — no punch-in', tone: 'warn' }
-    case 'leave': return { text: `On leave — full day${d.leave?.reason ? ` · ${d.leave.reason}` : ''}`, tone: 'muted' }
+    case 'leave': return { text: `On leave — full day${forWhat(d)}`, tone: 'muted' }
     case 'requested': return { text: 'Leave requested — not approved yet', tone: 'warn' }
     case 'holiday': return { text: off, tone: 'off' }
     case 'off': return { text: 'Sunday', tone: 'off' }
@@ -319,13 +324,13 @@ function describeWorked(d: Day): string {
     case 'half':
       if (d.correction && d.leave?.leaveHalf) return `${halfText(d)} · ${correctionText(d)}`
       return (d.automatic ? 'Half day, marked automatically — no punch-in by the morning cutoff'
-        : 'Half day of leave, approved')
+        : `Half day of leave${whichHalf(d)}, approved${forWhat(d)}`)
         + (s ? ` · worked from ${hhmm(s.startAt)}` : '')
         + (d.appealPending ? ' · appeal with your manager' : '')
     case 'absent':
       return 'Absent, marked automatically — no punch-in by the afternoon cutoff'
         + (d.appealPending ? ' · appeal with your manager' : '')
-    case 'leave': return `Leave, approved${d.leave?.reason ? ` · ${d.leave.reason}` : ''}`
+    case 'leave': return `Leave, approved${forWhat(d)}`
     case 'requested': return 'Leave requested, waiting for approval'
     case 'holiday':
       return `Holiday — ${d.holiday ?? ''}`.replace(/ — $/, '')

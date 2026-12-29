@@ -1,8 +1,7 @@
 import { test, expect, clickStable } from './fixtures/app'
 import {
   noWeeksFiled, noLeaveRecorded, claimedExpense, todayLocal, pendingLeave, reportsTo, designation,
-  alertAbout,
-} from './fixtures/seed'
+  alertAbout, storedField } from './fixtures/seed'
 
 /**
  * Reporting lines. Every other spec runs on a world with no managers set,
@@ -37,6 +36,10 @@ test.describe('setting the line', () => {
     await card.getByTestId('job-title').getByText('None', { exact: true }).click()
     await card.getByTestId('job-title').getByText('Digital Marketing Executive', { exact: true }).click()
     await expect(card).toContainText('Digital Marketing Executive · Reports to Manoj Manager')
+
+    // The day they joined, which is where their leave is credited from.
+    await card.getByLabel('Joined on').fill('2027-02-15')
+    await expect.poll(() => storedField('users/e2e_staff', 'joinedOn')).toBe('2027-02-15')
 
     // The manager's own card says somebody reports to them, and that they
     // report to the admins: fixed, with no picker to choose from.

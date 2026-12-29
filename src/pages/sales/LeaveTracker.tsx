@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
-import { collection, updateDoc, doc, addDoc, deleteDoc, query, orderBy, where, getDocs, writeBatch } from 'firebase/firestore'
+import { collection, doc, addDoc, deleteDoc, query, orderBy, where, getDocs, writeBatch } from 'firebase/firestore'
 import { onSnapshot } from '../../data/live'
 import { db } from '../../firebase'
-import { LeaveRecord, AppUser, Holiday } from '../../types'
+import { LeaveRecord, LeaveCategory, AppUser, Holiday } from '../../types'
 import { useTheme } from '../../context/ThemeContext'
 import { useAuth } from '../../context/AuthContext'
 import { useConfirm } from '../../hooks/useConfirm'
@@ -14,6 +14,10 @@ import AttendanceRegister from '../../attendance/AttendanceRegister'
 import { datesOfMonth, fmtDays, leaveDaysOf } from '../../attendance/attendance'
 import AppealDecision from './AppealDecision'
 import DecidedLeave from './DecidedLeave'
+import LeaveRequestCard from './LeaveRequestCard'
+import { changeCategory } from '../../data/leave'
+import { CATEGORY_LABEL, POLICY_START, categoryOf, daysWord, groupLeaves, leaveLabel } from '../../attendance/leaveBalance'
+import type { LeaveGroup } from '../../attendance/leaveBalance'
 import { useMidday } from '../../data/appeals'
 import { FilterBox, ScrollList } from '../../components/FilterBox'
 import {
@@ -38,6 +42,9 @@ const STATUS_LABEL: Record<string, string> = {
 /** Audit entries are stored as machine tokens; nobody should have to read those. */
 const ACTION_LABEL: Record<string, string> = {
   leave_marked: 'Leave requested',
+  leave_requested: 'Leave requested',
+  leave_cancelled: 'Leave cancelled',
+  type_changed: 'Leave type changed',
   leave_approved: 'Leave approved',
   leave_rejected: 'Leave rejected',
   unmark_requested: 'Unmark requested',
@@ -134,105 +141,17 @@ export default function LeaveTracker({ onBack }: Props) {
   const ownLeave = leaveRecords.filter(l => tracked.has(l.uid))
   const shown = ownLeave.filter(l => !voidOnDayOff(l))
 
-  const pendingApproval = shown.filter(l => l.status === 'pending_approval')
-  const pendingUnmark = shown.filter(l => l.status === 'unmark_requested')
+  // A request is answered whole, however many days it is.
+  const pendingApproval = groupLeaves(shown.filter(l => l.status === 'pending_approval'))
+  const pendingUnmark = groupLeaves(shown.filter(l => l.status === 'unmark_requested'))
 
-  const handleApproveLeave = async (leave: LeaveRecord) => {
-    const confirmed = await showConfirm(
-      'Approve this leave?',
-      `${leave.name} · ${leave.leaveType === 'half_day' ? 'Half day' : 'Full day'} · ${longDate(leave.date)}${leave.reason ? `\n\n${leave.reason}` : ''}`,
-      'Approve',
-    )
-    if (!confirmed) return
-    await updateDoc(doc(db, 'leave_records', leave.id!), {
-      status: 'active',
-      auditLog: [...(leave.auditLog || []), {
-        action: 'leave_approved', by: appUser?.uid ?? '', byName: appUser?.name ?? 'Somebody', at: Date.now()
-      }],
-    })
-    await addDoc(collection(db, 'alerts'), {
-      type: 'leave_approved',
-      message: `Your ${leave.leaveType === 'full_day' ? 'full day' : 'half day'} leave on ${leave.date} was approved.`,
-      relatedId: leave.id!, read: false, createdAt: Date.now(),
-      toUid: leave.uid,
-    })
-  }
-
-  const handleRejectLeave = async (leave: LeaveRecord) => {
-    const confirmed = await showConfirm(
-      'Reject this leave?',
-      `${leave.name} · ${longDate(leave.date)}`,
-      'Reject',
-    )
-    if (!confirmed) return
-    await updateDoc(doc(db, 'leave_records', leave.id!), {
-      status: 'rejected',
-      auditLog: [...(leave.auditLog || []), {
-        action: 'leave_rejected', by: appUser?.uid ?? '', byName: appUser?.name ?? 'Somebody', at: Date.now()
-      }],
-    })
-    await tellOfficer(leave,
-      `Your ${dayWord(leave)} leave on ${leave.date} was not approved by ${who()}.`)
-  }
-
-  const who = () => appUser?.name ?? 'A manager'
-  const dayWord = (l: LeaveRecord) => (l.leaveType === 'full_day' ? 'full day' : 'half day')
-
-  /**
-   * Tell the officer what was decided.
-   *
-   * Only approval used to say anything. A rejection, and both answers to a
-   * cancellation request, were silent — so somebody who appealed an absence
-   * the app had marked against them waited for a reply that was never coming,
-   * and found out by noticing the record had or had not moved. The whole point
-   * of letting them argue is that somebody answers.
-   */
-  const tellOfficer = async (leave: LeaveRecord, message: string) => {
-    await addDoc(collection(db, 'alerts'), {
-      type: 'leave_approved',
-      message,
-      relatedId: leave.id!,
-      toUid: leave.uid,
-      url: '/?go=leaves',
-      read: false,
-      createdAt: Date.now(),
-    })
-  }
-
-  const handleApproveUnmark = async (leave: LeaveRecord) => {
-    const confirmed = await showConfirm(
-      'Remove this leave?',
-      `${leave.name} asked to unmark their leave on ${longDate(leave.date)}. Approving removes the record.`,
-      'Remove it',
-    )
-    if (!confirmed) return
-    await updateDoc(doc(db, 'leave_records', leave.id!), {
-      status: 'removed',
-      auditLog: [...(leave.auditLog || []), {
-        action: 'unmark_approved', by: appUser?.uid ?? '', byName: appUser?.name ?? 'Somebody', at: Date.now()
-      }],
-    })
-    await tellOfficer(leave,
-      `${who()} removed the ${dayWord(leave)} leave on ${leave.date}. `
-      + (leave.autoMarked ? 'The day is yours again.' : 'Nothing is recorded against that day.'))
-  }
-
-  const handleRejectUnmark = async (leave: LeaveRecord) => {
-    const confirmed = await showConfirm(
-      'Keep this leave?',
-      `The leave for ${leave.name} on ${longDate(leave.date)} stays approved.`,
-      'Keep it',
-    )
-    if (!confirmed) return
-    await updateDoc(doc(db, 'leave_records', leave.id!), {
-      status: 'active',
-      auditLog: [...(leave.auditLog || []), {
-        action: 'unmark_rejected', by: appUser?.uid ?? '', byName: appUser?.name ?? 'Somebody', at: Date.now()
-      }],
-    })
-    await tellOfficer(leave,
-      `${who()} kept the ${dayWord(leave)} leave on ${leave.date}. `
-      + 'Speak to them if you think that is wrong.')
+  /** Leave from before types, or asked for as the wrong one: count the day the other way. */
+  const handleChangeType = async (leave: LeaveRecord, to: LeaveCategory) => {
+    if (!await showConfirm(`Count this as ${CATEGORY_LABEL[to].toLowerCase()}?`,
+      `${leave.name} · ${longDate(leave.date)}\n\nWhat it costs is worked out again from that balance.`, 'Change it')) return
+    try {
+      await changeCategory(appUser!, leave, to, salesUsers.find(u => u.uid === leave.uid), new Set(holidayMap.keys()))
+    } catch { await showAlert('Could not change it', 'Check your connection and try again.') }
   }
 
   const handleAddHoliday = async () => {
@@ -304,10 +223,10 @@ export default function LeaveTracker({ onBack }: Props) {
     const d = new Date(y, m - 1 + n, 1)
     setLeaveMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
   }
-  const dayPending = [...pendingApproval, ...pendingUnmark].filter(l => l.date === leaveDay)
+  const dayPending = [...pendingApproval, ...pendingUnmark].filter(g => g.leaves.some(l => l.date === leaveDay))
   const dayWords = leaveDay === today ? 'today' : `on ${longDate(leaveDay)}`
   const totalPending = pendingApproval.length + pendingUnmark.length
-  const waitingFor = (uid: string) => pendingApproval.some(l => l.uid === uid) || pendingUnmark.some(l => l.uid === uid)
+  const waitingFor = (uid: string) => [...pendingApproval, ...pendingUnmark].some(g => g.first.uid === uid)
 
   /**
    * The leave report: for each person in the period picked, the working days
@@ -334,56 +253,18 @@ export default function LeaveTracker({ onBack }: Props) {
   const reportTotal = reportOf(new Set(reportPeople.map(u => u.uid)))
   const periodWords = when === 'day' ? longDate(leaveDay) : when === 'month' ? monthName : 'all time'
 
-  // A pending request, with the two decisions available on it.
-  const RequestRow = ({ leave, onYes, onNo, yes, no }: {
-    leave: LeaveRecord; onYes: () => void; onNo: () => void; yes: string; no: string
-  }) => (
-    <div style={{ borderTop: `0.5px solid ${t.border}`, padding: '16px 0' }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 500, color: t.text }}>{leave.name}</div>
-          <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
-            {longDate(leave.date)} · {leave.leaveType === 'half_day' ? 'Half day' : 'Full day'}
-            {leave.reason ? ` · ${leave.reason}` : ''}
-          </div>
-          {leave.autoMarked && (
-            // The difference that decides this: a leave somebody asked for is
-            // a request, and one the app wrote is a guess about a person who
-            // was not there to argue with it.
-            <div style={{ fontSize: 12, color: t.warn, marginTop: 4, lineHeight: 1.5 }}>
-              Marked automatically — no punch-in was received that day.
-            </div>
-          )}
-          {leave.unmarkReason && (
-            <div style={{ fontSize: 13, color: t.text2, marginTop: 6, lineHeight: 1.55 }}>
-              {leave.name.split(' ')[0]} says: {leave.unmarkReason}
-            </div>
-          )}
-        </div>
-        <div style={{ display: 'flex', gap: 14, flexShrink: 0 }}>
-          <button className="oc-action" onClick={onYes}
-            style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, fontWeight: 400, color: t.text, cursor: 'pointer' }}>
-            {yes}
-          </button>
-          <button className="oc-action" onClick={onNo}
-            style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, fontWeight: 400, color: t.text3, cursor: 'pointer' }}>
-            {no}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-
   /**
-   * A waiting appeal or cancellation. One with the hours claimed is decided on
-   * those hours; leave the person asked for, and appeals sent before claims
-   * existed, keep the plain Remove or Keep.
+   * A waiting request, cancellation or appeal. An appeal with the hours claimed
+   * is decided on those hours; everything else, whole.
    */
-  const unmarkRow = (leave: LeaveRecord) => leave.claim && leave.autoMarked
-    ? <AppealDecision key={leave.id} leave={leave} person={salesUsers.find(u => u.uid === leave.uid)}
-        midday={midday} confirm={showConfirm} alert={showAlert} />
-    : <RequestRow key={leave.id} leave={leave} yes="Remove" no="Keep"
-        onYes={() => handleApproveUnmark(leave)} onNo={() => handleRejectUnmark(leave)} />
+  const waitingRow = (g: LeaveGroup) => {
+    const person = salesUsers.find(u => u.uid === g.first.uid)
+    return g.first.claim && g.first.autoMarked
+      ? <AppealDecision key={g.key} leave={g.first} person={person}
+          midday={midday} confirm={showConfirm} alert={showAlert} />
+      : <LeaveRequestCard key={g.key} group={g} person={person} leaves={ownLeave}
+          holidays={new Set(holidayMap.keys())} confirm={showConfirm} alert={showAlert} />
+  }
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 40 }}>
@@ -472,10 +353,7 @@ export default function LeaveTracker({ onBack }: Props) {
               <Section label={`Leave requests · ${pendingApproval.length}`}>
                 <ScrollList count={pendingApproval.length} label="requests">
                 <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-                  {pendingApproval.map(leave => (
-                    <RequestRow key={leave.id} leave={leave} yes="Approve" no="Reject"
-                      onYes={() => handleApproveLeave(leave)} onNo={() => handleRejectLeave(leave)} />
-                  ))}
+                  {pendingApproval.map(waitingRow)}
                 </div>
                 </ScrollList>
               </Section>
@@ -485,7 +363,7 @@ export default function LeaveTracker({ onBack }: Props) {
               <Section label={`Unmark requests · ${pendingUnmark.length}`}>
                 <ScrollList count={pendingUnmark.length} label="requests">
                 <div style={{ borderBottom: `0.5px solid ${t.border}` }}>
-                  {pendingUnmark.map(unmarkRow)}
+                  {pendingUnmark.map(waitingRow)}
                 </div>
                 </ScrollList>
               </Section>
@@ -554,10 +432,7 @@ export default function LeaveTracker({ onBack }: Props) {
                   </div>
                 ) : (
                   <div data-testid="day-pending" style={{ borderBottom: `0.5px solid ${t.border}` }}>
-                    {dayPending.map(leave => leave.status === 'pending_approval'
-                      ? <RequestRow key={leave.id} leave={leave} yes="Approve" no="Reject"
-                          onYes={() => handleApproveLeave(leave)} onNo={() => handleRejectLeave(leave)} />
-                      : unmarkRow(leave))}
+                    {dayPending.map(waitingRow)}
                   </div>
                 )}
               </Section>
@@ -711,14 +586,26 @@ export default function LeaveTracker({ onBack }: Props) {
                           <div style={{ fontSize: 13, fontWeight: 400, color: t.text3, marginTop: 3 }}>
                             {longDate(leave.date)} · {leave.leaveType === 'half_day' ? 'Half day' : 'Full day'}
                             {leave.leaveHalf ? ` (${leave.leaveHalf})` : ''}
-                            {leave.reason ? ` · ${leave.reason}` : ''}
+                            {leaveLabel(leave) ? ` · ${leaveLabel(leave)}` : ''}
                           </div>
+                          {!!leave.lopDays && leave.status !== 'pending_approval' && (
+                            <div style={{ fontSize: 13, color: t.warn, marginTop: 3 }}>{daysWord(leave.lopDays)} Loss of Pay</div>
+                          )}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexShrink: 0 }}>
                           <span style={{ fontSize: 14, fontWeight: 400, whiteSpace: 'nowrap',
                                          color: leave.status === 'active' ? t.text2 : t.warn }}>
                             {STATUS_LABEL[leave.status] ?? leave.status}
                           </span>
+                          {leave.status === 'active' && categoryOf(leave) && leave.date.slice(0, 7) >= POLICY_START && (() => {
+                            const to: LeaveCategory = categoryOf(leave) === 'EL' ? 'SL' : 'EL'
+                            return (
+                              <button className="oc-action" onClick={() => handleChangeType(leave, to)}
+                                style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, fontWeight: 400, color: t.text3, cursor: 'pointer' }}>
+                                Count as {to === 'SL' ? 'sick' : 'earned'}
+                              </button>
+                            )
+                          })()}
                           {leave.auditLog && leave.auditLog.length > 0 && (
                             <button className="oc-action"
                               onClick={() => setExpandedAudit(expandedAudit === leave.id ? null : leave.id!)}

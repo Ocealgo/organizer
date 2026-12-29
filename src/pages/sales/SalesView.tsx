@@ -14,6 +14,7 @@ import AllocationManager from '../distributors/AllocationManager'
 import VisitLogger from './VisitLogger'
 import ActivityScreen from './ActivityScreen'
 import LeaveHistory from './LeaveHistory'
+import { groupLeaves, leaveLabel } from '../../attendance/leaveBalance'
 import EodExpenses from '../../components/EodExpenses'
 import {
   Party, DailyVisitLog, LeaveRecord, Holiday, SalesTarget,
@@ -622,7 +623,7 @@ export default function SalesView({ name }: Props) {
     .filter(Boolean) as Party[]
   const beatDone = beatShops.filter(p => visitedTodayIds.has(p.id!)).length
   const beatLeft = beatShops.filter(p => !visitedTodayIds.has(p.id!))
-  const pendingLeavesCount = allLeaveRecords.filter(l => l.status === 'pending_approval').length
+  const pendingLeavesCount = groupLeaves(allLeaveRecords.filter(l => l.status === 'pending_approval')).length
   // Both flows count. The outlet screen is what an officer uses now and it
   // writes `outlet_visits`; `visit_logs` is the older screen, still reachable
   // from the expense sheet. Reading only the second showed a rep who had been
@@ -831,14 +832,15 @@ export default function SalesView({ name }: Props) {
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>
                   {todayLeave.leaveType === 'half_day' ? 'Half day leave' : 'Full day leave'}
-                  {todayLeave.reason ? ` · ${todayLeave.reason}` : ''}
+                  {todayLeave.leaveHalf && !todayLeave.autoMarked ? ` (${todayLeave.leaveHalf})` : ''}
+                  {leaveLabel(todayLeave) ? ` · ${leaveLabel(todayLeave)}` : ''}
                 </div>
                 <div style={{ fontSize: 13, color: t.text3, marginTop: 3 }}>
                   {todayLeave.status === 'pending_approval'
-                    ? 'Waiting for an admin to approve it.'
+                    ? 'Waiting for your manager to approve it.'
                     : todayLeave.status === 'unmark_requested'
                       ? 'You asked to unmark this. Waiting for approval.'
-                      : todayLeave.leaveHalf
+                      : todayLeave.autoMarked && todayLeave.leaveHalf
                         ? `${todayLeave.decision?.byName ?? 'Your manager'} approved the ${todayLeave.leaveHalf === 'afternoon' ? 'morning' : 'afternoon'}. The ${todayLeave.leaveHalf} is still leave.`
                       : todayLeave.autoMarked
                         // Nobody approved it: the app concluded it.
@@ -846,7 +848,7 @@ export default function SalesView({ name }: Props) {
                         : `Approved at ${clockTime(todayLeave.markedAt)}.`}
                 </div>
               </div>
-              {todayLeave.status === 'active' && !todayLeave.leaveHalf && (
+              {todayLeave.status === 'active' && !(todayLeave.autoMarked && todayLeave.leaveHalf) && (
                 <GhostButton onClick={goToLeaveAppeal} style={{ flexShrink: 0 }}>
                   {todayLeave.autoMarked ? 'This is wrong' : 'Unmark'}
                 </GhostButton>

@@ -45,6 +45,8 @@ export interface AppUser {
   managerId?: string; managerName?: string
   /** Job title from the admin-managed `designations` list, name copied on. */
   designationId?: string; designation?: string
+  /** The day they joined, YYYY-MM-DD, set by an admin. Leave is credited from that month. */
+  joinedOn?: string
 }
 
 /** A job title an admin defines, e.g. "Digital Marketing Executive". */
@@ -860,8 +862,11 @@ export type LeaveStatus = 'pending_approval' | 'active' | 'unmark_requested' | '
 export const LEAVE_REASONS = ['Sick', 'Personal', 'Family', 'Other'] as const
 export type LeaveReason = typeof LEAVE_REASONS[number]
 
+/** The two leave balances. Earned leave also covers casual leave. */
+export type LeaveCategory = 'EL' | 'SL'
+
 export interface LeaveAuditEntry {
-  action: 'leave_requested' | 'leave_approved' | 'leave_rejected' | 'admin_marked' | 'marked' | 'unmark_requested' | 'unmark_approved' | 'unmark_rejected' | 'holiday_declared'
+  action: 'leave_cancelled' | 'type_changed' | 'leave_requested' | 'leave_approved' | 'leave_rejected' | 'admin_marked' | 'marked' | 'unmark_requested' | 'unmark_approved' | 'unmark_rejected' | 'holiday_declared'
   by: string
   byName: string
   at: number
@@ -896,7 +901,18 @@ export interface LeaveRecord {
   role: UserRole
   date: string
   leaveType: LeaveType
+  /** Before leave had types (Dec 2026). Read through categoryOf / leaveLabel. */
   reason?: LeaveReason
+  /** Which balance it comes from. Absent on automatic absences and older leave. */
+  category?: LeaveCategory
+  /** Shared by the days of one request: each day is a record of its own. */
+  requestId?: string
+  /**
+   * How much of this day is Loss of Pay: 0, 0.5 or 1. Fixed at approval, so
+   * leave approved later never changes what an earlier day costs.
+   */
+  lopDays?: number
+  rejectReason?: string
   note?: string
   markedAt: number
   markedBy: string
@@ -926,8 +942,9 @@ export interface LeaveRecord {
   claim?: LeaveClaim
   decision?: LeaveDecision
   /**
-   * Which half is still leave after an appeal was approved for the other one.
-   * Absent on every other half day, where it is the morning.
+   * Which half is leave. On an automatic absence: the half left after an
+   * appeal was approved for the other one. On leave somebody asked for: the
+   * half they chose. Absent on every other half day, where it is the morning.
    */
   leaveHalf?: LeaveHalf
   auditLog?: LeaveAuditEntry[]

@@ -10,6 +10,7 @@ import { isFinished } from '../../data/tasks'
 import { usePendingPlans, monthTitle } from '../../data/plans'
 import { unfiledPastWeeks } from '../../data/expenses'
 import { localDateStr } from '../../utils/date'
+import { groupLeaves } from '../../attendance/leaveBalance'
 import type { AppUser, ExpenseReport, LeaveRecord, Task } from '../../types'
 
 
@@ -70,8 +71,8 @@ export default function MyTeam({ todayDuty, outletVisits, leaveRecords, tasksTod
       : 'Not started'
 
     const mine = reports.filter(r => r.userId === u.uid)
-    const leaveWaiting = leaveRecords.filter(l => l.uid === u.uid
-      && (l.status === 'pending_approval' || l.status === 'unmark_requested')).length
+    const leaveWaiting = groupLeaves(leaveRecords.filter(l => l.uid === u.uid
+      && (l.status === 'pending_approval' || l.status === 'unmark_requested'))).length
     const toVerify = mine.filter(r => r.status === 'submitted' && !r.verifiedAt).length
     const unfiled = unfiledPastWeeks(mine).length
 
