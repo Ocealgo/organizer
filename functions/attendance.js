@@ -27,7 +27,7 @@
 const { onSchedule } = require('firebase-functions/v2/scheduler')
 const { getFirestore } = require('firebase-admin/firestore')
 
-const { upgradable } = require('./attendanceRules')
+const { isSunday, upgradable } = require('./attendanceRules')
 
 const REGION = 'asia-south1'
 const TZ = 'Asia/Kolkata'
@@ -87,11 +87,6 @@ function istTime() {
   return new Date().toLocaleTimeString('en-GB', {
     timeZone: TZ, hour12: false, hour: '2-digit', minute: '2-digit',
   })
-}
-
-/** Sunday in IST. */
-function isSunday(date) {
-  return new Date(date + 'T00:00:00+05:30').getUTCDay() === 0
 }
 
 /** "10:00" minus 10 → "09:50". Clamped at midnight; a cutoff that early is nonsense anyway. */

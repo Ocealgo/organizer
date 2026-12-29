@@ -1,6 +1,6 @@
 /**
- * What the missed-start sweep may still do to a leave record. On its own, with
- * no Firebase in it, so it can be tested as a plain function.
+ * What the missed-start sweep decides from plain values. On its own, with no
+ * Firebase in it, so it can be tested as plain functions.
  */
 
 /**
@@ -20,4 +20,14 @@ function upgradable(leave) {
     && !settled
 }
 
-module.exports = { upgradable }
+/**
+ * Whether a calendar date (YYYY-MM-DD) is a Sunday, from the date alone.
+ *
+ * Read off midnight in IST with getUTCDay it was a day out, because that moment
+ * is still the day before in UTC: Sundays were swept and Mondays skipped.
+ */
+function isSunday(date) {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() === 0
+}
+
+module.exports = { isSunday, upgradable }
