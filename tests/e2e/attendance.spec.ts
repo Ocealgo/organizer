@@ -312,7 +312,7 @@ test.describe('the leave report', () => {
     await expect(ravi.locator('td').nth(2)).toHaveText('1½')
     await expect(ravi.locator('td').nth(3)).toHaveText('1')
     await expect(ravi.locator('td').nth(4)).toHaveText('1')
-    await expect(box.getByTestId('leave-report-e2e_rep2').locator('td').nth(5)).toHaveText('1')
+    await expect(box.getByTestId('leave-report-e2e_rep2').locator('td').last()).toHaveText('1')
     await expect(box.getByTestId('leave-report-total')).toBeVisible()
 
     // One person: their row only. Hidden: no report at all.

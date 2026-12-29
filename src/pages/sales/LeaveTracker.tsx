@@ -15,7 +15,11 @@ import { datesOfMonth, fmtDays, leaveDaysOf } from '../../attendance/attendance'
 import AppealDecision from './AppealDecision'
 import DecidedLeave from './DecidedLeave'
 import LeaveRequestCard from './LeaveRequestCard'
-import { changeCategory } from '../../data/leave'
+import BalanceList from './BalanceList'
+import PayList from './PayList'
+import { canCount, changeCategory, countAbsence } from '../../data/leave'
+import { useDutyMonth, useSweepCovers } from '../../data/pay'
+import { payOf } from '../../attendance/pay'
 import { CATEGORY_LABEL, POLICY_START, categoryOf, daysWord, groupLeaves, leaveLabel } from '../../attendance/leaveBalance'
 import type { LeaveGroup } from '../../attendance/leaveBalance'
 import { useMidday } from '../../data/appeals'
@@ -27,7 +31,7 @@ import {
 
 interface Props { onBack: () => void }
 
-type LeaveTab = 'register' | 'leave' | 'decided' | 'holidays'
+type LeaveTab = 'register' | 'leave' | 'balances' | 'pay' | 'decided' | 'holidays'
 type LeaveWhen = 'day' | 'month' | 'all'
 
 const todayStr = () => localDateStr()
@@ -45,6 +49,8 @@ const ACTION_LABEL: Record<string, string> = {
   leave_requested: 'Leave requested',
   leave_cancelled: 'Leave cancelled',
   type_changed: 'Leave type changed',
+  counted_as_leave: 'Absence counted as leave',
+  admin_marked: 'Marked absent',
   leave_approved: 'Leave approved',
   leave_rejected: 'Leave rejected',
   unmark_requested: 'Unmark requested',
@@ -154,6 +160,15 @@ export default function LeaveTracker({ onBack }: Props) {
     } catch { await showAlert('Could not change it', 'Check your connection and try again.') }
   }
 
+  /** An absence the app marked, for somebody who was ill and could not ask. */
+  const handleCount = async (leave: LeaveRecord, to: LeaveCategory) => {
+    if (!await showConfirm(`Count this absence as ${CATEGORY_LABEL[to].toLowerCase()}?`,
+      `${leave.name} · ${longDate(leave.date)}\n\nIt comes from that balance. Anything beyond it stays Loss of Pay.`, 'Count it')) return
+    try {
+      await countAbsence(appUser!, leave, to, salesUsers.find(u => u.uid === leave.uid), new Set(holidayMap.keys()))
+    } catch { await showAlert('Could not change it', 'Check your connection and try again.') }
+  }
+
   const handleAddHoliday = async () => {
     if (!newHolidayName.trim()) { await showAlert('Name needed', 'Enter a name for the holiday.'); return }
     if (!newHolidayDate) { await showAlert('Date needed', 'Pick the date of the holiday.'); return }
@@ -234,6 +249,12 @@ export default function LeaveTracker({ onBack }: Props) {
    * against how much the app marked when nobody punched in. Leave still
    * waiting on a decision is not taken yet, so it is counted on its own.
    */
+  const reportMonth = tab !== 'leave' || when === 'all' ? null : when === 'day' ? leaveDay.slice(0, 7) : leaveMonth
+  const { sessions, loaded: dutyLoaded } = useDutyMonth(reportMonth)
+  const covers = useSweepCovers()
+  const payFor = (u: AppUser) => dutyLoaded
+    ? payOf(u, when === 'day' ? [leaveDay] : datesOfMonth(leaveMonth), { today, sessions, leaves: ownLeave, holidays, punchesIn: covers(u) })
+    : null
   const inPeriod = (date: string) =>
     when === 'day' ? date === leaveDay : when === 'month' ? date.startsWith(leaveMonth) : true
   const workingDays = when === 'day' ? (dayOff ? 0 : 1)
@@ -249,7 +270,9 @@ export default function LeaveTracker({ onBack }: Props) {
       waiting: shown.filter(l => uids.has(l.uid) && inPeriod(l.date) && l.status === 'pending_approval').length,
     }
   }
-  const reportRows = reportPeople.map(u => ({ user: u, ...reportOf(new Set([u.uid])) }))
+  const reportRows = reportPeople.map(u => ({ user: u, ...reportOf(new Set([u.uid])), pay: payFor(u) }))
+  const payTotal = (f: (p: { EL: number; SL: number; lop: number }) => number) =>
+    dutyLoaded ? fmtDays(reportRows.reduce((n, r) => n + (r.pay ? f(r.pay) : 0), 0)) : '—'
   const reportTotal = reportOf(new Set(reportPeople.map(u => u.uid)))
   const periodWords = when === 'day' ? longDate(leaveDay) : when === 'month' ? monthName : 'all time'
 
@@ -283,6 +306,8 @@ export default function LeaveTracker({ onBack }: Props) {
         tabs={[
           { id: 'register', label: 'Register' },
           { id: 'leave', label: 'Leave' },
+          { id: 'balances', label: 'Balances' },
+          { id: 'pay', label: 'Pay' },
           { id: 'decided', label: 'Decided' },
           { id: 'holidays', label: 'Holidays' },
         ]}
@@ -374,6 +399,12 @@ export default function LeaveTracker({ onBack }: Props) {
             </FilterBox>
           </>
         )}
+
+        {tab === 'balances' && (
+          <BalanceList people={salesUsers} leaves={ownLeave} holidays={new Set(holidayMap.keys())} today={today} />
+        )}
+
+        {tab === 'pay' && <PayList people={salesUsers} leaves={ownLeave} holidays={holidays} />}
 
         {/* ── DECIDED: every request and appeal answered, so none disappears once it is ── */}
         {tab === 'decided' && <DecidedLeave leaves={ownLeave} />}
@@ -505,7 +536,7 @@ export default function LeaveTracker({ onBack }: Props) {
                   <div style={{ marginBottom: 8 }}><Eyebrow>Leave report · {periodWords}</Eyebrow></div>
                   <div className="oc-scroll-x" style={{ border: `0.5px solid ${t.border}`, borderRadius: 12,
                                                         ...(reportRows.length > 10 ? { maxHeight: 460, overflowY: 'auto' } : {}) }}>
-                    <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, minWidth: 560 }}>
+                    <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, minWidth: 680 }}>
                       <thead>
                         <tr>
                           {[['Person', ''],
@@ -513,6 +544,9 @@ export default function LeaveTracker({ onBack }: Props) {
                             ['Leave taken', 'Days off in total: a full day or an absence is one, a half day is half, so two half days are one'],
                             ['Applied', 'Leave the person asked for and a manager approved, in days'],
                             ['Automatic', 'Leave the app marked because there was no punch-in, in days'],
+                            ['EL', 'Paid earned leave taken, in days'],
+                            ['SL', 'Paid sick leave taken, in days'],
+                            ['LOP', 'Loss of Pay: leave beyond the balance, no punch-in, and days off nobody approved'],
                             ['Waiting', 'Requests not decided yet — not counted as taken'],
                           ].map(([h, title], i) => (
                             <th key={h} title={title || undefined} style={{
@@ -535,6 +569,10 @@ export default function LeaveTracker({ onBack }: Props) {
                             <td style={{ ...reportCell(t), fontWeight: 600, color: r.taken ? t.text : t.text3 }}>{fmtDays(r.taken)}</td>
                             <td style={reportCell(t)}>{fmtDays(r.applied)}</td>
                             <td style={{ ...reportCell(t), color: r.automatic ? t.warn : t.text3 }}>{fmtDays(r.automatic)}</td>
+                            <td style={reportCell(t)}>{r.pay ? fmtDays(r.pay.EL) : '—'}</td>
+                            <td style={reportCell(t)}>{r.pay ? fmtDays(r.pay.SL) : '—'}</td>
+                            <td data-testid={`leave-report-lop-${r.user.uid}`}
+                              style={{ ...reportCell(t), color: r.pay?.lop ? t.warn : t.text3 }}>{r.pay ? fmtDays(r.pay.lop) : '—'}</td>
                             <td style={{ ...reportCell(t), color: r.waiting ? t.warn : t.text3 }}>{r.waiting}</td>
                           </tr>
                         ))}
@@ -551,6 +589,9 @@ export default function LeaveTracker({ onBack }: Props) {
                             <td style={{ ...reportCell(t), fontWeight: 600, color: t.text, borderBottom: 'none' }}>{fmtDays(reportTotal.taken)}</td>
                             <td style={{ ...reportCell(t), borderBottom: 'none' }}>{fmtDays(reportTotal.applied)}</td>
                             <td style={{ ...reportCell(t), borderBottom: 'none' }}>{fmtDays(reportTotal.automatic)}</td>
+                            {[payTotal(p => p.EL), payTotal(p => p.SL), payTotal(p => p.lop)].map((n, i) => (
+                              <td key={i} style={{ ...reportCell(t), borderBottom: 'none' }}>{n}</td>
+                            ))}
                             <td style={{ ...reportCell(t), borderBottom: 'none' }}>{reportTotal.waiting}</td>
                           </tr>
                         </tfoot>
@@ -560,7 +601,7 @@ export default function LeaveTracker({ onBack }: Props) {
                   <div style={{ fontSize: 12, color: t.text3, marginTop: 8, lineHeight: 1.6 }}>
                     A full day of leave or an absence counts one, a half day counts half — two half days are one day.
                     Sundays and holidays are never counted.
-                    {workingDays === null && ' Working days are shown for a day or a month, not for everything.'}
+                    {workingDays === null && ' Working days, EL, SL and LOP are shown for a day or a month, not for everything.'}
                     {reportRows.length > 1 && workingDays !== null && ' The total row adds up the working days of everyone listed.'}
                   </div>
                 </div>
@@ -592,7 +633,7 @@ export default function LeaveTracker({ onBack }: Props) {
                             <div style={{ fontSize: 13, color: t.warn, marginTop: 3 }}>{daysWord(leave.lopDays)} Loss of Pay</div>
                           )}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexShrink: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '6px 14px', maxWidth: '55%' }}>
                           <span style={{ fontSize: 14, fontWeight: 400, whiteSpace: 'nowrap',
                                          color: leave.status === 'active' ? t.text2 : t.warn }}>
                             {STATUS_LABEL[leave.status] ?? leave.status}
@@ -606,6 +647,12 @@ export default function LeaveTracker({ onBack }: Props) {
                               </button>
                             )
                           })()}
+                          {canCount(leave, today) && leave.date.slice(0, 7) >= POLICY_START && (['SL', 'EL'] as LeaveCategory[]).map(to => (
+                            <button key={to} className="oc-action" onClick={() => handleCount(leave, to)}
+                              style={{ background: 'none', border: 'none', padding: 0, fontSize: 13, fontWeight: 400, color: t.text3, cursor: 'pointer' }}>
+                              Count as {to === 'SL' ? 'sick' : 'earned'}
+                            </button>
+                          ))}
                           {leave.auditLog && leave.auditLog.length > 0 && (
                             <button className="oc-action"
                               onClick={() => setExpandedAudit(expandedAudit === leave.id ? null : leave.id!)}

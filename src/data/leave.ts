@@ -174,3 +174,29 @@ export async function changeCategory(
   await tellPerson(g, `${by.name} counted your leave on ${short(leave.date)} as ${CATEGORY_LABEL[to].toLowerCase()}.`
     + (plan.lop ? ` ${daysWord(plan.lop)} of it is Loss of Pay.` : ''))
 }
+
+/**
+ * Whether an absence the app marked can be counted as leave instead. Not while
+ * it is being appealed or once half of it was, and not a half day of today: the
+ * afternoon sweep still has to be able to make that a full one.
+ */
+export const canCount = (l: LeaveRecord, today: string) =>
+  l.autoMarked === true && l.status === 'active' && !l.leaveHalf
+  && (!l.decision || l.decision.part === 'none')
+  && (l.date < today || (l.date === today && l.leaveType === 'full_day'))
+
+/**
+ * Somebody who was ill and could not ask: the absence the app marked becomes
+ * leave from their balance, paid as far as the balance goes.
+ */
+export async function countAbsence(
+  by: AppUser, leave: LeaveRecord, to: LeaveCategory, person: AppUser | undefined, holidays: ReadonlySet<string>,
+) {
+  const { autoMarked: _, ...asked } = leave
+  const g = groupLeaves([{ ...asked, category: to }])[0]
+  const plan = costOf(g, person, await leavesOf(leave.uid), holidays)
+  await updateAll(g, by, 'counted_as_leave', () =>
+    ({ category: to, lopDays: plan.lop, autoMarked: deleteField(), wasAuto: true }))
+  await tellPerson(g, `${by.name} counted your absence on ${short(leave.date)} as ${CATEGORY_LABEL[to].toLowerCase()}.`
+    + (plan.lop ? ` ${daysWord(plan.lop)} of it is Loss of Pay.` : ''))
+}

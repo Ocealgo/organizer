@@ -247,13 +247,17 @@ export function summaryOf(days: Day[]): Summary {
  * PDF alike. The same columns as the leave report, so the two read the same.
  * `days` marks a count that can end in a half.
  */
-export const REGISTER_TOTALS: { head: string; title: string; of: (s: Summary) => number; days?: boolean; key?: boolean }[] = [
+export type RowTotals = Summary & { EL: number; SL: number; lop: number }
+export const REGISTER_TOTALS: { head: string; title: string; of: (s: RowTotals) => number; days?: boolean; key?: boolean }[] = [
   { head: 'Working days', title: 'Days due to be worked in the month — not Sundays, not holidays', of: s => s.scheduled },
   { head: 'Present', title: 'Working days present so far', of: s => s.present },
   { head: 'Half days', title: 'Half days — half-day leave, or no punch-in by the morning cutoff', of: s => s.half },
   { head: 'Leave taken', title: 'Days off in total: a full day of leave or an absence is one, a half day is half — two half days are one day', of: s => s.leaveDays, days: true, key: true },
   { head: 'Applied', title: 'Leave the person asked for and a manager approved, in days', of: s => s.appliedDays, days: true },
   { head: 'Automatic', title: 'Leave the app marked because there was no punch-in, in days', of: s => s.autoDays, days: true },
+  { head: 'EL', title: 'Paid earned leave taken, in days', of: s => s.EL, days: true },
+  { head: 'SL', title: 'Paid sick leave taken, in days', of: s => s.SL, days: true },
+  { head: 'LOP', title: 'Loss of Pay: leave beyond the balance, no punch-in, and days off nobody approved', of: s => s.lop, days: true },
 ]
 
 /** A count of days that may end in a half: 3, 2½, ½. */

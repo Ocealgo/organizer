@@ -161,7 +161,7 @@ test.describe('a rep requesting leave', () => {
     await page.getByRole('button', { name: 'Send request' }).last().click()
 
     // Exact: the page subtitle also counts them — "1 request awaiting approval".
-    await expect(page.getByText('Awaiting approval', { exact: true })).toBeVisible()
+    await expect(page.locator('[id^="leave-"]').getByText('Awaiting approval')).toBeVisible()
     // The screen shows it before the server has it.
     await expect.poll(async () => (await leaveBook('rep')).length).toBe(1)
     const [asked] = await leaveBook('rep')
@@ -171,7 +171,7 @@ test.describe('a rep requesting leave', () => {
     // And taken back, for real: the button used to be refused by the rules.
     await page.getByRole('button', { name: 'Withdraw' }).click()
     await page.getByRole('button', { name: 'Withdraw' }).last().click()
-    await expect(page.getByText('Awaiting approval', { exact: true })).toHaveCount(0)
+    await expect(page.locator('[id^="leave-"]').getByText('Awaiting approval')).toHaveCount(0)
     await expect.poll(async () => (await leaveBook('rep')).length).toBe(0)
   })
 

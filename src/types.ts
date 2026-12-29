@@ -866,7 +866,7 @@ export type LeaveReason = typeof LEAVE_REASONS[number]
 export type LeaveCategory = 'EL' | 'SL'
 
 export interface LeaveAuditEntry {
-  action: 'leave_cancelled' | 'type_changed' | 'leave_requested' | 'leave_approved' | 'leave_rejected' | 'admin_marked' | 'marked' | 'unmark_requested' | 'unmark_approved' | 'unmark_rejected' | 'holiday_declared'
+  action: 'leave_cancelled' | 'type_changed' | 'counted_as_leave' | 'leave_requested' | 'leave_approved' | 'leave_rejected' | 'admin_marked' | 'marked' | 'unmark_requested' | 'unmark_approved' | 'unmark_rejected' | 'holiday_declared'
   by: string
   byName: string
   at: number
@@ -938,6 +938,8 @@ export interface LeaveRecord {
    * of those is evidence.
    */
   autoMarked?: boolean
+  /** The app marked it, and a manager has since counted it as earned or sick leave. */
+  wasAuto?: boolean
   /** On an appeal against an automatic absence. Appeals before Dec 2026 have none. */
   claim?: LeaveClaim
   decision?: LeaveDecision

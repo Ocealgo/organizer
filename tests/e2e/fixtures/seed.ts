@@ -820,6 +820,11 @@ export async function leaveBook(who: UserKey): Promise<any[]> {
   return snap.docs.map(d => ({ id: d.id, ...d.data() } as any)).sort((a, b) => a.date.localeCompare(b.date))
 }
 
+/** Change what is on somebody's account. */
+export async function setAccount(who: UserKey, fields: Record<string, unknown>): Promise<void> {
+  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update(fields)
+}
+
 /** A leave record's status as stored, for checking what a screen wrote. */
 export async function leaveStatus(id: string): Promise<string | undefined> {
   return (await getFirestore(admin()).doc(`leave_records/${id}`).get()).data()?.status

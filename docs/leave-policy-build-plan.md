@@ -1,6 +1,6 @@
 # Leave policy: build plan
 
-Policy: "Ocealgo Leave Policy", effective 1 January 2027. Plan written 30 December 2026 against `develop` (ef4e553). Phase 1 is built on `feat/leave-balance`; not merged.
+Policy: "Ocealgo Leave Policy", effective 1 January 2027. Plan written 30 December 2026 against `develop` (ef4e553). Phases 1 and 2 are built on `feat/leave-balance`; not merged.
 
 ## What the app has today
 
@@ -53,13 +53,15 @@ Each phase is its own branch from `develop`.
 
 **Done when:** a request of several days can be sent, approved, rejected and cancelled, and the balance is right after each step.
 
-### Phase 2: LOP and payroll (`feat/leave-lop`)
+### Phase 2: LOP and payroll (built on `feat/leave-balance`)
 
 - LOP per person per month: leave beyond the balance + automatic absences.
 - LOP and EL/SL columns in the leave report, register and PDF, plus an Excel download for payroll.
 - Manager can change an automatic absence to EL or SL, for someone who was genuinely ill and could not apply.
 - A rejected or unanswered request, where the person did not work, counts as an unapproved absence. Today it can leave the day without one.
 - Balances list for admin: everyone's EL and SL on one screen.
+- A working day with nothing recorded is listed to be checked. It is not deducted, because the app does not know what happened.
+- Someone the attendance sweep does not cover has no missing days, and a request turned down is only listed to be checked: without punch-ins the app cannot tell whether they worked.
 
 **Done when:** the January LOP list matches a hand-worked example for every case above.
 

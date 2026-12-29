@@ -148,6 +148,11 @@ function settle(cat: LeaveCategory, from: string, leaves: LeaveRecord[], holiday
   return { use, lop }
 }
 
+/** What each standing record of somebody's leave costs in pay, in days. Automatic absences are not in it. */
+export function lopOfLeave(from: string, leaves: LeaveRecord[], holidays: ReadonlySet<string>): Map<LeaveRecord, number> {
+  return new Map((['EL', 'SL'] as LeaveCategory[]).flatMap(cat => [...settle(cat, from, leaves, holidays).lop]))
+}
+
 export interface Balance {
   /** Can be taken now, without touching leave already booked ahead. */
   available: number
