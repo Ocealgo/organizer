@@ -60,3 +60,62 @@ test('Loss of Pay is listed by day with its reason, and an absence can be counte
   await page.getByRole('button', { name: 'Balances', exact: true }).click()
   await expect(page.getByTestId(`balance-row-${REP}`)).toBeVisible()
 })
+
+test('an admin sets a salary and locks last month, and the rep sees it as final', async ({ page, loginAs, asAlso }) => {
+  await autoMarkedLeave('rep', monday(0), 'full_day')
+  await loginAs('admin')
+  await openTab(page, 'Pay')
+  await page.getByRole('button', { name: 'Previous month' }).click()
+  const row = page.getByTestId(`pay-row-${REP}`)
+  await expect(row).toContainText('No salary set')
+  await row.getByRole('button').first().click()
+  await row.getByRole('button', { name: 'Set salary' }).click()
+  await row.getByLabel('Monthly salary').fill('31000')
+  await row.getByLabel('From month').fill(monday(0).slice(0, 7))
+  await row.getByRole('button', { name: 'Save salary' }).click()
+
+  const days = new Date(lastMonth.getFullYear(), lastMonth.getMonth() + 1, 0).getDate()
+  const net = `₹${(31000 - Math.round(31000 / days)).toLocaleString('en-IN')}`
+  await expect(row).toContainText(net)
+  await expect(row).toContainText('Estimate')
+
+  // The rep: covered until asked for, and an estimate until it is locked.
+  const rep = await asAlso('rep')
+  await rep.getByRole('button', { name: /My attendance/ }).click()
+  await rep.getByRole('button', { name: 'Previous month' }).click()
+  const mine = rep.getByTestId('my-pay')
+  await expect(mine).toBeVisible()
+  await expect(mine).not.toContainText('₹')
+  await rep.getByRole('button', { name: 'Show', exact: true }).click()
+  await expect(mine).toContainText(net)
+  await expect(mine).toContainText('Estimate')
+
+  await page.getByRole('button', { name: 'Lock the month' }).click()
+  // Everybody without a salary is named, not quietly dropped.
+  await expect(page.getByText(/Left out, no salary set: .*Priya Rep/)).toBeVisible()
+  await page.getByRole('button', { name: 'Lock the month' }).last().click()
+  await expect(row).toContainText('Final')
+  await expect(mine).toContainText('Final')
+
+  // The day that cost it opens where it can be argued with.
+  await mine.getByRole('button', { name: /No punch-in/ }).click()
+  await expect(rep.getByRole('button', { name: 'Send to my manager' })).toBeVisible()
+
+  // Something changes after the lock: said, and nothing moves until it is locked again.
+  await row.getByRole('button', { name: 'Unlock' }).click()
+  await page.getByRole('button', { name: 'Unlock' }).last().click()
+  await expect(row).toContainText('Estimate')
+})
+
+test('a manager sees the days their team is not paid for, and no salaries', async ({ page, loginAs }) => {
+  await autoMarkedLeave('rep', monday(0), 'full_day')
+  await loginAs('managerPlus')
+  await openTab(page, 'Pay')
+  await page.getByRole('button', { name: 'Previous month' }).click()
+  const row = page.getByTestId(`pay-row-${REP}`)
+  await expect(row).toContainText('1 day unpaid')
+  await row.getByRole('button').first().click()
+  await expect(row).toContainText('No punch-in')
+  await expect(page.getByText(/₹|salary/i)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Lock the month' })).toHaveCount(0)
+})

@@ -15,6 +15,7 @@ import { localMonthStr, localDateStr } from '../../utils/date'
 import LeaveBalances from './LeaveBalances'
 import LeaveRequestForm from './LeaveRequestForm'
 import AppealForm from './AppealForm'
+import MyPay from './MyPay'
 import { claimText } from '../../attendance/appeals'
 import {
   PageHeader, Section, EmptyState,
@@ -282,6 +283,16 @@ export default function LeaveHistory({ leaveRecords, onBack, appealId = null }: 
             </div>
           ))}
         </Section>
+
+        {appUser && (
+          <MyPay me={appUser} month={selectedMonth} today={today} sessions={sessions} leaves={leaveRecords} holidays={holidays}
+            onOpen={id => {
+              // An absence opens its appeal; anything else, its line in the list.
+              const l = leaveRecords.find(x => x.id === id)
+              if (l?.autoMarked && l.status === 'active' && !l.leaveHalf) setRevokeFor(id)
+              scrollToLeave(id)
+            }} />
+        )}
 
         {appUser && (
           <Section label="Request leave">

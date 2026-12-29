@@ -1,4 +1,4 @@
-import type { LopLine } from '../../attendance/pay'
+import type { LopLine } from '../../types'
 import { daysWord } from '../../attendance/leaveBalance'
 import { datesText } from '../../data/leave'
 import { useTheme } from '../../context/ThemeContext'
@@ -13,7 +13,7 @@ export function LopDays({ lines, onOpen }: { lines: LopLine[]; onOpen?: (leaveId
         const text = `${datesText(l.date, l.date)} · ${daysWord(l.days)} · ${l.why}`
         return onOpen && l.leaveId ? (
           <button key={i} className="oc-action" onClick={() => onOpen(l.leaveId!)}
-            style={{ background: 'none', border: 'none', padding: '4px 0', textAlign: 'left', fontSize: 13, color: t.text2,
+            style={{ alignSelf: 'flex-start', background: 'none', border: 'none', padding: '4px 0', textAlign: 'left', fontSize: 13, color: t.text2,
                      cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 3 }}>{text}</button>
         ) : <div key={i} style={{ fontSize: 13, color: t.text2 }}>{text}</div>
       })}

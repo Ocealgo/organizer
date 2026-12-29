@@ -952,6 +952,59 @@ export interface LeaveRecord {
   auditLog?: LeaveAuditEntry[]
 }
 
+// ── PAY ──────────────────────────────────────────────────────────────────────
+/** A monthly salary, from the 1st of a month until the next step. */
+export interface SalaryStep {
+  /** YYYY-MM */
+  from: string
+  monthly: number
+  by: string; byName: string; at: number
+}
+
+/**
+ * Somebody's salary, at salaries/{uid}. Kept apart from `users`, which every
+ * approved user can read: only the person, the admins and the super admin see it.
+ */
+export interface Salary {
+  uid: string
+  /** The person is an admin, so other admins do not see it. Kept in step with their role. */
+  adminOnly: boolean
+  steps: SalaryStep[]
+}
+
+/** What a month comes to after Loss of Pay. */
+export interface PayFigures {
+  monthly: number
+  daysInMonth: number
+  /** Fewer than daysInMonth in the month they joined. */
+  employedDays: number
+  /** The salary for the days employed. */
+  base: number
+  lop: number
+  deduction: number
+  net: number
+  /** No work and no paid leave all month, so no salary for it. */
+  nothing: boolean
+}
+
+export interface LopLine {
+  date: string
+  /** 0.5 or 1. */
+  days: number
+  why: string
+  leaveId?: string
+}
+
+/** A month checked and fixed, at pay_months/{month}_{uid}. Never edited: unlocked and locked again. */
+export interface PayMonth extends PayFigures {
+  uid: string; name: string
+  /** YYYY-MM */
+  month: string
+  adminOnly: boolean
+  lines: LopLine[]
+  lockedAt: number; lockedBy: string; lockedByName: string
+}
+
 // ── THEME ─────────────────────────────────────────────────────────────────────
 export type AppTheme = 'dark' | 'light'
 /** The colour half of a theme; the mode is AppTheme. */

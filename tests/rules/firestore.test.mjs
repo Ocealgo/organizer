@@ -607,6 +607,117 @@ describe('products, stock and settings', () => {
   })
 })
 
+describe('pay', () => {
+  const salary = (uid, adminOnly = false, monthly = 26000) =>
+    ({ uid, adminOnly, steps: [{ from: '2027-01', monthly, by: U.sa, byName: 'S', at: 1 }] })
+  const month = (uid, over = {}) => ({
+    uid, name: 'X', month: '2026-01', adminOnly: false, monthly: 26000, daysInMonth: 31, employedDays: 31, base: 26000,
+    lop: 2, lines: [{ date: '2026-01-05', days: 2, why: 'No punch-in' }], deduction: 1677, net: 24323, nothing: false,
+    lockedAt: 1, lockedBy: U.admin, lockedByName: 'A', ...over,
+  })
+  const at = (user, uid) => doc(asUser(user), 'salaries', uid)
+  const locked = (user, uid, m = '2026-01') => doc(asUser(user), 'pay_months', `${m}_${uid}`)
+  const all = (user, name, ...by) => getDocs(query(collection(asUser(user), name), ...by))
+  const fill = () => seed(async (db) => {
+    for (const [uid, only] of [[U.rep, false], [U.rep2, false], [U.mgrPlus, false], [U.admin, true], [U.admin2, true]]) {
+      await setDoc(doc(db, 'salaries', uid), salary(uid, only))
+      await setDoc(doc(db, 'pay_months', `2026-01_${uid}`), month(uid, { adminOnly: only }))
+    }
+  })
+
+  it('everyone CAN read their own salary and months, and staff and managers nobody else\'s', async () => {
+    await fill()
+    for (const who of [U.rep, U.mgrPlus]) {
+      await assertSucceeds(getDoc(at(who, who)))
+      await assertSucceeds(getDoc(locked(who, who)))
+      await assertSucceeds(all(who, 'pay_months', where('uid', '==', who)))
+      await assertFails(getDoc(at(who, U.rep2)))
+      await assertFails(getDoc(locked(who, U.rep2)))
+      await assertFails(all(who, 'salaries'))
+      await assertFails(all(who, 'salaries', where('adminOnly', '==', false)))
+      await assertFails(all(who, 'pay_months', where('month', '==', '2026-01')))
+    }
+    // Not set yet is an answer, not an error.
+    await assertSucceeds(getDoc(at(U.mgr, U.mgr)))
+    await assertFails(getDoc(at(U.off, U.off)))
+    await assertFails(getDoc(doc(asAnon(), 'salaries', U.rep)))
+  })
+
+  it('an admin CAN see and set staff and managers\', and only see their own', async () => {
+    await fill()
+    await assertSucceeds(all(U.admin, 'salaries', where('adminOnly', '==', false)))
+    await assertSucceeds(all(U.admin, 'pay_months', where('month', '==', '2026-01'), where('adminOnly', '==', false)))
+    await assertSucceeds(getDoc(at(U.admin, U.admin)))
+    // The pay list asks for its viewer's own this way.
+    for (const name of ['salaries', 'pay_months'])
+      await assertSucceeds(all(U.admin, name, where('uid', '==', U.admin)))
+    await assertFails(all(U.admin, 'salaries', where('uid', '==', U.admin2)))
+    await assertSucceeds(setDoc(at(U.admin, U.rep), salary(U.rep, false, 30000)))
+    await assertSucceeds(setDoc(at(U.admin, U.mgr), salary(U.mgr)))
+    await assertFails(setDoc(at(U.admin, U.admin), salary(U.admin, true, 90000)))
+    // Nor by calling it something else.
+    await assertFails(setDoc(at(U.admin, U.admin), salary(U.admin, false, 90000)))
+  })
+
+  it('an admin CANNOT see or set another admin\'s, and a super admin CAN', async () => {
+    await fill()
+    await assertFails(getDoc(at(U.admin, U.admin2)))
+    await assertFails(getDoc(locked(U.admin, U.admin2)))
+    await assertFails(all(U.admin, 'salaries'))
+    await assertFails(all(U.admin, 'pay_months', where('month', '==', '2026-01')))
+    await assertFails(setDoc(at(U.admin, U.admin2), salary(U.admin2, true, 1)))
+    await assertSucceeds(all(U.sa, 'salaries'))
+    await assertSucceeds(all(U.sa, 'pay_months', where('month', '==', '2026-01')))
+    await assertSucceeds(setDoc(at(U.sa, U.admin2), salary(U.admin2, true, 90000)))
+    // Left visible to the other admins by mistake: refused.
+    await assertFails(setDoc(at(U.sa, U.admin2), salary(U.admin2, false, 90000)))
+  })
+
+  it('nobody else CAN set a salary, their own included', async () => {
+    await fill()
+    for (const who of [U.rep, U.mgrPlus]) {
+      await assertFails(setDoc(at(who, who), salary(who, false, 90000)))
+      await assertFails(setDoc(at(who, U.rep2), salary(U.rep2)))
+      await assertFails(updateDoc(at(who, who), { adminOnly: true }))
+      await assertFails(setDoc(locked(who, who, '2026-02'), month(who, { month: '2026-02', lockedBy: who })))
+      await assertFails(deleteDoc(locked(who, who)))
+    }
+  })
+
+  it('making somebody an admin takes their salary out of the other admins\' sight, in one write', async () => {
+    await fill()
+    const promote = (flag) => {
+      const db = asUser(U.admin), batch = writeBatch(db)
+      batch.update(doc(db, 'users', U.rep), { role: 'admin' })
+      batch.update(doc(db, 'salaries', U.rep), { adminOnly: flag })
+      return batch.commit()
+    }
+    await assertFails(promote(false))
+    await assertFails(updateDoc(at(U.admin, U.rep), { adminOnly: true })) // still a rep
+    await assertSucceeds(promote(true))
+    await assertFails(getDoc(at(U.admin, U.rep)))
+  })
+
+  it('a month CAN be locked once it is over, by whoever pays that person, and never edited', async () => {
+    await fill()
+    const lock = (who, uid, over = {}) => {
+      const m = month(uid, { month: '2026-02', lockedBy: who, ...over })
+      return setDoc(locked(who, uid, m.month), m)
+    }
+    await assertSucceeds(lock(U.admin, U.rep))
+    await assertFails(lock(U.admin, U.admin, { adminOnly: true }))
+    await assertFails(lock(U.admin, U.admin2, { adminOnly: true }))
+    await assertSucceeds(lock(U.sa, U.admin2, { adminOnly: true }))
+    const thisMonth = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
+    await assertFails(lock(U.admin, U.rep2, { month: thisMonth }))
+    await assertFails(lock(U.admin, U.rep2, { net: 26000 }))      // does not add up
+    await assertFails(lock(U.admin, U.rep2, { lockedBy: U.sa }))  // in somebody else's name
+    await assertFails(updateDoc(locked(U.admin, U.rep), { net: 1 }))
+    await assertSucceeds(deleteDoc(locked(U.admin, U.rep)))
+    await assertFails(deleteDoc(locked(U.admin, U.admin)))
+  })
+})
+
 describe('leave', () => {
   const leave = (uid, over = {}) => ({
     uid, name: uid, role: 'offline_sales', date: '2026-08-01',

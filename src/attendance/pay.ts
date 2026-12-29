@@ -1,4 +1,4 @@
-import type { DutySession, Holiday, LeaveRecord } from '../types'
+import type { DutySession, Holiday, LeaveRecord, LopLine, PayFigures, Salary } from '../types'
 // With the extension, because the unit tests load this straight into Node.
 import { datesOfMonth, dayOf } from './attendance.ts'
 import { POLICY_START, amountOf, categoryOf, creditsFrom, lopOfLeave } from './leaveBalance.ts'
@@ -15,14 +15,6 @@ import { POLICY_START, amountOf, categoryOf, creditsFrom, lopOfLeave } from './l
  *
  * No Firebase in here. Reading and writing live in src/data/pay.ts.
  */
-
-export interface LopLine {
-  date: string
-  /** 0.5 or 1. */
-  days: number
-  why: string
-  leaveId?: string
-}
 
 export interface MonthPay {
   lop: number
@@ -112,6 +104,35 @@ export function payOf(person: PayPerson, dates: string[], ctx: PayContext): Mont
 }
 
 export const monthPay = (person: PayPerson, month: string, ctx: PayContext) => payOf(person, datesOfMonth(month), ctx)
+
+// ── The salary ───────────────────────────────────────────────────────────────
+
+/** The salary that applies in a month, or null when none was set by then. */
+export function salaryIn(s: Pick<Salary, 'steps'> | undefined, month: string): number | null {
+  const step = (s?.steps ?? []).filter(x => x.from <= month).sort((a, b) => a.from.localeCompare(b.from)).pop()
+  return step?.monthly ?? null
+}
+
+/** A step put in, in place of any other from the same month. */
+export const withStep = (steps: Salary['steps'], step: Salary['steps'][number]) =>
+  [...steps.filter(x => x.from !== step.from), step].sort((a, b) => a.from.localeCompare(b.from))
+
+/**
+ * The month in rupees.
+ *
+ * One day's pay is the monthly salary over the actual days in that month. The
+ * deduction is rounded once, at the end, so many days never add up many
+ * roundings. Sundays and holidays are paid, except in a month with no work and
+ * no paid leave at all, which has no salary.
+ */
+export function figuresOf(monthly: number, month: string, pay: Pick<MonthPay, 'lop' | 'nothing'>, joinedOn?: string): PayFigures {
+  const daysInMonth = datesOfMonth(month).length
+  const employedDays = !joinedOn || joinedOn < month ? daysInMonth
+    : joinedOn.startsWith(month) ? daysInMonth - Number(joinedOn.slice(8)) + 1 : 0
+  const base = Math.round(monthly * employedDays / daysInMonth)
+  const deduction = pay.nothing ? base : Math.min(base, Math.round(monthly * pay.lop / daysInMonth))
+  return { monthly, daysInMonth, employedDays, base, lop: pay.lop, deduction, net: base - deduction, nothing: pay.nothing }
+}
 
 /** The missed-start sweep's settings, as far as who it looks at (config/settings, `attendance`). */
 export interface SweepSettings { enabled?: boolean; roles?: string[]; rolesVersion?: number; exemptUids?: string[] }

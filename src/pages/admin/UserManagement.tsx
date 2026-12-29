@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc, getDocs } from 'firebase/firestore'
+import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc, getDoc, getDocs } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { onSnapshot } from '../../data/live'
 import { db, functions } from '../../firebase'
@@ -138,7 +138,16 @@ export default function UserManagement({ onBack }: Props) {
   ) => {
     setUpdating(uid)
     try {
-      await updateDoc(doc(db, 'users', uid), payload)
+      const batch = writeBatch(db)
+      batch.update(doc(db, 'users', uid), payload)
+      // Becoming an admin, or stopping, changes who may see their salary. In the
+      // same write, so it is never left in view of the other admins.
+      if (viewerIsAdmin && typeof payload.role === 'string') {
+        const salary = await getDoc(doc(db, 'salaries', uid)).catch(() => null)
+        const adminOnly = ['admin', 'super_admin'].includes(payload.role)
+        if (salary?.exists() && salary.data().adminOnly !== adminOnly) batch.update(salary.ref, { adminOnly })
+      }
+      await batch.commit()
     } catch (e: any) {
       const denied = e?.code === 'permission-denied'
       // Report what was actually attempted — guessing at the cause from a bare

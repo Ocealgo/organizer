@@ -7,7 +7,7 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { monthPay, payOf, sweepCovers } from '../../src/attendance/pay.ts'
+import { figuresOf, monthPay, payOf, salaryIn, sweepCovers, withStep } from '../../src/attendance/pay.ts'
 import { datesOfMonth } from '../../src/attendance/attendance.ts'
 
 const P = { uid: 'p1', joinedOn: '2024-04-01' }
@@ -125,6 +125,50 @@ describe('Loss of Pay in a month', () => {
   it('one day is read the same as the month it is in', () => {
     const leaves = [auto('2027-01-07')]
     assert.equal(payOf(P, ['2027-01-07'], { today: '2027-03-01', leaves, sessions: [], holidays: [], punchesIn: true }).lop, 1)
+  })
+})
+
+describe('the month in rupees', () => {
+  const days = (lop, nothing = false) => ({ lop, nothing })
+  it('a day is the salary over the actual days in the month', () => {
+    // 26,000 / 31 = 838.71 a day, and 26,000 / 28 = 928.57 in February.
+    assert.deepEqual(figuresOf(26000, '2027-01', days(2)), {
+      monthly: 26000, daysInMonth: 31, employedDays: 31, base: 26000, lop: 2, deduction: 1677, net: 24323, nothing: false,
+    })
+    assert.equal(figuresOf(26000, '2027-02', days(1)).deduction, 929)
+    assert.equal(figuresOf(26000, '2028-02', days(1)).deduction, 897)
+  })
+  it('is rounded once: five and a half days are not eleven rounded halves', () => {
+    assert.equal(figuresOf(26000, '2027-01', days(5.5)).deduction, 4613)
+  })
+  it('nothing to deduct leaves the salary as it is', () => {
+    assert.equal(figuresOf(26000, '2027-01', days(0)).net, 26000)
+  })
+  it('a month with no work and no paid leave has no salary, Sundays included', () => {
+    const f = figuresOf(26000, '2027-02', days(24, true))
+    assert.deepEqual([f.deduction, f.net], [26000, 0])
+  })
+  it('somebody who joined on the 16th is paid from the 16th', () => {
+    const f = figuresOf(31000, '2027-01', days(1), '2027-01-16')
+    assert.deepEqual([f.employedDays, f.base, f.deduction, f.net], [16, 16000, 1000, 15000])
+    assert.equal(figuresOf(31000, '2027-02', days(0), '2027-01-16').base, 31000)
+    assert.equal(figuresOf(31000, '2027-01', days(0), '2027-02-01').net, 0)
+  })
+  it('never goes below nothing', () => {
+    assert.equal(figuresOf(31000, '2027-01', days(20), '2027-01-30').net, 0)
+  })
+})
+
+describe('the salary in a month', () => {
+  const step = (from, monthly) => ({ from, monthly, by: 'a', byName: 'A', at: 1 })
+  it('a raise counts from its month and never before', () => {
+    const s = { steps: [step('2027-04', 30000), step('2027-01', 26000)] }
+    assert.deepEqual(['2026-12', '2027-01', '2027-03', '2027-04', '2028-01'].map(m => salaryIn(s, m)), [null, 26000, 26000, 30000, 30000])
+    assert.equal(salaryIn(undefined, '2027-01'), null)
+  })
+  it('a second figure for the same month replaces the first', () => {
+    const s = withStep(withStep([], step('2027-01', 26000)), step('2027-01', 27000))
+    assert.deepEqual(s.map(x => x.monthly), [27000])
   })
 })
 

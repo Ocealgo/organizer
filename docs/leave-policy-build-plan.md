@@ -1,6 +1,6 @@
 # Leave policy: build plan
 
-Policy: "Ocealgo Leave Policy", effective 1 January 2027. Plan written 30 December 2026 against `develop` (ef4e553). Phases 1 and 2 are built on `feat/leave-balance`; not merged.
+Policy: "Ocealgo Leave Policy", effective 1 January 2027. Plan written 30 December 2026 against `develop` (ef4e553). Phases 1, 2 and 2b are built on `feat/leave-balance`; not merged.
 
 ## What the app has today
 
@@ -65,23 +65,25 @@ Each phase is its own branch from `develop`.
 
 **Done when:** the January LOP list matches a hand-worked example for every case above.
 
-### Phase 2b: Salary deduction (`feat/leave-salary`)
+### Phase 2b: Salary deduction (built on `feat/leave-balance`)
 
-After phase 2, once its LOP list has matched a manual count for a month.
+Do not pay from it until one month's list has matched a manual count.
 
 - Monthly salary per person, with the date it applies from. A raise never changes an earlier month.
 - **One day's pay = monthly salary ÷ actual days in that month** (decided 30 December 2026). ₹26,000 is ₹838.71 a day in a 31-day month and ₹928.57 in a 28-day February.
 - Deduction = one day's pay × LOP days, rounded to the rupee once, at the end.
-- Month-end list: salary, LOP days, deduction, amount after deduction. An admin checks and locks the month, then downloads it in Excel. Open appeals are shown first.
+- Month-end list: salary, LOP days, deduction, amount after deduction. An admin checks and locks the month, then downloads it in Excel. Anyone with a request or an appeal waiting, or no salary set, is left out of the lock and named. A locked month is never edited: it is unlocked and locked again.
 - Salaries are stored apart from the user profile, which every approved user can read. The database rules enforce who sees them:
   - Admins and super admins: see and edit staff and managers' salaries, check and lock the month, download it.
   - An admin's own salary: seen by them, edited only by a super admin. Other admins do not see it.
   - Managers: their team's LOP days, no salaries.
   - Everyone else: their own only.
 - My attendance shows a person their own month: salary, LOP dates, deduction, "After Loss of Pay". Hidden until tapped. "Estimate" until the month is locked, then "Final". Each LOP date opens that day, where an automatic absence can be appealed.
+- Someone who joined part-way through a month is paid for the days from their joining date, if an admin has entered it.
+- Someone whose account is deactivated leaves the list. Lock their last month before deactivating them.
 - Not included: PF, ESI, professional tax, TDS, payslips.
 
-To decide: Sundays and holidays are never LOP, so someone unpaid for a whole month would still be paid for them. Default: no work and no paid leave in the whole month means no salary for it.
+Built with the default, to confirm with the accountant: Sundays and holidays are never LOP, but no work and no paid leave in the whole month means no salary for it.
 
 ### Phase 3: Help for the manager (`feat/leave-checks`)
 

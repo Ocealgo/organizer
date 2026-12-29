@@ -6,7 +6,7 @@ import { LeaveRecord, LeaveCategory, AppUser, Holiday } from '../../types'
 import { useTheme } from '../../context/ThemeContext'
 import { useAuth } from '../../context/AuthContext'
 import { useConfirm } from '../../hooks/useConfirm'
-import { mayActFor } from '../../auth/permissions'
+import { isAdminRole, isSuperAdmin, mayActFor } from '../../auth/permissions'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import DateInput from '../../components/DateInput'
 import DayPicker, { dayOffLabel, HolidayNote } from '../../components/DayPicker'
@@ -89,6 +89,8 @@ export default function LeaveTracker({ onBack }: Props) {
   const midday = useMidday()
   const [leaveRecords, setLeaveRecords] = useState<LeaveRecord[]>([])
   const [salesUsers, setSalesUsers] = useState<AppUser[]>([])
+  /** For the pay list only: every admin for a super admin, and an admin's own row. */
+  const [admins, setAdmins] = useState<AppUser[]>([])
   const [tab, setTab] = useState<LeaveTab>('register')
   const [selectedPerson, setSelectedPerson] = useState<string>('all')
   // Each leave tab has its own "when": a day, a month, or everything.
@@ -115,6 +117,9 @@ export default function LeaveTracker({ onBack }: Props) {
       setLeaveRecords(snap.docs.map(d => ({ id: d.id, ...d.data() } as LeaveRecord)))
     })
     const u2 = onSnapshot(collection(db, 'users'), snap => {
+      setAdmins(snap.docs.map(d => ({ uid: d.id, ...d.data() } as AppUser))
+        .filter(u => u.status === 'approved' && isAdminRole(u) && (isSuperAdmin(appUser) || u.uid === appUser?.uid))
+        .sort((a, b) => a.name.localeCompare(b.name)))
       setSalesUsers(snap.docs
         .map(d => ({ uid: d.id, ...d.data() } as AppUser))
         .filter(u => u.status === 'approved' && (LEAVE_TAKERS.includes(u.role)
@@ -128,7 +133,7 @@ export default function LeaveTracker({ onBack }: Props) {
       setHolidays(snap.docs.map(d => ({ id: d.id, ...d.data() } as Holiday)))
     })
     return () => { u1(); u2(); u3() }
-  }, [viewerIsManager, appUser?.uid])
+  }, [viewerIsManager, appUser?.uid, appUser?.role])
 
   const today = todayStr()
   const month = thisMonth()
@@ -404,7 +409,9 @@ export default function LeaveTracker({ onBack }: Props) {
           <BalanceList people={salesUsers} leaves={ownLeave} holidays={new Set(holidayMap.keys())} today={today} />
         )}
 
-        {tab === 'pay' && <PayList people={salesUsers} leaves={ownLeave} holidays={holidays} />}
+        {tab === 'pay' && (
+          <PayList people={salesUsers} admins={admins} leaves={ownLeave} holidays={holidays} confirm={showConfirm} alert={showAlert} />
+        )}
 
         {/* ── DECIDED: every request and appeal answered, so none disappears once it is ── */}
         {tab === 'decided' && <DecidedLeave leaves={ownLeave} />}

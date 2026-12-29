@@ -572,6 +572,76 @@ service cloud.firestore {
             && resource.data.get('autoMarked', false) == false);
     }
 
+    // ── PAY ─────────────────────────────────────────────────────────────────
+    // Salaries are never on users/{uid}, which every approved user can read.
+    //   · everybody reads their own
+    //   · an admin reads and sets staff and managers', never their own, and
+    //     never sees another admin's
+    //   · a super admin reads and sets everybody's
+    // `adminOnly` marks an admin's, so an admin can list the rest.
+    function adminRole(role) {
+      return role in ['admin', 'super_admin'];
+    }
+
+    // After the whole write, so a change of role can carry the flag with it.
+    function adminAfter(uid) {
+      return adminRole(getAfter(/databases/$(database)/documents/users/$(uid)).data.role);
+    }
+
+    function mayPay(uid) {
+      return isSuperAdmin()
+        || (isAdmin() && uid != request.auth.uid && !adminRole(roleOf(uid)));
+    }
+
+    match /salaries/{uid} {
+      allow get: if approved()
+        && (isSelf(uid) || isSuperAdmin()
+            || (isAdmin() && (resource == null || resource.data.adminOnly == false)));
+      allow list: if approved()
+        && (resource.data.uid == request.auth.uid || isSuperAdmin()
+            || (isAdmin() && resource.data.adminOnly == false));
+
+      allow create, update: if mayPay(uid)
+        && request.resource.data.keys().hasOnly(['uid', 'adminOnly', 'steps'])
+        && request.resource.data.uid == uid
+        && request.resource.data.adminOnly == adminAfter(uid)
+        && request.resource.data.steps is list
+        && request.resource.data.steps.size() <= 100;
+      // Making somebody an admin takes their salary out of the other admins' sight.
+      allow update: if isAdmin()
+        && onlyChanged(['adminOnly'])
+        && request.resource.data.adminOnly == adminAfter(uid);
+      allow delete: if false;
+    }
+
+    // Whether a YYYY-MM month is over, in India.
+    function monthOver(month) {
+      let now = request.time + duration.value(330, 'm');
+      let p = month.split('-');
+      return now.year() * 12 + now.month() > int(p[0]) * 12 + int(p[1]);
+    }
+
+    // A month's pay as it was checked. Never edited: deleting it unlocks the
+    // month, and it is locked again with what is true by then.
+    match /pay_months/{id} {
+      allow read: if approved()
+        && (resource.data.uid == request.auth.uid || isSuperAdmin()
+            || (isAdmin() && resource.data.adminOnly == false));
+
+      allow create: if mayPay(request.resource.data.uid)
+        && request.resource.data.month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && id == request.resource.data.month + '_' + request.resource.data.uid
+        && monthOver(request.resource.data.month)
+        && request.resource.data.adminOnly == adminAfter(request.resource.data.uid)
+        && request.resource.data.lockedBy == request.auth.uid
+        && request.resource.data.base >= 0
+        && request.resource.data.deduction >= 0
+        && request.resource.data.net >= 0
+        && request.resource.data.net == request.resource.data.base - request.resource.data.deduction;
+      allow update: if false;
+      allow delete: if mayPay(resource.data.uid);
+    }
+
     match /holidays/{id} {
       allow read: if approved();
       allow write: if hasPerm('approve_leave');
