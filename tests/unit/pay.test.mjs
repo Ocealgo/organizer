@@ -130,16 +130,22 @@ describe('Loss of Pay in a month', () => {
 
 describe('the month in rupees', () => {
   const days = (lop, nothing = false) => ({ lop, nothing })
-  it('a day is the salary over the actual days in the month', () => {
-    // 26,000 / 31 = 838.71 a day, and 26,000 / 28 = 928.57 in February.
+  it('a day is the monthly salary ÷ 30, whatever the month', () => {
+    // 26,000 / 30 = 866.67 a day, in January and in February alike.
     assert.deepEqual(figuresOf(26000, '2027-01', days(2)), {
-      monthly: 26000, daysInMonth: 31, employedDays: 31, base: 26000, lop: 2, deduction: 1677, net: 24323, nothing: false,
+      monthly: 26000, daysInMonth: 31, employedDays: 31, base: 26000, lop: 2, deduction: 1733, net: 24267, nothing: false,
     })
-    assert.equal(figuresOf(26000, '2027-02', days(1)).deduction, 929)
-    assert.equal(figuresOf(26000, '2028-02', days(1)).deduction, 897)
+    assert.equal(figuresOf(26000, '2027-02', days(1)).deduction, 867)
+    assert.equal(figuresOf(26000, '2028-02', days(1)).deduction, 867)
+  })
+  it('a whole month is the whole salary, in a short month and a long one', () => {
+    assert.equal(figuresOf(30000, '2027-02', days(0)).base, 30000)
+    assert.equal(figuresOf(30000, '2027-01', days(0), '2027-01-01').base, 30000)
+    // Every day of a 31-day month unpaid takes the salary, not more than it.
+    assert.equal(figuresOf(30000, '2027-01', days(31)).net, 0)
   })
   it('is rounded once: five and a half days are not eleven rounded halves', () => {
-    assert.equal(figuresOf(26000, '2027-01', days(5.5)).deduction, 4613)
+    assert.equal(figuresOf(26000, '2027-01', days(5.5)).deduction, 4767)
   })
   it('nothing to deduct leaves the salary as it is', () => {
     assert.equal(figuresOf(26000, '2027-01', days(0)).net, 26000)
@@ -150,7 +156,9 @@ describe('the month in rupees', () => {
   })
   it('somebody who joined on the 16th is paid from the 16th', () => {
     const f = figuresOf(31000, '2027-01', days(1), '2027-01-16')
-    assert.deepEqual([f.employedDays, f.base, f.deduction, f.net], [16, 16000, 1000, 15000])
+    assert.deepEqual([f.employedDays, f.base, f.deduction, f.net], [16, 16533, 1033, 15500])
+    // Joined on the 2nd of a 31-day month: 30 days at a thirtieth each, the whole salary and no more.
+    assert.equal(figuresOf(31000, '2027-01', days(0), '2027-01-02').base, 31000)
     assert.equal(figuresOf(31000, '2027-02', days(0), '2027-01-16').base, 31000)
     assert.equal(figuresOf(31000, '2027-01', days(0), '2027-02-01').net, 0)
   })

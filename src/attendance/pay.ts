@@ -117,11 +117,16 @@ export function salaryIn(s: Pick<Salary, 'steps'> | undefined, month: string): n
 export const withStep = (steps: Salary['steps'], step: Salary['steps'][number]) =>
   [...steps.filter(x => x.from !== step.from), step].sort((a, b) => a.from.localeCompare(b.from))
 
+/** One day's pay is the monthly salary over this many days, whatever the month. */
+export const PAY_DAYS = 30
+
 /**
  * The month in rupees.
  *
- * One day's pay is the monthly salary over the actual days in that month. The
- * deduction is rounded once, at the end, so many days never add up many
+ * One day's pay is the monthly salary ÷ 30, in every month, so a day costs the
+ * same in February as in January. A whole month is the whole salary. The month
+ * somebody joins is their days in it at that rate, never more than the salary.
+ * The deduction is rounded once, at the end, so many days never add up many
  * roundings. Sundays and holidays are paid, except in a month with no work and
  * no paid leave at all, which has no salary.
  */
@@ -129,8 +134,8 @@ export function figuresOf(monthly: number, month: string, pay: Pick<MonthPay, 'l
   const daysInMonth = datesOfMonth(month).length
   const employedDays = !joinedOn || joinedOn < month ? daysInMonth
     : joinedOn.startsWith(month) ? daysInMonth - Number(joinedOn.slice(8)) + 1 : 0
-  const base = Math.round(monthly * employedDays / daysInMonth)
-  const deduction = pay.nothing ? base : Math.min(base, Math.round(monthly * pay.lop / daysInMonth))
+  const base = employedDays === daysInMonth ? monthly : Math.min(monthly, Math.round(monthly * employedDays / PAY_DAYS))
+  const deduction = pay.nothing ? base : Math.min(base, Math.round(monthly * pay.lop / PAY_DAYS))
   return { monthly, daysInMonth, employedDays, base, lop: pay.lop, deduction, net: base - deduction, nothing: pay.nothing }
 }
 
