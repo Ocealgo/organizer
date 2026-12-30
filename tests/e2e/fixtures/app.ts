@@ -109,12 +109,7 @@ export const test = base.extend<AppFixtures>({
   loginAs: async ({ page }, use) => {
     await use(async (who: UserKey, opts?: { keepLanding?: boolean }) => {
       const u = USERS[who]
-      await page.goto('/')
-      // A fresh browser against the emulators can sit on "Loading Ocealgo" a
-      // little past the default 10s while auth reports in — about once a run.
-      // Waited for here, generously, rather than failing the spec that
-      // happened to draw it; a real hang still fails, at 30s.
-      await page.getByPlaceholder('you@example.com').waitFor({ timeout: 30_000 })
+      await openSignIn(page)
       await page.getByPlaceholder('you@example.com').fill(u.email)
       await page.getByPlaceholder(/password/i).first().fill(PASSWORD)
       await page.getByRole('button', { name: /sign in/i }).click()
@@ -126,9 +121,12 @@ export const test = base.extend<AppFixtures>({
     })
   },
 
-  asAlso: async ({ browser, baseURL }, use) => {
+  asAlso: async ({ browser, baseURL }, use, testInfo) => {
     const opened: import('@playwright/test').BrowserContext[] = []
     await use(async (who: UserKey) => {
+      // Each extra person is another browser and two or three more loads of
+      // the app, so the test gets more time for each one it signs in.
+      testInfo.setTimeout(testInfo.timeout + 30_000)
       const ctx = await browser.newContext({
         baseURL,
         permissions: ['geolocation'],
@@ -141,12 +139,7 @@ export const test = base.extend<AppFixtures>({
       await offTheInternet(ctx)
       const p = await ctx.newPage()
       const u = USERS[who]
-      await p.goto('/')
-      // A fresh browser against the emulators can sit on "Loading Ocealgo" a
-      // little past the default 10s while auth reports in — about once a run.
-      // Waited for here, generously, rather than failing the spec that
-      // happened to draw it; a real hang still fails, at 30s.
-      await p.getByPlaceholder('you@example.com').waitFor({ timeout: 30_000 })
+      await openSignIn(p)
       await p.getByPlaceholder('you@example.com').fill(u.email)
       await p.getByPlaceholder(/password/i).first().fill(PASSWORD)
       await p.getByRole('button', { name: /sign in/i }).click()
@@ -185,16 +178,24 @@ export async function clickStable(locator: import('@playwright/test').Locator) {
 }
 
 /**
- * Open the app on the sign-in form, and wait for it.
+ * Open the app and wait for the sign-in form.
  *
  * A fresh browser against the emulators can sit on "Loading Ocealgo" a little
- * past the default 10s — about once a run, in whichever spec drew it. Waited
- * for here, generously, so that spec does not fail for it; a real hang still
- * fails, at 30s.
+ * past the default 10s while auth reports in. And when the machine's network
+ * changes mid-load (Wi-Fi reconnecting), Chromium drops every request in
+ * flight, local ones included (net::ERR_NETWORK_CHANGED), and the app never
+ * starts. So the form is waited for generously, and the page is loaded once
+ * more if it has not come; a real hang still fails.
  */
-export async function openSignIn(page: Page) {
+export async function openSignIn(page: Page): Promise<void> {
+  const email = page.getByPlaceholder('you@example.com')
   await page.goto('/')
-  await page.getByPlaceholder('you@example.com').waitFor({ timeout: 30_000 })
+  try {
+    await email.waitFor({ timeout: 20_000 })
+  } catch {
+    await page.goto('/')
+    await email.waitFor({ timeout: 30_000 })
+  }
 }
 
 export { expect }
