@@ -38,6 +38,7 @@ test('a super admin keeps the label list on Settings', async ({ page, loginAs })
   // Two of the same name are refused.
   await expect(box.getByRole('button', { name: 'Save labels' })).toBeDisabled()
   await box.getByLabel('Label 2 name').fill('Print')
+  await box.getByRole('radiogroup', { name: 'Label 2 colour' }).getByRole('radio', { name: 'Amber' }).click()
   await box.getByRole('button', { name: 'Save labels' }).click()
   await expect(box.getByRole('status')).toHaveText('Saved. Everybody sees the change.')
   const saved = await storedField('config/settings', 'taskLabels') as { name: string; color: string }[]

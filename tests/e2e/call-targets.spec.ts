@@ -72,7 +72,9 @@ test('a manager sets a daily call target for their own rep on Planner → Target
   await expect(box.getByTestId('call-target-status')).toContainText('10 calls and 1 order a day · today 2 / 10 calls · 1 / 1 orders')
 
   // The report reads it, and offers nothing to change.
+  // A fresh load lands a manager on Your day; the report is on Your team.
   await page.goto('/')
+  await page.getByRole('button', { name: 'Your team', exact: true }).click()
   await openCallsReport(page)
   const row = page.getByTestId('calls-row-e2e_rep')
   await expect(row.getByTestId('calls-target')).toContainText('Target 10 calls and 1 order a day · today 2 / 10 calls · 1 / 1 orders')

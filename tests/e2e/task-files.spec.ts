@@ -99,7 +99,9 @@ test('the worker adds a file later; whoever set it is told; it can be removed by
   await expect(mgr.getByText('Sana Staff attached prices.xlsx to "Price sheet"')).toBeVisible()
 
   await files.getByRole('button', { name: 'Remove file prices.xlsx' }).click()
-  await expect(files).toContainText('Files · 0')
+  // With no files left the section draws nothing at all.
+  await expect(files.getByTestId('task-file')).toHaveCount(0)
+  await expect(files).not.toContainText('prices.xlsx')
   await page.getByTestId('task-history').getByRole('button', { name: /History/ }).click()
   await expect(page.getByTestId('task-history')).toContainText('removed the file prices.xlsx')
 })

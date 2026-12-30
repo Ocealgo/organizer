@@ -45,14 +45,16 @@ test.describe('asking for location on opening the app', () => {
 
   test('a manager is asked too', async ({ page, context, loginAs }) => {
     await context.clearPermissions()
-    await loginAs('manager')
+    // The ask covers the whole screen, Your team included, so nothing is
+    // pressed behind it.
+    await loginAs('manager', { keepLanding: true })
     await expect(page.getByTestId('location-gate')).toBeVisible()
   })
 
   test('an admin is never asked', async ({ page, context, loginAs }) => {
     await context.clearPermissions()
     await loginAs('admin')
-    await expect(page.getByText('Needs you today')).toBeVisible()
+    await expect(page.getByText('Needs you today', { exact: true })).toBeVisible()
     await expect(page.getByTestId('location-gate')).toHaveCount(0)
   })
 

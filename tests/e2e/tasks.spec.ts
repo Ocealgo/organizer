@@ -445,14 +445,17 @@ test('a manager ticks board columns off, at least one stays, and the choice is r
   const picker = page.getByTestId('board-columns')
   await picker.getByText(/^To do, In progress/).click()
   for (const name of ['In review', 'Blocked', 'Done', 'Closed', 'In progress']) {
-    await page.getByRole('checkbox', { name }).click()
+    // Inside the chooser: "Show closed" beside it is a checkbox too.
+    await picker.getByRole('checkbox', { name }).click()
   }
   // The last one stays on.
-  await page.getByRole('checkbox', { name: /To do/ }).click()
+  await picker.getByRole('checkbox', { name: /To do/ }).click()
   await expect(page.getByTestId('task-col-todo')).toBeVisible()
   await expect(page.getByTestId('task-col-closed')).toHaveCount(0)
 
+  // A reload lands a manager back on Your day; the dashboard is on Your team.
   await page.reload()
+  await page.getByRole('button', { name: 'Your team', exact: true }).click()
   await openDashboardTasks(page)
   await page.getByTestId('task-status').getByRole('button', { name: 'Board', exact: true }).click()
   await expect(page.getByTestId('task-col-todo')).toBeVisible()
@@ -602,7 +605,9 @@ test('the calendar puts work on its due day and marks what is overdue', async ({
   }
 
   await goTo(lateDay)
-  await cal.getByTestId(`cal-${lateDay}`).click()
+  // The day's own corner: on a wide screen the middle of the cell is the
+  // task's chip, which opens the task instead.
+  await cal.getByTestId(`cal-${lateDay}`).click({ position: { x: 6, y: 6 } })
   await expect(cal.getByTestId('cal-day')).toContainText('Late flyer')
   await expect(cal.getByTestId('cal-day')).toContainText('overdue 2 days')
   await expect(cal.getByTestId(`cal-${lateDay}`).locator('[data-overdue]')).toHaveCount(1)
@@ -615,7 +620,7 @@ test('the calendar puts work on its due day and marks what is overdue', async ({
 test('a manager on a field day adds a task for themselves from Your day', async ({ page, loginAs }) => {
   await task('manager', 'manager', dayFromToday(-3), 'Old follow-up')
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
 
   // Their own count, overdue included, sits on the My tasks row under Today.
   const row = page.getByRole('button', { name: /^My tasks/ })
@@ -665,6 +670,9 @@ test('the board is the default; a card drags to a column it may go to, and a for
   await expect(page.getByTestId('task-board')).toBeVisible()
 
   const drag = async (cardId: string, col: string) => {
+    // On a phone the card's column may be off to the side: bring it on screen
+    // first, or the press lands on nothing.
+    await page.getByTestId(`card-${cardId}`).scrollIntoViewIfNeeded()
     const from = (await page.getByTestId(`card-${cardId}`).boundingBox())!
     await page.mouse.move(from.x + 20, from.y + 15)
     await page.mouse.down()
@@ -799,7 +807,7 @@ test('My activity fills in from the manager\'s own task actions that day, with a
   // Yesterday's work is not today's.
   await task('manager', 'manager', dayFromToday(-1), 'Old follow-up')
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByRole('button', { name: 'New task' }).click()
   await page.getByTestId('task-form').getByPlaceholder('e.g. Design the Diwali poster').fill('Call the distributor')
@@ -821,7 +829,7 @@ test('My activity fills in from the manager\'s own task actions that day, with a
   await page.getByTestId('day-note').getByRole('button', { name: 'Save note' }).click()
   await expect(page.getByTestId('day-note')).toContainText('Saved')
   await page.reload()
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My activity/ }).click()
   await page.getByRole('button', { name: 'A day', exact: true }).click()
   await expect(page.getByLabel('Additional note on the day')).toHaveValue('Afternoon went on the stock dispute.')
@@ -843,7 +851,7 @@ test('two tasks with the same name are told apart by their code, and either can 
   await task('manager', 'manager', dayFromToday(1), 'Call the distributor')
   await task('manager', 'manager', dayFromToday(1), 'Print the price list')
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
 
   const cards = page.locator('[data-testid^="card-"]')
@@ -870,7 +878,7 @@ test('a follow-up from a meeting goes to an office worker, who never sees the me
   await openDay('staff', todayLocal())  // office staff work on tasks only in a started day
   await reportsTo('staff', 'manager')
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByRole('button', { name: 'New task' }).click()
   await page.getByTestId('task-kind').getByRole('button', { name: 'Meeting' }).click()
@@ -883,7 +891,7 @@ test('a follow-up from a meeting goes to an office worker, who never sees the me
   const form = page.getByTestId('task-linked-form').getByTestId('task-form')
   await form.getByPlaceholder('e.g. Design the Diwali poster').fill('Send Kochi the price list')
   await form.getByText(/\(you\)/).click()
-  await page.getByRole('option', { name: /Sana Staff/ }).click()
+  await form.getByText('Sana Staff', { exact: true }).click()
   await form.getByRole('button', { name: 'Add follow-up' }).click()
   await expect(page.getByTestId('task-followups')).toContainText('Send Kochi the price list')
 
@@ -897,7 +905,7 @@ test('whoever set a task deletes it after confirming, and the person it was for 
   await reportsTo('staff', 'manager')
   await task('staff', 'manager', dayFromToday(0), 'Throwaway brief')
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await page.locator('[data-testid^="card-"]').filter({ hasText: 'Throwaway brief' }).click()
@@ -922,12 +930,12 @@ test('whoever set a task deletes it after confirming, and the person it was for 
 
 /** The manager asks Asha Admin from My tasks. */
 async function askAdmin(page: import('@playwright/test').Page, what: string) {
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByRole('button', { name: 'New task' }).click()
   await page.getByTestId('task-kind').getByRole('button', { name: 'Ask an admin' }).click()
   await page.getByTestId('task-ask-of').getByText('Pick an admin').click()
-  await page.getByRole('option', { name: /Asha Admin/ }).click()
+  await page.getByTestId('task-ask-of').getByText('Asha Admin', { exact: true }).click()
   await page.getByTestId('task-form').getByPlaceholder('e.g. Design the Diwali poster').fill(what)
   await page.getByTestId('task-form').getByRole('button', { name: 'Send request' }).click()
   await expect(page.getByTestId('task-asked')).toContainText('1 waiting')
@@ -945,7 +953,7 @@ test('a manager asks an admin; the admin accepts and it becomes their task', asy
   await expect(admin.getByTestId('task-request')).toContainText('It is your task now.')
 
   await page.reload()
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await expect(page.getByTestId('task-asked')).toContainText('0 waiting')
 })
@@ -963,7 +971,7 @@ test('an admin declines a request with a reason, and the manager sees why', asyn
   await expect(admin.getByTestId('task-request')).toContainText('Both vans are booked')
 
   await page.reload()
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByTestId('task-asked').getByText(/Asked of admins/).click()
   await expect(page.getByTestId('task-asked')).toContainText('Both vans are booked')
@@ -972,7 +980,7 @@ test('an admin declines a request with a reason, and the manager sees why', asyn
 test('a meeting names only the people who report to the manager — not admins, not people with no manager', async ({ page, loginAs }) => {
   await reportsTo('rep', 'manager')
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByRole('button', { name: 'New task' }).click()
   await page.getByTestId('task-kind').getByRole('button', { name: 'Meeting' }).click()
@@ -987,7 +995,7 @@ test('mentioning someone not on a task adds them to it; they find it under Share
   await reportsTo('staff', 'manager')
   await task('staff', 'manager', dayFromToday(0), 'Stall layout')
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByTestId('task-scope').getByRole('button', { name: 'My team', exact: true }).click()
   await page.locator('[data-testid^="card-"]').filter({ hasText: 'Stall layout' }).click()

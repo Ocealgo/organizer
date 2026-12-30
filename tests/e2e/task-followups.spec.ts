@@ -37,7 +37,8 @@ test('Create follow-up starts from the task: its name, person and labels; both e
 
   // The follow-up names where it came from, and opens it.
   await section.getByRole('button', { name: /Follow-up: Brochure layout/ }).click()
-  await expect(page.getByTestId('task-followup-of')).toContainText('“Brochure layout”')
+  await expect(page.getByTestId('task-followup-of')).toContainText('Follow-up of')
+  await expect(page.getByTestId('task-followup-of')).toContainText('Brochure layout')
   await page.getByTestId('task-followup-of').getByRole('button', { name: /^Brochure layout/ }).click()
   await expect(page.getByTestId('task-detail')).toContainText('Brochure layout')
 })

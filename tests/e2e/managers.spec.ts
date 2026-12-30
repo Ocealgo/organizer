@@ -122,7 +122,7 @@ test('a manager who did not start a past working day shows as absent', async ({ 
 test('a manager cannot work on tasks before starting the day, and can as soon as it is started', async ({ page, loginAs }) => {
   await task('manager', 'manager', dayFromToday(0), 'Call the distributor')
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
 
   // Seen, but locked.
@@ -130,19 +130,23 @@ test('a manager cannot work on tasks before starting the day, and can as soon as
   await expect(page.getByRole('button', { name: 'New task' })).toBeDisabled()
   await page.locator('[data-testid^="card-"]').filter({ hasText: 'Call the distributor' }).click()
   await expect(page.getByTestId('task-detail').getByTestId('task-gate')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'In progress' })).toBeDisabled()
+  // The status is one control now, and it does not open.
+  const status = page.getByTestId('task-status-control').getByRole('button')
+  await expect(status).toBeDisabled()
 
   // The day started (from anywhere): the same page opens up.
   await openDay('manager', todayLocal())
   await expect(page.getByTestId('task-gate')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'In progress' })).toBeEnabled()
+  await expect(status).toBeEnabled()
+  await status.click()
+  await expect(page.getByRole('menuitem', { name: 'In progress', exact: true })).toBeVisible()
 })
 
 test('a manager makes a meeting from New task, and the admin sees it in Monitor managers', async ({ page, loginAs, asAlso }) => {
   await openDay('manager', todayLocal())
   await loginAs('manager')
   // What I did is gone: meetings are tasks.
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await expect(page.getByRole('button', { name: /^What I did/ })).toHaveCount(0)
   await page.getByRole('button', { name: /^My tasks/ }).click()
   await page.getByRole('button', { name: 'New task' }).click()

@@ -74,7 +74,7 @@ test.describe('seeing the line', () => {
 
   test('a manager with no reportees sees no My team section', async ({ page, loginAs }) => {
     await loginAs('managerPlus')
-    await expect(page.getByText('Needs you today')).toBeVisible()
+    await expect(page.getByText('Needs you today', { exact: true })).toBeVisible()
     await expect(page.getByTestId('my-team')).toHaveCount(0)
   })
 

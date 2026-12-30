@@ -41,6 +41,21 @@ const TINY_JPEG = Buffer.from(
   'base64',
 )
 
+/**
+ * Keep the browser off the internet for the one thing that reaches for it.
+ *
+ * On a phone browser Firebase Auth loads Google's sign-in helper
+ * (apis.google.com) before it reports who is signed in, and waits up to 30s
+ * for it. The suite runs on emulators and never uses that helper, but a slow
+ * or absent connection still left a phone-sized test sitting on "Loading
+ * Ocealgo" until it timed out — a different few tests each run, never on
+ * desktop. Refused at once here, Auth carries on as it does when the helper
+ * fails to load.
+ */
+async function offTheInternet(ctx: import('@playwright/test').BrowserContext): Promise<void> {
+  await ctx.route(/^https:\/\/apis\.google\.com\//, route => route.abort())
+}
+
 export const test = base.extend<AppFixtures>({
   /**
    * A freshly wiped and reseeded world, before every test in every file.
@@ -73,6 +88,7 @@ export const test = base.extend<AppFixtures>({
   // The browser runs on the suite's clock, the same day the seeds write.
   context: async ({ context }, use) => {
     await shiftClock(context)
+    await offTheInternet(context)
     await use(context)
   },
 
@@ -122,6 +138,7 @@ export const test = base.extend<AppFixtures>({
       })
       opened.push(ctx)
       await shiftClock(ctx)
+      await offTheInternet(ctx)
       const p = await ctx.newPage()
       const u = USERS[who]
       await p.goto('/')

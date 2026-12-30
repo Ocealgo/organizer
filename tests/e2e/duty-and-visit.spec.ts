@@ -239,7 +239,7 @@ test.describe('an outlet visit', () => {
 
     // Both halves of the job, and their own day is what they land on.
     await expect(page.getByRole('button', { name: 'Your team', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Your day' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('button', { name: 'Your day', exact: true })).toHaveAttribute('aria-pressed', 'true')
 
     // No meter question at all, no reading, no explanation. An officer is held
     // to the reading because it evidences a distance claim; a manager on a
