@@ -78,7 +78,10 @@ test('a sales manager has no Monitor managers row', async ({ page, loginAs }) =>
 
 test('Sales is one screen, with Field and Online as its channels', async ({ page, loginAs }) => {
   await loginAs('admin')
-  await page.getByRole('button', { name: 'Sales', exact: true }).first().click()
+  // Sales is a section of its own: a link in the sidebar on a computer, a
+  // button on the bottom bar on a phone.
+  await page.getByRole('link', { name: 'Sales', exact: true })
+    .or(page.getByRole('button', { name: 'Sales', exact: true })).first().click()
   await expect(page.getByRole('button', { name: 'Field', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Online', exact: true }).click()
   await expect(page.getByText(/same products and targets/)).toBeVisible()

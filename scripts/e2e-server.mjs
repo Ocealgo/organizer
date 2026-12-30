@@ -30,5 +30,12 @@ const command =
   + ' --project demo-ocealgo'
   + ` "${app}"`
 
-const child = spawn(command, { stdio: 'inherit', shell: true })
+// The emulator gives the functions 10 seconds to load, and on a busy machine
+// they can take longer. It then carries on with no functions at all, saying so
+// only in firebase-debug.log, and every spec that leans on one (signing in by
+// mobile number, password resets, call-backs, task links) fails for no visible
+// reason. A minute is allowed instead (the value is in seconds).
+const env = { ...process.env, FUNCTIONS_DISCOVERY_TIMEOUT: process.env.FUNCTIONS_DISCOVERY_TIMEOUT ?? '60' }
+
+const child = spawn(command, { stdio: 'inherit', shell: true, env })
 child.on('exit', code => process.exit(code ?? 1))

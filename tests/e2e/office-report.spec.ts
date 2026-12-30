@@ -59,9 +59,11 @@ test('ranking switches measure, and the plan section says when nobody has a plan
 
 test('another manager sees none of Sana\'s work; an admin sees it under Everyone', async ({ page, loginAs, asAlso }) => {
   await finishedTask('staff', 'staff', dayFromToday(0), 'Story', { doneDaysLate: 0 })
+  // Nobody in the office reports to Meena, so the report is not offered to
+  // her at all: Office work keeps only her own Tasks.
   await loginAs('managerPlus')
-  await openReport(page)
-  await expect(page.getByText('No office staff to show')).toBeVisible()
+  await expect(page.getByTestId('modules-office').getByRole('button', { name: /^Tasks/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Office work report/ })).toHaveCount(0)
 
   const admin = await asAlso('admin')
   await openReport(admin)

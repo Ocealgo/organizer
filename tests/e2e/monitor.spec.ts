@@ -382,7 +382,9 @@ test.describe('the report', () => {
 
     await partyPlace('party_dist', 'Vyttila')
     await partyPlace('party_pharmacy', 'Kaloor')
+    // A reload lands a manager back on Your day; the report is on Your team.
     await page.reload()
+    await page.getByRole('button', { name: 'Your team', exact: true }).click()
     await openReport(page)
     await expect(area).toContainText('Aluva, Kaloor')
     await area.getByRole('button', { name: '+ 1 more' }).click()

@@ -18,7 +18,7 @@ test.describe('signing in', () => {
 
   test('an admin lands on the dashboard', async ({ page, loginAs }) => {
     await loginAs('admin')
-    await expect(page.getByText('Needs you today')).toBeVisible()
+    await expect(page.getByText('Needs you today', { exact: true })).toBeVisible()
   })
 
   test('a pending account is held at the door', async ({ page }) => {

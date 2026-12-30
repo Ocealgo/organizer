@@ -23,8 +23,9 @@ test('a manager splits a task into sub-tasks; the parent counts them as they are
   await page.goto(link(id))
   await page.getByRole('button', { name: 'Task actions' }).click()
   await page.getByRole('menuitem', { name: 'Add sub-task' }).click()
+  // The heading sits on the box around the form.
+  await expect(page.getByTestId('task-linked-form')).toContainText('Sub-task of “Launch kit”')
   const form = page.getByTestId('task-linked-form').getByTestId('task-form')
-  await expect(form).toContainText('Sub-task of “Launch kit”')
   await form.getByPlaceholder('e.g. Design the Diwali poster').fill('Print the leaflets')
   await form.getByRole('button', { name: 'Add sub-task' }).click()
   const subs = page.getByTestId('task-subtasks')

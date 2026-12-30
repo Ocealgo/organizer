@@ -42,6 +42,8 @@ test('blocking their own task tells their manager, and Monitor office staff show
   const id = await task('staff', 'staff', dayFromToday(0), 'Write the brochure copy')
   await loginAs('staff')
   await page.getByTestId('office-day').getByRole('button', { name: 'Start day' }).click()
+  // The day has to be saved before leaving the page, or the task opens locked.
+  await expect(page.getByTestId('office-day')).toContainText('On since')
   await page.goto(`/?go=tasks&task=${id}`)
   await page.getByTestId('task-status-control').getByRole('button').click()
   await page.getByRole('menuitem', { name: 'Blocked', exact: true }).click()

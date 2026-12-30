@@ -33,7 +33,11 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  timeout: 45_000,
+  // A hand-off spec signs two people in and loads the app four or five times.
+  // That is 10–20s on a good day, but the dev server serves a few hundred
+  // modules per load and a busy machine can take 10s over each one, which put
+  // those specs past 45s with every step still passing.
+  timeout: 60_000,
   expect: { timeout: 10_000 },
 
   reporter: process.env.CI

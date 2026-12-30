@@ -160,7 +160,7 @@ test("a manager sees the leads their own people made, with whose they are", asyn
   await expect.poll(() => storedField(`leads/${NEW_NUMBER}`, 'viewerUids')).toEqual(['e2e_rep', 'e2e_manager'])
 
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await openCalls(page)
   const row = page.getByRole('button', { name: /Thomas Traders/ })
   await expect(row).toContainText('Ravi Rep’s')
@@ -249,7 +249,7 @@ test('the manager opens the call-back, logs the call from it, and that closes it
   await expect.poll(async () => (await callBackTasks(`lead_${NEW_NUMBER}`)).length, { timeout: 20_000 }).toBe(1)
 
   await loginAs('manager')
-  await page.getByRole('button', { name: 'Your day' }).click()
+  await page.getByRole('button', { name: 'Your day', exact: true }).click()
   await page.getByRole('button', { name: /^My tasks/ }).click()
   const card = page.locator('[data-testid^="card-"]').filter({ hasText: 'Call back Thomas Traders' })
   await expect(card).toContainText('from Ravi’s call')

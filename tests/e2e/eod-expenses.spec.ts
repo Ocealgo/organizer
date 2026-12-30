@@ -114,7 +114,7 @@ test.describe('a manager in the field', () => {
   test('a day with no shop visits offers no expenses', async ({ page, loginAs }) => {
     await closedDay('manager', todayLocal(), { km: 47 })
     await loginAs('manager')
-    await page.getByRole('button', { name: 'Your day' }).click()
+    await page.getByRole('button', { name: 'Your day', exact: true }).click()
     await expect(page.getByText(/Done for the day/)).toBeVisible()
     await expect(page.getByText('Today’s expenses')).toHaveCount(0)
   })
@@ -123,7 +123,7 @@ test.describe('a manager in the field', () => {
     await closedDay('manager', todayLocal(), { km: 47 })
     await outletVisit('manager', todayLocal(), 'party_shop', false)
     await loginAs('manager')
-    await page.getByRole('button', { name: 'Your day' }).click()
+    await page.getByRole('button', { name: 'Your day', exact: true }).click()
     await expect(page.getByText('Today’s expenses')).toBeVisible()
   })
 })
