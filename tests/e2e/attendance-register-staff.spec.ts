@@ -67,30 +67,6 @@ test('with the switch on they open the register, see everyone, and download it',
   await expect(page.getByRole('gridcell', { name: `${todayLocal()}: Present` })).toBeVisible()
 })
 
-test('the Attendance tab shows each person\'s salary, what is deducted, and paid and unpaid leave', async ({ page, loginAs }) => {
-  await setAccount('rep', { joinedOn: '2024-04-01' })
-  await salaryOf('rep', 31000, aMonday.slice(0, 7))
-  await salaryOf('rep2', 22000, aMonday.slice(0, 7))
-  await autoMarkedLeave('rep', aMonday, 'full_day')
-  await registerSwitch('staff', true)
-
-  await loginAs('staff')
-  await page.getByTestId('staff-salaries').click()
-  await page.getByRole('button', { name: 'Attendance', exact: true }).click()
-  await page.getByRole('button', { name: 'Previous month' }).click()
-
-  // A day with no punch-in: unpaid, and a day's pay comes off.
-  await expect(page.getByTestId('register-salary-e2e_rep')).toHaveText('₹31,000')
-  await expect(page.getByTestId('register-deducted-e2e_rep')).toHaveText(`₹${Math.round(31000 / 30).toLocaleString('en-IN')}`)
-  await expect(page.getByTestId('register-unpaid-leave-e2e_rep')).toHaveText('1')
-  await expect(page.getByTestId('register-paid-leave-e2e_rep')).toHaveText('0')
-  // Nothing off: Nil, not a blank.
-  await expect(page.getByTestId('register-salary-e2e_rep2')).toHaveText('₹22,000')
-  await expect(page.getByTestId('register-deducted-e2e_rep2')).toHaveText('Nil')
-  // Nobody has set one for the manager.
-  await expect(page.getByTestId('register-salary-e2e_manager')).toHaveText('Not set')
-})
-
 test('the home card counts the month, and their own leave row says it is theirs', async ({ page, loginAs }) => {
   await registerSwitch('staff', true)
   await loginAs('staff')

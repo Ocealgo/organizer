@@ -10,9 +10,9 @@ import { useTeamDays } from './teamPay'
  * decides nothing: the accountant preparing the month's salaries.
  *
  * Two tabs. Attendance is the register an admin has under Leave, with the
- * same people on it, and four more columns a person: salary, what is
- * deducted, paid leave and unpaid leave. Salaries is the month in money: the
- * sum, a row a person, and the days behind each figure. None of what an admin
+ * same people on it: days only, since the money is one tab away. Salaries is
+ * the month in money: the sum, a row a person with their leave, salary and
+ * deduction, and the days behind each figure. None of what an admin
  * has around them is here: no requests to approve, no holidays to declare, no
  * appeals, no setting a salary, no locking a month. Admins' pay is never
  * listed.
@@ -44,7 +44,7 @@ export default function TeamRegister({ onBack, startOn = 'attendance' }: {
         )}
         {tab === 'attendance'
           ? <AttendanceRegister key={jump ? `${jump.uid}-${jump.month}` : 'register'} reps={users} leaves={ownLeave} holidays={holidays}
-              withPay initialMonth={jump?.month} initialRep={jump?.uid} />
+              initialMonth={jump?.month} initialRep={jump?.uid} />
           : <SalarySheet onSeeDays={(uid, month) => { setJump({ uid, month }); setTab('attendance') }} />}
       </div>
     </div>
