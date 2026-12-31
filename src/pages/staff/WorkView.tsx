@@ -290,7 +290,7 @@ export default function WorkView({ primary }: {
                 ? `${pendingLeave} request${pendingLeave === 1 ? '' : 's'} waiting on ${appUser.managerName || 'a manager'}`
                 : 'Apply for leave, see your month and your salary'}
               onClick={() => setScreen('leave')} />
-            {/* Switched on per person in Users: the accountant, for the month's salaries. */}
+            {/* One switch in Users opens both rows: the accountant, for the month's salaries. */}
             {canViewAttendance(appUser) && (
               <ListRow title="Attendance register"
                 desc="Everyone's present days, leave and absences for the month"

@@ -310,8 +310,8 @@ export default function UserManagement({ onBack }: Props) {
       role === 'sales_manager' && (!current || !wasManager)
         ? 'They start on the default manager permissions, which you can tune afterwards.'
         : '',
-      !wasManager && role !== 'sales_manager' && (current?.view_leave === true || current?.view_pay === true)
-        ? 'They will no longer be able to open the attendance register or the salaries; switch them on again if they still need them.'
+      !wasManager && role !== 'sales_manager' && current?.view_leave === true
+        ? 'They will no longer be able to open the attendance register or the salaries; switch it on again if they still need them.'
         : '',
       openTasks.length > 0
         ? `They have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}; Field staff have no tasks, so ${openTasks.length === 1 ? 'it goes' : 'they go'} to ${taskHeir.uid === appUser!.uid ? 'you' : taskHeir.name}.`
@@ -771,12 +771,12 @@ function PermissionEditor({ user, onChange, onApplyNewDefaults }: {
 
 // ── OFFICE STAFF SWITCHES ────────────────────────────────────────────────────
 /**
- * One thing an office Staff account can be let into, read-only: the
- * attendance register, or the salaries.
+ * The one thing an office Staff account can be let into, read-only: the
+ * attendance register and the salaries, together.
  *
- * Both are for the accountant, who prepares the month's salaries. They are per
- * person rather than tied to the job title, so a title can be renamed or
- * shared without handing either to anybody by accident.
+ * For the accountant, who prepares the month's salaries. It is per person
+ * rather than tied to the job title, so a title can be renamed or shared
+ * without handing it to anybody by accident.
  */
 function StaffSwitch({ testId, title, hint, on, disabled, onToggle }: {
   testId: string; title: string; hint: string
@@ -932,18 +932,12 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
           onApplyNewDefaults={onApplyNewDefaults} />
       )}
 
-      {/* The one switch an office Staff account can hold: the register, to read. */}
+      {/* The one switch an office Staff account can hold: attendance and salaries, to read. */}
       {viewerIsAdmin && isOfficeStaff(user) && user.status === 'approved' && (
-        <>
-          <StaffSwitch testId="register-switch" title="View attendance register"
-            hint="Everyone's present days, leave and absences, to read and download. For preparing salaries. Cannot approve or change anything."
-            on={user.permissions?.view_leave === true} disabled={isUpdating}
-            onToggle={on => onPermissionChange(user.uid, user.permissions ?? {}, 'view_leave', on)} />
-          <StaffSwitch testId="pay-switch" title="View salaries"
-            hint="What staff and managers are paid, their Loss of Pay and each month's total, to read and download. Also opens the attendance register. Cannot set a salary or lock a month, and never sees an admin's pay."
-            on={user.permissions?.view_pay === true} disabled={isUpdating}
-            onToggle={on => onPermissionChange(user.uid, user.permissions ?? {}, 'view_pay', on)} />
-        </>
+        <StaffSwitch testId="register-switch" title="View attendance and salaries"
+          hint="For whoever prepares salaries. Everyone's present days, leave and absences, and what staff and managers are paid with each month's total after Loss of Pay, to read and download. Cannot approve leave, set a salary or lock a month, and never sees an admin's pay."
+          on={user.permissions?.view_leave === true} disabled={isUpdating}
+          onToggle={on => onPermissionChange(user.uid, user.permissions ?? {}, 'view_leave', on)} />
       )}
     </CardShell>
   )

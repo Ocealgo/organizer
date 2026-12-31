@@ -944,14 +944,9 @@ export async function callTarget(
   })
 }
 
-/** Switch the attendance register on (or off) for an office Staff account, as an admin does in Users. */
+/** Switch attendance and salaries on (or off) for an office Staff account, as an admin does in Users. */
 export async function registerSwitch(who: UserKey, on: boolean): Promise<void> {
   await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({ permissions: { view_leave: on } })
-}
-
-/** Switch the salaries on (or off) for an office Staff account, as an admin does in Users. */
-export async function paySwitch(who: UserKey, on: boolean): Promise<void> {
-  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({ permissions: { view_pay: on } })
 }
 
 /** A monthly salary on the books from `from` (YYYY-MM), as an admin would have set it. */

@@ -4,24 +4,25 @@ import { testDate } from './fixtures/clock'
 import { localDateStr } from '../../src/utils/date'
 import {
   closedDay, approvedLeave, noOneOnDuty, noLeaveRecorded, todayLocal, registerSwitch, storedField,
-  paySwitch, salaryOf, autoMarkedLeave, setAccount,
+  salaryOf, autoMarkedLeave, setAccount,
 } from './fixtures/seed'
 
 /**
- * The accountant: an office Staff account with the attendance register
- * switched on in Users. They read everybody's month for the salaries, and
- * decide nothing.
+ * The accountant: an office Staff account with "View attendance and salaries"
+ * switched on in Users. One switch opens both the register and the pay list;
+ * they read everybody's month and what it comes to, and decide nothing.
  */
 test.beforeEach(async () => {
   await noOneOnDuty()
   await noLeaveRecorded()
 })
 
-test('office staff without the switch have no register row', async ({ page, loginAs }) => {
+test('office staff without the switch have neither row', async ({ page, loginAs }) => {
   await loginAs('staff')
   await expect(page.getByText('Hello, Sana')).toBeVisible()
   await expect(page.getByRole('button', { name: /^Leave/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Attendance register/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Salaries/ })).toHaveCount(0)
 })
 
 test('with the switch on they open the register, see everyone, and download it', async ({ page, loginAs }) => {
@@ -70,11 +71,13 @@ test('an admin switches the register on for office staff in Users', async ({ pag
   // The switch flips on screen before the write is acknowledged, so wait for the stored value.
   await expect.poll(() => storedField('users/e2e_staff', 'permissions')).toEqual({ view_leave: true })
 
+  // The one switch gives both rows.
   const sana = await asAlso('staff')
   await expect(sana.getByRole('button', { name: /Attendance register/ })).toBeVisible()
+  await expect(sana.getByRole('button', { name: /^Salaries/ })).toBeVisible()
 })
 
-// ── salaries: the second switch ──────────────────────────────────────────────
+// ── salaries: the same switch ────────────────────────────────────────────────
 
 const lastMonth = (() => { const d = testDate(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d })()
 /** The first Monday of last month. */
@@ -84,23 +87,14 @@ const aMonday = (() => {
   return localDateStr(d)
 })()
 
-test('the register switch alone shows no salaries', async ({ page, loginAs }) => {
-  await registerSwitch('staff', true)
-  await loginAs('staff')
-  await expect(page.getByRole('button', { name: /Attendance register/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Salaries/ })).toHaveCount(0)
-})
-
-test('with the pay switch they read salaries and the month after Loss of Pay, and change nothing', async ({ page, loginAs }) => {
+test('with the switch on they read salaries and the month after Loss of Pay, and change nothing', async ({ page, loginAs }) => {
   await setAccount('rep', { joinedOn: '2024-04-01' })
   await salaryOf('rep', 31000, aMonday.slice(0, 7))
   await salaryOf('admin', 90000, aMonday.slice(0, 7))
   await autoMarkedLeave('rep', aMonday, 'full_day')
-  await paySwitch('staff', true)
+  await registerSwitch('staff', true)
 
   await loginAs('staff')
-  // Pay is worked out from the register's days, so that opens too.
-  await expect(page.getByRole('button', { name: /Attendance register/ })).toBeVisible()
   await page.getByRole('button', { name: /^Salaries/ }).click()
   await expect(page.getByRole('heading', { name: 'Salaries' })).toBeVisible()
   await page.getByRole('button', { name: 'Previous month' }).click()
@@ -121,18 +115,4 @@ test('with the pay switch they read salaries and the month after Loss of Pay, an
     page.waitForEvent('download'), page.getByRole('button', { name: 'Download Excel' }).click(),
   ])
   expect(file.suggestedFilename()).toMatch(/^ocealgo-pay-.*\.xlsx$/)
-})
-
-test('an admin switches the salaries on for office staff in Users', async ({ page, loginAs, asAlso }) => {
-  await loginAs('admin')
-  await page.getByTestId('modules-team').getByRole('button', { name: /^People/ }).click()
-  await page.getByRole('button', { name: /^Active/ }).click()
-  await expect(page.getByTestId('user-e2e_manager').getByTestId('pay-switch')).toHaveCount(0)
-  const sw = page.getByTestId('user-e2e_staff').getByTestId('pay-switch')
-  await sw.click()
-  await expect(sw).toHaveAttribute('aria-pressed', 'true')
-  await expect.poll(() => storedField('users/e2e_staff', 'permissions')).toEqual({ view_pay: true })
-
-  const sana = await asAlso('staff')
-  await expect(sana.getByRole('button', { name: /^Salaries/ })).toBeVisible()
 })

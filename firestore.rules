@@ -159,32 +159,31 @@ service cloud.firestore {
         || (isSalesManager() && userData().get('permissions', {}).get(p, false) == true);
     }
 
-    // ── The attendance register, read-only ──────────────────────────────────
-    // Whoever holds view_leave, plus one case hasPerm() does not cover: an
-    // office Staff account an admin has switched it on for (the accountant,
-    // who counts the month's days for salaries). It opens the two team-wide
-    // reads the register is made of, leave records and duty days, and nothing
-    // else: every write below still asks hasPerm() or maySignOffFor(), which a
-    // Staff account never passes. Mirrors canViewAttendance in
+    // ── The accountant: attendance and salaries, read-only ──────────────────
+    // An office Staff account an admin has switched "View attendance and
+    // salaries" on for, in Users. It is stored as permissions.view_leave, the
+    // key a manager's Leave Tracker uses, but hasPerm() never passes for Staff,
+    // so it is read here. One switch for both because the month's salaries are
+    // worked out from the month's days.
+    //
+    // seesPay() opens the salaries and locked months of staff and managers,
+    // never an admin's. seesAttendance() opens the two team-wide reads the
+    // register and the pay list are made of, leave records and duty days, and
+    // is also true for a manager holding view_leave, who sees no salaries.
+    // Neither opens a write: those still ask hasPerm(), maySignOffFor() or
+    // mayPay(). Mirrors canViewPay and canViewAttendance in
     // src/auth/permissions.ts.
     function isOfficeStaff() {
       return approved()
         && userData().role in ['staff', 'online_sales', 'offline_marketing', 'online_marketing'];
     }
 
-    function seesAttendance() {
-      return hasPerm('view_leave')
-        || (isOfficeStaff() && userData().get('permissions', {}).get('view_leave', false) == true)
-        // Pay is worked out from the same days.
-        || seesPay();
+    function seesPay() {
+      return isOfficeStaff() && userData().get('permissions', {}).get('view_leave', false) == true;
     }
 
-    // The accountant's second switch: the salaries and locked months of staff
-    // and managers, to read. Never an admin's, and never a write: setting a
-    // salary and locking a month stay with mayPay(). Mirrors canViewPay in
-    // src/auth/permissions.ts.
-    function seesPay() {
-      return isOfficeStaff() && userData().get('permissions', {}).get('view_pay', false) == true;
+    function seesAttendance() {
+      return hasPerm('view_leave') || seesPay();
     }
 
     // ── Field-diff helpers ──────────────────────────────────────────────────

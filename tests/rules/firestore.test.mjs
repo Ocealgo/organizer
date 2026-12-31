@@ -3071,7 +3071,7 @@ describe('a mention in a comment brings someone onto a task', () => {
 
 // An accountant is an office Staff account with one switch an admin turned on
 // in Users: permissions.view_leave. It opens the register's two team-wide
-// reads and not a single write.
+// reads and the salaries of staff and managers, and not a single write.
 describe('an office Staff account reading the attendance register', () => {
   const ACC = 'accountant_1'   // office staff, register switched on
   const PLAIN = 'office_1'     // office staff, no switch
@@ -3184,8 +3184,8 @@ describe('an office Staff account reading the attendance register', () => {
     await assertFails(getDoc(doc(asUser(PLAIN), 'duty_sessions', 'd1')))
   })
 
-  // ── the second switch: salaries ──────────────────────────────────────────
-  const PAY = 'accountant_pay'   // office staff with only the pay switch
+  // ── the same switch: salaries ────────────────────────────────────────────
+  const PAY = ACC
   const salary = (uid, adminOnly = false) =>
     ({ uid, adminOnly, steps: [{ from: '2027-01', monthly: 26000, by: U.sa, byName: 'S', at: 1 }] })
   const payMonth = (uid, over = {}) => ({
@@ -3194,10 +3194,6 @@ describe('an office Staff account reading the attendance register', () => {
     lockedAt: 1, lockedBy: U.admin, lockedByName: 'A', ...over,
   })
   const withPay = () => seed(async (db) => {
-    await setDoc(doc(db, 'users', PAY), {
-      email: 'pay@ocealgo.test', name: PAY, role: 'staff', status: 'approved', createdAt: 1,
-      permissions: { view_pay: true },
-    })
     for (const [uid, only] of [[U.rep, false], [U.mgr, false], [U.admin, true]]) {
       await setDoc(doc(db, 'salaries', uid), salary(uid, only))
       await setDoc(doc(db, 'pay_months', `2026-01_${uid}`), payMonth(uid, { adminOnly: only }))
@@ -3205,7 +3201,7 @@ describe('an office Staff account reading the attendance register', () => {
   })
   const listed = (uid, name, ...by) => getDocs(query(collection(asUser(uid), name), ...by))
 
-  it('with the pay switch CAN read the salaries and locked months of staff and managers', async () => {
+  it('with the switch on CAN read the salaries and locked months of staff and managers', async () => {
     await withPay()
     await assertSucceeds(listed(PAY, 'salaries', where('adminOnly', '==', false)))
     await assertSucceeds(listed(PAY, 'pay_months', where('adminOnly', '==', false), where('month', '==', '2026-01')))
@@ -3213,7 +3209,7 @@ describe('an office Staff account reading the attendance register', () => {
     await assertSucceeds(getDoc(doc(asUser(PAY), 'pay_months', `2026-01_${U.rep}`)))
   })
 
-  it("with the pay switch CANNOT read an admin's salary or month, nor list everything", async () => {
+  it("with the switch on CANNOT read an admin's salary or month, nor list everything", async () => {
     await withPay()
     await assertFails(getDoc(doc(asUser(PAY), 'salaries', U.admin)))
     await assertFails(getDoc(doc(asUser(PAY), 'pay_months', `2026-01_${U.admin}`)))
@@ -3221,13 +3217,7 @@ describe('an office Staff account reading the attendance register', () => {
     await assertFails(listed(PAY, 'pay_months'))
   })
 
-  it('with the pay switch CAN read the duty days and leave the pay is worked out from', async () => {
-    await withPay()
-    await assertSucceeds(getDocs(collection(asUser(PAY), 'leave_records')))
-    await assertSucceeds(getDoc(doc(asUser(PAY), 'duty_sessions', 'd1')))
-  })
-
-  it('with the pay switch CANNOT set a salary, lock a month or unlock one', async () => {
+  it('with the switch on CANNOT set a salary, lock a month or unlock one', async () => {
     await withPay()
     await assertFails(setDoc(doc(asUser(PAY), 'salaries', U.rep2), salary(U.rep2)))
     await assertFails(setDoc(doc(asUser(PAY), 'salaries', U.rep), salary(U.rep)))
@@ -3238,20 +3228,17 @@ describe('an office Staff account reading the attendance register', () => {
     await assertFails(deleteDoc(doc(asUser(PAY), 'salaries', U.rep)))
   })
 
-  it('the register switch alone does NOT open the salaries', async () => {
+  it("without the switch CANNOT read anyone else's salary or month", async () => {
     await withPay()
-    await assertFails(listed(ACC, 'salaries', where('adminOnly', '==', false)))
-    await assertFails(getDoc(doc(asUser(ACC), 'salaries', U.rep)))
-    await assertFails(listed(ACC, 'pay_months', where('adminOnly', '==', false)))
+    await assertFails(listed(PLAIN, 'salaries', where('adminOnly', '==', false)))
+    await assertFails(getDoc(doc(asUser(PLAIN), 'salaries', U.rep)))
+    await assertFails(listed(PLAIN, 'pay_months', where('adminOnly', '==', false)))
   })
 
-  it('the pay switch means nothing on a field account, a manager, or once deactivated', async () => {
+  // A manager's view_leave is the Leave Tracker, and shows no salaries.
+  it('the same key opens no salaries for a field account, a manager, or once deactivated', async () => {
     await withPay()
-    await seed(async (db) => {
-      await updateDoc(doc(db, 'users', FIELD), { permissions: { view_pay: true } })
-      await updateDoc(doc(db, 'users', U.mgrPlus), { 'permissions.view_pay': true })
-    })
-    for (const who of [FIELD, U.mgrPlus]) {
+    for (const who of [FIELD, U.mgr, U.mgrPlus]) {
       await assertFails(listed(who, 'salaries', where('adminOnly', '==', false)))
       await assertFails(getDoc(doc(asUser(who), 'salaries', U.rep)))
     }
