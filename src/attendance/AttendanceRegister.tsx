@@ -30,16 +30,19 @@ interface Props {
    * Only for a viewer the rules let read salaries (the accountant's page).
    */
   withPay?: boolean
+  /** Open on this month and this person's calendar, e.g. from the salary sheet. */
+  initialMonth?: string
+  initialRep?: string
 }
 
-export default function AttendanceRegister({ reps, leaves, holidays, withPay = false }: Props) {
+export default function AttendanceRegister({ reps, leaves, holidays, withPay = false, initialMonth, initialRep }: Props) {
   const { t } = useTheme()
   const today = localDateStr()
-  const [month, setMonth] = useState(localMonthStr())
+  const [month, setMonth] = useState(initialMonth ?? localMonthStr())
   const [sessions, setSessions] = useState<DutySession[]>([])
   const [loaded, setLoaded] = useState(false)
   const [readError, setReadError] = useState<string | null>(null)
-  const [openRep, setOpenRep] = useState<string | null>(null)
+  const [openRep, setOpenRep] = useState<string | null>(initialRep ?? null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {

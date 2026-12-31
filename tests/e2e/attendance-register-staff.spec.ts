@@ -9,9 +9,9 @@ import {
 
 /**
  * The accountant: an office Staff account with "View attendance and salaries"
- * switched on in Users. It gives them one page with two tabs, Attendance and
- * Salaries; they read everybody's month and what it comes to, and decide
- * nothing.
+ * switched on in Users. Their home gains a Staff salaries card, which opens one
+ * page with two tabs, Attendance and Salaries; they read everybody's month and
+ * what it comes to, and decide nothing.
  */
 test.beforeEach(async () => {
   await noOneOnDuty()
@@ -25,13 +25,13 @@ const aMonday = (() => {
   while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
   return localDateStr(d)
 })()
-const ROW = /Attendance and salaries/
 
-test('office staff without the switch have no such row', async ({ page, loginAs }) => {
+test('office staff without the switch have no Staff salaries card', async ({ page, loginAs }) => {
   await loginAs('staff')
   await expect(page.getByText('Hello, Sana')).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Leave/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: ROW })).toHaveCount(0)
+  await expect(page.getByTestId('staff-salaries')).toHaveCount(0)
+  // Their own leave row keeps its name: there is nothing to tell it apart from.
+  await expect(page.getByRole('button', { name: /^Leave & attendance/ })).toBeVisible()
 })
 
 test('with the switch on they open the register, see everyone, and download it', async ({ page, loginAs }) => {
@@ -40,8 +40,9 @@ test('with the switch on they open the register, see everyone, and download it',
   await registerSwitch('staff', true)
 
   await loginAs('staff')
-  await page.getByRole('button', { name: ROW }).click()
+  await page.getByTestId('staff-salaries').click()
   await expect(page.getByRole('heading', { name: 'Attendance and salaries' })).toBeVisible()
+  await page.getByRole('button', { name: 'Attendance', exact: true }).click()
 
   const ravi = page.getByTestId('register-row-e2e_rep')
   await expect(ravi.locator('td[data-mark="present"]')).toHaveCount(1)
@@ -74,7 +75,8 @@ test('the Attendance tab shows each person\'s salary, what is deducted, and paid
   await registerSwitch('staff', true)
 
   await loginAs('staff')
-  await page.getByRole('button', { name: ROW }).click()
+  await page.getByTestId('staff-salaries').click()
+  await page.getByRole('button', { name: 'Attendance', exact: true }).click()
   await page.getByRole('button', { name: 'Previous month' }).click()
 
   // A day with no punch-in: unpaid, and a day's pay comes off.
@@ -89,23 +91,59 @@ test('the Attendance tab shows each person\'s salary, what is deducted, and paid
   await expect(page.getByTestId('register-salary-e2e_manager')).toHaveText('Not set')
 })
 
-test('the Salaries tab shows the month after Loss of Pay, and changes nothing', async ({ page, loginAs }) => {
+test('the home card counts the month, and their own leave row says it is theirs', async ({ page, loginAs }) => {
+  await registerSwitch('staff', true)
+  await loginAs('staff')
+  const card = page.getByTestId('staff-salaries')
+  await expect(card).toContainText('Staff salaries')
+  // Everyone on the register: two reps, two managers and Sana herself.
+  await expect(card.getByTestId('staff-salaries-people')).toHaveText('5')
+  await expect(card.getByTestId('staff-salaries-deduction')).toHaveText('0')
+  await expect(page.getByRole('button', { name: /^My leave and salary/ })).toBeVisible()
+})
+
+test('the Salaries tab sums the month, opens a person, and changes nothing', async ({ page, loginAs }) => {
   await setAccount('rep', { joinedOn: '2024-04-01' })
   await salaryOf('rep', 31000, aMonday.slice(0, 7))
+  await salaryOf('rep2', 22000, aMonday.slice(0, 7))
   await salaryOf('admin', 90000, aMonday.slice(0, 7))
   await autoMarkedLeave('rep', aMonday, 'full_day')
   await registerSwitch('staff', true)
 
   await loginAs('staff')
-  await page.getByRole('button', { name: ROW }).click()
-  await page.getByRole('button', { name: 'Salaries', exact: true }).click()
+  // The card opens on Salaries.
+  await page.getByTestId('staff-salaries').click()
   await page.getByRole('button', { name: 'Previous month' }).click()
 
-  const row = page.getByTestId('pay-row-e2e_rep')
-  await expect(row).toContainText(`₹${(31000 - Math.round(31000 / 30)).toLocaleString('en-IN')}`)
-  await expect(row).toContainText('1 day unpaid')
-  await row.getByRole('button').first().click()
-  await expect(row).toContainText('No punch-in')
+  const day = Math.round(31000 / 30)
+  const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`
+  const total = page.getByTestId('pay-total')
+  await expect(total).toContainText(inr(53000))
+  await expect(total).toContainText(inr(day))
+  await expect(total).toContainText(inr(53000 - day))
+  await expect(total).toContainText('1 day, 1 person')
+  await expect(total).toContainText('Estimate, until an admin locks')
+
+  await expect(page.getByTestId('pay-unpaid-e2e_rep')).toHaveText('1')
+  await expect(page.getByTestId('pay-deduction-e2e_rep')).toHaveText(`−${inr(day)}`)
+  await expect(page.getByTestId('pay-net-e2e_rep')).toHaveText(inr(31000 - day))
+  await expect(page.getByTestId('pay-deduction-e2e_rep2')).toHaveText('Nil')
+  await expect(page.getByTestId('pay-total-row')).toContainText(inr(53000 - day))
+
+  // Only the people with a deduction.
+  await page.getByRole('button', { name: 'With a deduction 1' }).click()
+  await expect(page.getByTestId('pay-row-e2e_rep')).toBeVisible()
+  await expect(page.getByTestId('pay-row-e2e_rep2')).toHaveCount(0)
+  await page.getByRole('button', { name: /^Everyone/ }).click()
+
+  // A person, opened: the sum and the day behind it.
+  await page.getByTestId('pay-row-e2e_rep').click()
+  const detail = page.getByTestId('pay-detail')
+  await expect(detail).toContainText('Ravi Rep')
+  await expect(detail).toContainText(inr(31000 - day))
+  await expect(detail).toContainText(`One day is ${inr(day)}`)
+  await expect(detail).toContainText('No punch-in')
+  await expect(detail).toContainText('1 unpaid')
 
   // To read: no setting a salary, no locking, and no admin on the list.
   await expect(page.getByRole('button', { name: /Set salary|Change salary|Lock the month|Unlock/ })).toHaveCount(0)
@@ -116,6 +154,11 @@ test('the Salaries tab shows the month after Loss of Pay, and changes nothing', 
     page.waitForEvent('download'), page.getByRole('button', { name: 'Download Excel' }).click(),
   ])
   expect(file.suggestedFilename()).toMatch(/^ocealgo-pay-.*\.xlsx$/)
+
+  // From the person to their month, day by day, on the Attendance tab.
+  await detail.getByRole('button', { name: /day by day/ }).click()
+  await expect(page.getByText('the same calendar they see')).toBeVisible()
+  await expect(page.getByRole('gridcell', { name: `${aMonday}: Absent` })).toBeVisible()
 })
 
 test('an admin switches it on for office staff in Users', async ({ page, loginAs, asAlso }) => {
@@ -134,5 +177,5 @@ test('an admin switches it on for office staff in Users', async ({ page, loginAs
   await expect.poll(() => storedField('users/e2e_staff', 'permissions')).toEqual({ view_leave: true })
 
   const sana = await asAlso('staff')
-  await expect(sana.getByRole('button', { name: ROW })).toBeVisible()
+  await expect(sana.getByTestId('staff-salaries')).toBeVisible()
 })

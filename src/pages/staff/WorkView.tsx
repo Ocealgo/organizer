@@ -27,6 +27,7 @@ import MyPlan from '../plans/MyPlan'
 import { usePlan, PLAN_STATUS_LABEL } from '../../data/plans'
 import { canViewPay } from '../../auth/permissions'
 import TeamRegister from '../../attendance/TeamRegister'
+import StaffSalariesCard from './StaffSalariesCard'
 
 /**
  * Home for everybody who works in the office rather than the field: in-house
@@ -102,7 +103,7 @@ export default function WorkView({ primary }: {
   if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} tab={leaveTab}
     onBack={() => { setLeaveTab(undefined); setScreen('home') }} />
   // The row is only drawn for someone allowed in, and the rules refuse the rest.
-  if (screen === 'register' && canViewPay(appUser)) return <TeamRegister onBack={() => setScreen('home')} />
+  if (screen === 'register' && canViewPay(appUser)) return <TeamRegister startOn="salaries" onBack={() => setScreen('home')} />
   if (screen === 'plan') return <MyPlan onBack={() => setScreen('home')} onOpenTasks={() => setScreen('tasks')} />
   // Keyed by the task: a second tapped notification, with the board already
   // open, must open its own task, and initialTaskId is only read on mount.
@@ -271,7 +272,14 @@ export default function WorkView({ primary }: {
           </div>
         </Section>
 
-        <Section label="Your work">
+        {/* Switched on per person in Users: the accountant, for the month's salaries. */}
+        {canViewPay(appUser) && (
+          <Section label="For the whole company">
+            <StaffSalariesCard onOpen={() => setScreen('register')} />
+          </Section>
+        )}
+
+        <Section label={canViewPay(appUser) ? 'Yours' : 'Your work'}>
           <RowGroup>
             <ListRow title="All my tasks" desc="Any day, week or month, with the board"
               onClick={() => { setTaskId(undefined); setScreen('tasks') }} />
@@ -284,17 +292,12 @@ export default function WorkView({ primary }: {
             {primary && (
               <ListRow title={primary.title} desc={primary.desc} onClick={() => setScreen('primary')} />
             )}
-            <ListRow title="Leave & attendance"
+            {/* "My", for whoever also has everyone's: the two must not be mistaken for each other. */}
+            <ListRow title={canViewPay(appUser) ? 'My leave and salary' : 'Leave & attendance'}
               desc={pendingLeave > 0
                 ? `${pendingLeave} request${pendingLeave === 1 ? '' : 's'} waiting on ${appUser.managerName || 'a manager'}`
-                : 'Apply for leave, see your month and your salary'}
+                : canViewPay(appUser) ? 'Apply for leave, see your days and pay' : 'Apply for leave, see your month and your salary'}
               onClick={() => setScreen('leave')} />
-            {/* Switched on per person in Users: the accountant, for the month's salaries. */}
-            {canViewPay(appUser) && (
-              <ListRow title="Attendance and salaries"
-                desc="Everyone's days, leave and salary for the month"
-                onClick={() => setScreen('register')} />
-            )}
           </RowGroup>
         </Section>
       </div>
