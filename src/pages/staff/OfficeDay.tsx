@@ -8,6 +8,7 @@ import { useDutySession } from '../../hooks/useDutySession'
 import { getFixOrReason } from '../../device/location'
 import { useConfirm } from '../../hooks/useConfirm'
 import { localDateStr } from '../../utils/date'
+import { sweepCovers } from '../../attendance/pay'
 import type { AppUser, DutySession, LeaveRecord } from '../../types'
 import { PrimaryButton, GhostButton, inputStyle } from '../../components/ui'
 import DayActions from '../../components/DayActions'
@@ -83,11 +84,8 @@ function useCutoffs(uid: string | undefined, role: string | undefined): Cutoffs 
     (snap: any) => setHolidayToday(!snap.empty), () => {}), [])
   const at = (v: unknown, d: string) => (typeof v === 'string' && HHMM.test(v) ? v : d)
   const cfg = a ?? {}
-  const saved: string[] | null = Array.isArray(cfg.roles) && cfg.roles.length ? cfg.roles : null
-  const roles = saved ? (cfg.rolesVersion === 2 ? saved : [...saved, 'staff']) : ['offline_sales', 'sales_manager', 'staff']
   return {
-    applies: a !== null && cfg.enabled !== false && !!role && roles.includes(role)
-      && !(Array.isArray(cfg.exemptUids) && uid && cfg.exemptUids.includes(uid))
+    applies: a !== null && sweepCovers(cfg, { uid, role })
       && new Date().getDay() !== 0 && !holidayToday,
     halfDayAt: at(cfg.halfDayAt, '10:00'),
     fullDayAt: at(cfg.fullDayAt, '14:00'),

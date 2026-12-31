@@ -2,6 +2,7 @@ import type { DutySession, Holiday, LeaveRecord } from '../types'
 // With the extension, because the unit tests load this straight into Node.
 import { claimText, clockOf, correctionOf } from './appeals.ts'
 import type { Correction } from './appeals.ts'
+import { leaveLabel } from './leaveBalance.ts'
 
 /**
  * A rep's attendance, a day at a time — read the same way by the rep's own
@@ -147,6 +148,10 @@ function correctionText(d: Day): string {
   return `${hours} · approved by ${c.byName}`
 }
 
+/** " · Earned leave", on leave somebody asked for. */
+const forWhat = (d: Day) => (d.leave && leaveLabel(d.leave) ? ` · ${leaveLabel(d.leave)}` : '')
+const whichHalf = (d: Day) => (d.leave?.leaveHalf ? ` (${d.leave.leaveHalf})` : '')
+
 /** Half a day, after an appeal: which half was worked and which is leave. */
 const halfText = (d: Day) => d.leave?.leaveHalf === 'afternoon'
   ? 'Half day — morning worked, afternoon is leave' : 'Half day — afternoon worked, morning is leave'
@@ -171,11 +176,11 @@ export function statusOf(d: Day): { text: string; tone: 'good' | 'warn' | 'off' 
     case 'half':
       if (d.correction && d.leave?.leaveHalf) return { text: `${halfText(d)} · ${correctionText(d)}`, tone: 'warn' }
       return { text: d.appealPending ? 'Half day — appeal waiting'
-        : (d.automatic ? 'Half day — no punch-in in the morning' : 'Half day leave')
+        : (d.automatic ? 'Half day — no punch-in in the morning' : `Half day leave${whichHalf(d)}`)
           + (s ? ` · worked from ${hhmm(s.startAt)}` : ''), tone: 'warn' }
     case 'absent':
       return { text: d.appealPending ? 'Absent — appeal waiting' : 'Absent — no punch-in', tone: 'warn' }
-    case 'leave': return { text: `On leave — full day${d.leave?.reason ? ` · ${d.leave.reason}` : ''}`, tone: 'muted' }
+    case 'leave': return { text: `On leave — full day${forWhat(d)}`, tone: 'muted' }
     case 'requested': return { text: 'Leave requested — not approved yet', tone: 'warn' }
     case 'holiday': return { text: off, tone: 'off' }
     case 'off': return { text: 'Sunday', tone: 'off' }
@@ -242,13 +247,17 @@ export function summaryOf(days: Day[]): Summary {
  * PDF alike. The same columns as the leave report, so the two read the same.
  * `days` marks a count that can end in a half.
  */
-export const REGISTER_TOTALS: { head: string; title: string; of: (s: Summary) => number; days?: boolean; key?: boolean }[] = [
+export type RowTotals = Summary & { EL: number; SL: number; lop: number }
+export const REGISTER_TOTALS: { head: string; title: string; of: (s: RowTotals) => number; days?: boolean; key?: boolean }[] = [
   { head: 'Working days', title: 'Days due to be worked in the month — not Sundays, not holidays', of: s => s.scheduled },
   { head: 'Present', title: 'Working days present so far', of: s => s.present },
   { head: 'Half days', title: 'Half days — half-day leave, or no punch-in by the morning cutoff', of: s => s.half },
   { head: 'Leave taken', title: 'Days off in total: a full day of leave or an absence is one, a half day is half — two half days are one day', of: s => s.leaveDays, days: true, key: true },
   { head: 'Applied', title: 'Leave the person asked for and a manager approved, in days', of: s => s.appliedDays, days: true },
   { head: 'Automatic', title: 'Leave the app marked because there was no punch-in, in days', of: s => s.autoDays, days: true },
+  { head: 'EL', title: 'Paid earned leave taken, in days', of: s => s.EL, days: true },
+  { head: 'SL', title: 'Paid sick leave taken, in days', of: s => s.SL, days: true },
+  { head: 'LOP', title: 'Loss of Pay: leave beyond the balance, no punch-in, and days off nobody approved', of: s => s.lop, days: true },
 ]
 
 /** A count of days that may end in a half: 3, 2½, ½. */
@@ -319,13 +328,13 @@ function describeWorked(d: Day): string {
     case 'half':
       if (d.correction && d.leave?.leaveHalf) return `${halfText(d)} · ${correctionText(d)}`
       return (d.automatic ? 'Half day, marked automatically — no punch-in by the morning cutoff'
-        : 'Half day of leave, approved')
+        : `Half day of leave${whichHalf(d)}, approved${forWhat(d)}`)
         + (s ? ` · worked from ${hhmm(s.startAt)}` : '')
         + (d.appealPending ? ' · appeal with your manager' : '')
     case 'absent':
       return 'Absent, marked automatically — no punch-in by the afternoon cutoff'
         + (d.appealPending ? ' · appeal with your manager' : '')
-    case 'leave': return `Leave, approved${d.leave?.reason ? ` · ${d.leave.reason}` : ''}`
+    case 'leave': return `Leave, approved${forWhat(d)}`
     case 'requested': return 'Leave requested, waiting for approval'
     case 'holiday':
       return `Holiday — ${d.holiday ?? ''}`.replace(/ — $/, '')

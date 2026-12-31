@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
-import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc, getDocs } from 'firebase/firestore'
+import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc, getDoc, getDocs } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { onSnapshot } from '../../data/live'
 import { db, functions } from '../../firebase'
 import { AppUser, UserRole, Permission, PermissionMap, Designation, Task } from '../../types'
 import { reassignTask, refreshTaskViewers, isFinished } from '../../data/tasks'
 import CustomSelect from '../../components/CustomSelect'
+import DateInput from '../../components/DateInput'
 import { canSee } from '../../data/team'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
@@ -137,7 +138,16 @@ export default function UserManagement({ onBack }: Props) {
   ) => {
     setUpdating(uid)
     try {
-      await updateDoc(doc(db, 'users', uid), payload)
+      const batch = writeBatch(db)
+      batch.update(doc(db, 'users', uid), payload)
+      // Becoming an admin, or stopping, changes who may see their salary. In the
+      // same write, so it is never left in view of the other admins.
+      if (viewerIsAdmin && typeof payload.role === 'string') {
+        const salary = await getDoc(doc(db, 'salaries', uid)).catch(() => null)
+        const adminOnly = ['admin', 'super_admin'].includes(payload.role)
+        if (salary?.exists() && salary.data().adminOnly !== adminOnly) batch.update(salary.ref, { adminOnly })
+      }
+      await batch.commit()
     } catch (e: any) {
       const denied = e?.code === 'permission-denied'
       // Report what was actually attempted — guessing at the cause from a bare
@@ -246,6 +256,10 @@ export default function UserManagement({ onBack }: Props) {
       ? { designationId: des.id, designation: des.name }
       : { designationId: deleteField(), designation: deleteField() })
   }
+
+  /** The day somebody joined: their leave is credited from that month. */
+  const setJoinedOn = async (uid: string, joinedOn: string) =>
+    run(uid, 'change the day they joined', { joinedOn })
 
   const reactivateUser = async (uid: string, role: UserRole) =>
     run(uid, 'bring this account back', {
@@ -519,6 +533,7 @@ export default function UserManagement({ onBack }: Props) {
                   reporteeCount={reporteesOf(u.uid).length}
                   onManagerChange={setManager}
                   onDesignationChange={setDesignation}
+                  onJoinedOnChange={setJoinedOn}
                   onDeactivate={deactivateUser}
                   onResetPassword={resetPassword}
                   onRoleChange={changeRole}
@@ -796,12 +811,13 @@ function RegisterSwitch({ on, disabled, onToggle }: {
 }
 
 // ── ACTIVE ───────────────────────────────────────────────────────────────────
-function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers, designations, reporteeCount, onManagerChange, onDesignationChange, onDeactivate, onResetPassword, onRoleChange, onPermissionChange, onApplyNewDefaults }: {
+function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers, designations, reporteeCount, onManagerChange, onDesignationChange, onJoinedOnChange, onDeactivate, onResetPassword, onRoleChange, onPermissionChange, onApplyNewDefaults }: {
   user: AppUser; updating: string | null; currentUser: AppUser
   viewerIsAdmin: boolean; roles: UserRole[]
   managers: AppUser[]; designations: Designation[]; reporteeCount: number
   onManagerChange: (uid: string, managerId: string) => void
   onDesignationChange: (uid: string, designationId: string) => void
+  onJoinedOnChange: (uid: string, joinedOn: string) => void
   onDeactivate: (uid: string, name: string) => void
   onResetPassword: (uid: string, name: string) => void
   onRoleChange: (uid: string, role: UserRole, current?: PermissionMap) => void
@@ -894,6 +910,7 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
           designationId={user.designationId ?? ''} designations={designations}
           onDesignation={id => onDesignationChange(user.uid, id)} />
       )}
+      {canEditLine && <JoinedOn value={user.joinedOn ?? ''} onSave={d => onJoinedOnChange(user.uid, d)} />}
 
       {isSuper && (
         <div style={{ fontSize: 13, color: t.text3, marginTop: 10 }}>
@@ -1034,6 +1051,27 @@ function ReportingFields({ role, managerId, managers, onManager, designationId, 
               ...desChoices.map(d => ({ value: d.id!, label: d.name })),
             ]} />
         )}
+      </div>
+    </div>
+  )
+}
+
+// ── JOINING DATE ─────────────────────────────────────────────────────────────
+/** Saved once a whole date is in: typing a year passes through years like 0002. */
+function JoinedOn({ value, onSave }: { value: string; onSave: (date: string) => void }) {
+  const { t } = useTheme()
+  const [date, setDate] = useState(value)
+  useEffect(() => setDate(value), [value])
+  const change = (d: string) => {
+    setDate(d)
+    if (d >= '2000-01-01' && d < '2100-01-01' && d !== value) onSave(d)
+  }
+  return (
+    <div data-testid="joined-on" style={{ marginTop: 14, maxWidth: 260 }}>
+      <div style={{ marginBottom: 8 }}><Eyebrow>Joined on</Eyebrow></div>
+      <DateInput type="date" value={date} onChange={change} ariaLabel="Joined on" />
+      <div style={{ fontSize: 12.5, color: t.text3, marginTop: 6 }}>
+        {value ? 'Leave is credited from this month.' : 'Not set: leave is credited from the month the account was made.'}
       </div>
     </div>
   )

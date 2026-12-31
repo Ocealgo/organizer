@@ -8,6 +8,8 @@ import { localDateStr, localMonthStr } from '../utils/date'
 import { GhostButton } from '../components/ui'
 import { HolidayNote } from '../components/DayPicker'
 import AttendanceCalendar from './AttendanceCalendar'
+import { monthPay } from './pay'
+import { useSweepCovers } from '../data/pay'
 import { Day, MARK_LETTER, MARK_LABEL, REGISTER_TOTALS as TOTALS, datesOfMonth, describe, fmtDays, monthOf, summaryOf } from './attendance'
 
 
@@ -50,11 +52,13 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
     )
   }, [month])
 
+  const covers = useSweepCovers()
   const people = useMemo(() => [...reps].sort((a, b) => a.name.localeCompare(b.name)), [reps])
   const rows = useMemo(() => people.map(r => {
     const days = monthOf(r.uid, month, today, sessions, leaves, holidays)
-    return { rep: r, days, sum: summaryOf(days) }
-  }), [people, month, today, sessions, leaves, holidays])
+    const { EL, SL, lop } = monthPay(r, month, { today, sessions, leaves, holidays, punchesIn: covers(r) })
+    return { rep: r, days, sum: { ...summaryOf(days), EL, SL, lop } }
+  }), [people, month, today, sessions, leaves, holidays, covers])
   const dates = datesOfMonth(month)
 
   // Today, across the team, for the month that contains it.
@@ -221,6 +225,7 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
         {' · '}a shaded <b style={{ color: t.good }}>P</b> underlined in red was worked on a day off.
         {' '}<b>Leave taken</b> adds up the days off: a leave or an absence is one, a half day is half, so two half days make one —
         {' '}split into <b>Applied</b> (asked for and approved) and <b>Automatic</b> (no punch-in).
+        {' '}<b>EL</b> and <b>SL</b> are paid earned and sick leave; <b>LOP</b> is Loss of Pay.
         {' '}Attendance as the app recorded it. Tap a name for that rep's own calendar, with times and reasons.
       </div>
     </div>

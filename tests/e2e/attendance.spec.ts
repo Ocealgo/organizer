@@ -29,7 +29,8 @@ test.describe('a rep reading their own month', () => {
   test('a worked day is present, and says when it ran', async ({ page, loginAs }) => {
     await closedDay('rep', todayLocal(), { km: 47 })
     await loginAs('rep')
-    await page.getByRole('button', { name: /My attendance/ }).click()
+    await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+    await page.getByRole('button', { name: 'Attendance', exact: true }).click()
 
     const cell = page.getByRole('gridcell', { name: `${todayLocal()}: Present` })
     await expect(cell).toBeVisible()
@@ -43,7 +44,8 @@ test.describe('a rep reading their own month', () => {
     test.skip(!day, 'needs an earlier working day in this month')
     await autoMarkedLeave('rep', day!, 'full_day')
     await loginAs('rep')
-    await page.getByRole('button', { name: /My attendance/ }).click()
+    await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+    await page.getByRole('button', { name: 'Attendance', exact: true }).click()
 
     const cell = page.getByRole('gridcell', { name: `${day}: Absent` })
     await cell.click()
@@ -104,7 +106,8 @@ test.describe('a holiday declared late', () => {
     await holiday(day!, 'Declared late')
 
     await loginAs('rep')
-    await page.getByRole('button', { name: /My attendance/ }).click()
+    await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+    await page.getByRole('button', { name: 'Attendance', exact: true }).click()
     const cell = page.getByRole('gridcell', { name: `${day}: Holiday` })
     await cell.click()
     // A holiday means no work: the absence written before it is not even mentioned.
@@ -134,9 +137,8 @@ test('leave cannot be asked for on a holiday', async ({ page, loginAs }) => {
   await holiday(ahead, 'Festival')
 
   await loginAs('rep')
-  await page.getByRole('button', { name: /My attendance/ }).click()
-  await page.getByRole('button', { name: 'Full day', exact: true }).click()
-  await page.locator('input[type=date]').last().fill(ahead)
+  await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+  await page.getByLabel('First day').fill(ahead)
   await expect(page.getByText('That day is a holiday — Festival. No leave is needed.')).toBeVisible()
 })
 
@@ -145,7 +147,8 @@ test('a holiday worked is shown as a day off that was worked', async ({ page, lo
   await holiday(todayLocal(), 'Vijayadashami')
   await closedDay('rep', todayLocal(), { km: 47 })
   await loginAs('rep')
-  await page.getByRole('button', { name: /My attendance/ }).click()
+  await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+  await page.getByRole('button', { name: 'Attendance', exact: true }).click()
 
   await page.getByRole('gridcell', { name: `${todayLocal()}: Present` }).click()
   await expect(page.getByTestId('attendance-detail')).toContainText('Holiday — Vijayadashami · worked anyway')
@@ -313,7 +316,7 @@ test.describe('the leave report', () => {
     await expect(ravi.locator('td').nth(2)).toHaveText('1½')
     await expect(ravi.locator('td').nth(3)).toHaveText('1')
     await expect(ravi.locator('td').nth(4)).toHaveText('1')
-    await expect(box.getByTestId('leave-report-e2e_rep2').locator('td').nth(5)).toHaveText('1')
+    await expect(box.getByTestId('leave-report-e2e_rep2').locator('td').last()).toHaveText('1')
     await expect(box.getByTestId('leave-report-total')).toBeVisible()
 
     // One person: their row only. Hidden: no report at all.

@@ -10,6 +10,8 @@ import type { LeaveRecord, Task } from '../../types'
 const shortDay = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
 import { PageHeader, RowGroup, ListRow, Section, GhostButton } from '../../components/ui'
 import LeaveHistory from '../sales/LeaveHistory'
+import type { LeaveTab } from '../sales/LeaveHistory'
+import { groupLeaves } from '../../attendance/leaveBalance'
 import TasksTab from '../tasks/TasksTab'
 import { useTaskLabels, labelsOf } from '../../data/taskLabels'
 import { LabelChips } from '../../components/TaskLabels'
@@ -23,8 +25,8 @@ import { useTaskGate } from '../../data/taskGate'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
 import { usePlan, PLAN_STATUS_LABEL } from '../../data/plans'
-import { canViewAttendance } from '../../auth/permissions'
-import TeamRegister from '../../attendance/TeamRegister'
+import { canViewAttendance, canViewPay } from '../../auth/permissions'
+import TeamRegister, { TeamPay } from '../../attendance/TeamRegister'
 
 /**
  * Home for everybody who works in the office rather than the field: in-house
@@ -40,7 +42,7 @@ export default function WorkView({ primary }: {
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
-  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan' | 'register'>('home')
+  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan' | 'register' | 'pay'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
   const [adding, setAdding] = useState(false)
   // Before Start the day the tasks are for reading only.
@@ -52,6 +54,8 @@ export default function WorkView({ primary }: {
   const { tasks: todays } = useTasks(appUser, today, today)
   const { tasks: open_ } = useOpenTasks(appUser)
   const { plan } = usePlan(appUser?.uid, localMonthStr())
+  /** The tab a notification asked for. */
+  const [leaveTab, setLeaveTab] = useState<LeaveTab | undefined>()
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
 
   useEffect(() => {
@@ -66,7 +70,10 @@ export default function WorkView({ primary }: {
   useEffect(() => {
     const open = (p: URLSearchParams) => {
       const go = p.get('go')
-      if (go === 'leaves') setScreen('leave')
+      if (go === 'leaves') {
+        setLeaveTab(p.get('tab') === 'attendance' ? 'attendance' : 'leave')
+        setScreen('leave')
+      }
       if (go === 'plan') setScreen('plan')
       // go=today (the end-of-day reminder) is the home screen itself.
       if (go === 'today') setScreen('home')
@@ -92,9 +99,11 @@ export default function WorkView({ primary }: {
 
   if (!appUser) return null
 
-  if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} onBack={() => setScreen('home')} />
+  if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} tab={leaveTab}
+    onBack={() => { setLeaveTab(undefined); setScreen('home') }} />
   // The row is only drawn for someone allowed in, and the rules refuse the rest.
   if (screen === 'register' && canViewAttendance(appUser)) return <TeamRegister onBack={() => setScreen('home')} />
+  if (screen === 'pay' && canViewPay(appUser)) return <TeamPay onBack={() => setScreen('home')} />
   if (screen === 'plan') return <MyPlan onBack={() => setScreen('home')} onOpenTasks={() => setScreen('tasks')} />
   // Keyed by the task: a second tapped notification, with the board already
   // open, must open its own task, and initialTaskId is only read on mount.
@@ -113,7 +122,7 @@ export default function WorkView({ primary }: {
     )
   }
 
-  const pendingLeave = leaves.filter(l => l.status === 'pending_approval').length
+  const pendingLeave = groupLeaves(leaves.filter(l => l.status === 'pending_approval')).length
   // Job title, not role: roles are an admin's concern (see accountTag).
   const who = [
     appUser.designation,
@@ -276,16 +285,21 @@ export default function WorkView({ primary }: {
             {primary && (
               <ListRow title={primary.title} desc={primary.desc} onClick={() => setScreen('primary')} />
             )}
-            <ListRow title="Leave"
+            <ListRow title="Leave & attendance"
               desc={pendingLeave > 0
                 ? `${pendingLeave} request${pendingLeave === 1 ? '' : 's'} waiting on ${appUser.managerName || 'a manager'}`
-                : 'Ask for a day off and see what was approved'}
+                : 'Apply for leave, see your month and your salary'}
               onClick={() => setScreen('leave')} />
             {/* Switched on per person in Users: the accountant, for the month's salaries. */}
             {canViewAttendance(appUser) && (
               <ListRow title="Attendance register"
                 desc="Everyone's present days, leave and absences for the month"
                 onClick={() => setScreen('register')} />
+            )}
+            {canViewPay(appUser) && (
+              <ListRow title="Salaries"
+                desc="Each person's salary, Loss of Pay and what the month comes to"
+                onClick={() => setScreen('pay')} />
             )}
           </RowGroup>
         </Section>

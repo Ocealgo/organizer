@@ -14,6 +14,8 @@ import AllocationManager from '../distributors/AllocationManager'
 import VisitLogger from './VisitLogger'
 import ActivityScreen from './ActivityScreen'
 import LeaveHistory from './LeaveHistory'
+import type { LeaveTab } from './LeaveHistory'
+import { groupLeaves, leaveLabel } from '../../attendance/leaveBalance'
 import EodExpenses from '../../components/EodExpenses'
 import {
   Party, DailyVisitLog, LeaveRecord, Holiday, SalesTarget,
@@ -79,6 +81,8 @@ export default function SalesView({ name }: Props) {
   const [myOrderedToday, setMyOrderedToday] = useState(0)
   const [todayLeaveRaw, setTodayLeave] = useState<LeaveRecord | null>(null)
   /** The absence whose appeal form Attendance should open on. */
+  /** The tab a notification asked for. */
+  const [leaveTab, setLeaveTab] = useState<LeaveTab | undefined>()
   const [appealId, setAppealId] = useState<string | null>(null)
   /**
    * The month per product, and what today owes of each.
@@ -232,6 +236,7 @@ export default function SalesView({ name }: Props) {
         return
       }
       const allowed: SubScreen[] = ['duty', 'outlet', 'leaves', 'expenses', 'credits', 'visits']
+      if (raw === 'leaves') setLeaveTab(p.get('tab') === 'attendance' ? 'attendance' : 'leave')
       if ((allowed as string[]).includes(raw)) setScreen(raw as SubScreen)
     }
 
@@ -573,8 +578,8 @@ export default function SalesView({ name }: Props) {
   if (screen === 'credits')     return <CreditBook onBack={() => { const ret = creditReturnScreen; setDeepLinkPaymentPartyId(undefined); setDeepLinkPaymentId(undefined); setCreditReturnScreen('home'); setScreen(ret) }} initialPartyId={deepLinkPaymentPartyId} focusPaymentId={deepLinkPaymentId} salesRepOnly={!!deepLinkPaymentId} />
   if (screen === 'allocations') return <AllocationManager onBack={() => { const ret = allocReturnScreen; setHighlightAllocationId(undefined); setAllocSalesRepOnly(false); setAllocReturnScreen('home'); setScreen(ret) }} parties={parties} canDispatch={false} canMarkPaid={false} highlightId={highlightAllocationId} salesRepOnly={allocSalesRepOnly} />
   if (screen === 'history')     return <ActivityScreen onBack={() => setScreen('home')} onOpenTask={appUser?.role === 'sales_manager' ? id => { setTaskToOpen(id); setTaskFrom('history'); setScreen('tasks') } : undefined} onViewAllocation={(allocId) => { setHighlightAllocationId(allocId); setAllocSalesRepOnly(true); setAllocReturnScreen('history'); setScreen('allocations') }} onViewPayment={(partyId, paymentId) => { setDeepLinkPaymentPartyId(partyId); setDeepLinkPaymentId(paymentId); setCreditReturnScreen('history'); setScreen('credits') }} />
-  if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} appealId={appealId}
-    onBack={() => { setAppealId(null); setScreen('home') }} />
+  if (screen === 'leaves')      return <LeaveHistory leaveRecords={allLeaveRecords} appealId={appealId} tab={leaveTab}
+    onBack={() => { setAppealId(null); setLeaveTab(undefined); setScreen('home') }} />
   if (screen === 'tasks' && holdsTasks) return <TasksTab key={taskToOpen ?? 'board'} initialTaskId={taskToOpen} backToCaller
     onLogCall={c => { setCallStart({ leadId: c.leadId, partyId: c.partyId }); setScreen('contact') }}
     onBack={() => { setScreen(taskToOpen ? taskFrom : 'home'); setTaskToOpen(undefined) }} />
@@ -622,7 +627,7 @@ export default function SalesView({ name }: Props) {
     .filter(Boolean) as Party[]
   const beatDone = beatShops.filter(p => visitedTodayIds.has(p.id!)).length
   const beatLeft = beatShops.filter(p => !visitedTodayIds.has(p.id!))
-  const pendingLeavesCount = allLeaveRecords.filter(l => l.status === 'pending_approval').length
+  const pendingLeavesCount = groupLeaves(allLeaveRecords.filter(l => l.status === 'pending_approval')).length
   // Both flows count. The outlet screen is what an officer uses now and it
   // writes `outlet_visits`; `visit_logs` is the older screen, still reachable
   // from the expense sheet. Reading only the second showed a rep who had been
@@ -831,14 +836,15 @@ export default function SalesView({ name }: Props) {
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 500, color: t.text }}>
                   {todayLeave.leaveType === 'half_day' ? 'Half day leave' : 'Full day leave'}
-                  {todayLeave.reason ? ` · ${todayLeave.reason}` : ''}
+                  {todayLeave.leaveHalf && !todayLeave.autoMarked ? ` (${todayLeave.leaveHalf})` : ''}
+                  {leaveLabel(todayLeave) ? ` · ${leaveLabel(todayLeave)}` : ''}
                 </div>
                 <div style={{ fontSize: 13, color: t.text3, marginTop: 3 }}>
                   {todayLeave.status === 'pending_approval'
-                    ? 'Waiting for an admin to approve it.'
+                    ? 'Waiting for your manager to approve it.'
                     : todayLeave.status === 'unmark_requested'
                       ? 'You asked to unmark this. Waiting for approval.'
-                      : todayLeave.leaveHalf
+                      : todayLeave.autoMarked && todayLeave.leaveHalf
                         ? `${todayLeave.decision?.byName ?? 'Your manager'} approved the ${todayLeave.leaveHalf === 'afternoon' ? 'morning' : 'afternoon'}. The ${todayLeave.leaveHalf} is still leave.`
                       : todayLeave.autoMarked
                         // Nobody approved it: the app concluded it.
@@ -846,7 +852,7 @@ export default function SalesView({ name }: Props) {
                         : `Approved at ${clockTime(todayLeave.markedAt)}.`}
                 </div>
               </div>
-              {todayLeave.status === 'active' && !todayLeave.leaveHalf && (
+              {todayLeave.status === 'active' && !(todayLeave.autoMarked && todayLeave.leaveHalf) && (
                 <GhostButton onClick={goToLeaveAppeal} style={{ flexShrink: 0 }}>
                   {todayLeave.autoMarked ? 'This is wrong' : 'Unmark'}
                 </GhostButton>
@@ -1067,7 +1073,7 @@ export default function SalesView({ name }: Props) {
               onClick={() => setScreen('opportunities')} />
             <ListRow title="My activity" desc="Everything you have logged, day by day"
               value={`${monthlyVisitLogCount} days this month`} onClick={() => setScreen('history')} />
-            <ListRow title="My attendance" desc="Your month day by day, and leave — ask for it or appeal a mark"
+            <ListRow title="Leave & attendance" desc="Apply for leave, see your month and your salary"
               value={pendingLeavesCount > 0 ? `${pendingLeavesCount} pending` : undefined}
               warn={pendingLeavesCount > 0}
               onClick={() => setScreen('leaves')} />

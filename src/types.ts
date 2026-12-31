@@ -45,6 +45,8 @@ export interface AppUser {
   managerId?: string; managerName?: string
   /** Job title from the admin-managed `designations` list, name copied on. */
   designationId?: string; designation?: string
+  /** The day they joined, YYYY-MM-DD, set by an admin. Leave is credited from that month. */
+  joinedOn?: string
 }
 
 /** A job title an admin defines, e.g. "Digital Marketing Executive". */
@@ -860,8 +862,11 @@ export type LeaveStatus = 'pending_approval' | 'active' | 'unmark_requested' | '
 export const LEAVE_REASONS = ['Sick', 'Personal', 'Family', 'Other'] as const
 export type LeaveReason = typeof LEAVE_REASONS[number]
 
+/** The two leave balances. Earned leave also covers casual leave. */
+export type LeaveCategory = 'EL' | 'SL'
+
 export interface LeaveAuditEntry {
-  action: 'leave_requested' | 'leave_approved' | 'leave_rejected' | 'admin_marked' | 'marked' | 'unmark_requested' | 'unmark_approved' | 'unmark_rejected' | 'holiday_declared'
+  action: 'leave_cancelled' | 'type_changed' | 'counted_as_leave' | 'leave_requested' | 'leave_approved' | 'leave_rejected' | 'admin_marked' | 'marked' | 'unmark_requested' | 'unmark_approved' | 'unmark_rejected' | 'holiday_declared'
   by: string
   byName: string
   at: number
@@ -896,7 +901,18 @@ export interface LeaveRecord {
   role: UserRole
   date: string
   leaveType: LeaveType
+  /** Before leave had types (Dec 2026). Read through categoryOf / leaveLabel. */
   reason?: LeaveReason
+  /** Which balance it comes from. Absent on automatic absences and older leave. */
+  category?: LeaveCategory
+  /** Shared by the days of one request: each day is a record of its own. */
+  requestId?: string
+  /**
+   * How much of this day is Loss of Pay: 0, 0.5 or 1. Fixed at approval, so
+   * leave approved later never changes what an earlier day costs.
+   */
+  lopDays?: number
+  rejectReason?: string
   note?: string
   markedAt: number
   markedBy: string
@@ -922,15 +938,71 @@ export interface LeaveRecord {
    * of those is evidence.
    */
   autoMarked?: boolean
+  /** The app marked it, and a manager has since counted it as earned or sick leave. */
+  wasAuto?: boolean
   /** On an appeal against an automatic absence. Appeals before Dec 2026 have none. */
   claim?: LeaveClaim
   decision?: LeaveDecision
   /**
-   * Which half is still leave after an appeal was approved for the other one.
-   * Absent on every other half day, where it is the morning.
+   * Which half is leave. On an automatic absence: the half left after an
+   * appeal was approved for the other one. On leave somebody asked for: the
+   * half they chose. Absent on every other half day, where it is the morning.
    */
   leaveHalf?: LeaveHalf
   auditLog?: LeaveAuditEntry[]
+}
+
+// ── PAY ──────────────────────────────────────────────────────────────────────
+/** A monthly salary, from the 1st of a month until the next step. */
+export interface SalaryStep {
+  /** YYYY-MM */
+  from: string
+  monthly: number
+  by: string; byName: string; at: number
+}
+
+/**
+ * Somebody's salary, at salaries/{uid}. Kept apart from `users`, which every
+ * approved user can read: only the person, the admins and the super admin see it.
+ */
+export interface Salary {
+  uid: string
+  /** The person is an admin, so other admins do not see it. Kept in step with their role. */
+  adminOnly: boolean
+  steps: SalaryStep[]
+}
+
+/** What a month comes to after Loss of Pay. */
+export interface PayFigures {
+  monthly: number
+  daysInMonth: number
+  /** Fewer than daysInMonth in the month they joined. */
+  employedDays: number
+  /** The salary for the days employed. */
+  base: number
+  lop: number
+  deduction: number
+  net: number
+  /** No work and no paid leave all month, so no salary for it. */
+  nothing: boolean
+}
+
+export interface LopLine {
+  date: string
+  /** 0.5 or 1. */
+  days: number
+  why: string
+  leaveId?: string
+}
+
+/** A month checked and fixed, at pay_months/{month}_{uid}. Never edited: unlocked and locked again. */
+export interface PayMonth extends PayFigures {
+  uid: string; name: string
+  /** YYYY-MM */
+  month: string
+  adminOnly: boolean
+  lines: LopLine[]
+  lockedAt: number; lockedBy: string; lockedByName: string
 }
 
 // ── THEME ─────────────────────────────────────────────────────────────────────
