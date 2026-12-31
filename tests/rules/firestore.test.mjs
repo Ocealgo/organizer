@@ -607,6 +607,117 @@ describe('products, stock and settings', () => {
   })
 })
 
+describe('pay', () => {
+  const salary = (uid, adminOnly = false, monthly = 26000) =>
+    ({ uid, adminOnly, steps: [{ from: '2027-01', monthly, by: U.sa, byName: 'S', at: 1 }] })
+  const month = (uid, over = {}) => ({
+    uid, name: 'X', month: '2026-01', adminOnly: false, monthly: 26000, daysInMonth: 31, employedDays: 31, base: 26000,
+    lop: 2, lines: [{ date: '2026-01-05', days: 2, why: 'No punch-in' }], deduction: 1677, net: 24323, nothing: false,
+    lockedAt: 1, lockedBy: U.admin, lockedByName: 'A', ...over,
+  })
+  const at = (user, uid) => doc(asUser(user), 'salaries', uid)
+  const locked = (user, uid, m = '2026-01') => doc(asUser(user), 'pay_months', `${m}_${uid}`)
+  const all = (user, name, ...by) => getDocs(query(collection(asUser(user), name), ...by))
+  const fill = () => seed(async (db) => {
+    for (const [uid, only] of [[U.rep, false], [U.rep2, false], [U.mgrPlus, false], [U.admin, true], [U.admin2, true]]) {
+      await setDoc(doc(db, 'salaries', uid), salary(uid, only))
+      await setDoc(doc(db, 'pay_months', `2026-01_${uid}`), month(uid, { adminOnly: only }))
+    }
+  })
+
+  it('everyone CAN read their own salary and months, and staff and managers nobody else\'s', async () => {
+    await fill()
+    for (const who of [U.rep, U.mgrPlus]) {
+      await assertSucceeds(getDoc(at(who, who)))
+      await assertSucceeds(getDoc(locked(who, who)))
+      await assertSucceeds(all(who, 'pay_months', where('uid', '==', who)))
+      await assertFails(getDoc(at(who, U.rep2)))
+      await assertFails(getDoc(locked(who, U.rep2)))
+      await assertFails(all(who, 'salaries'))
+      await assertFails(all(who, 'salaries', where('adminOnly', '==', false)))
+      await assertFails(all(who, 'pay_months', where('month', '==', '2026-01')))
+    }
+    // Not set yet is an answer, not an error.
+    await assertSucceeds(getDoc(at(U.mgr, U.mgr)))
+    await assertFails(getDoc(at(U.off, U.off)))
+    await assertFails(getDoc(doc(asAnon(), 'salaries', U.rep)))
+  })
+
+  it('an admin CAN see and set staff and managers\', and only see their own', async () => {
+    await fill()
+    await assertSucceeds(all(U.admin, 'salaries', where('adminOnly', '==', false)))
+    await assertSucceeds(all(U.admin, 'pay_months', where('month', '==', '2026-01'), where('adminOnly', '==', false)))
+    await assertSucceeds(getDoc(at(U.admin, U.admin)))
+    // The pay list asks for its viewer's own this way.
+    for (const name of ['salaries', 'pay_months'])
+      await assertSucceeds(all(U.admin, name, where('uid', '==', U.admin)))
+    await assertFails(all(U.admin, 'salaries', where('uid', '==', U.admin2)))
+    await assertSucceeds(setDoc(at(U.admin, U.rep), salary(U.rep, false, 30000)))
+    await assertSucceeds(setDoc(at(U.admin, U.mgr), salary(U.mgr)))
+    await assertFails(setDoc(at(U.admin, U.admin), salary(U.admin, true, 90000)))
+    // Nor by calling it something else.
+    await assertFails(setDoc(at(U.admin, U.admin), salary(U.admin, false, 90000)))
+  })
+
+  it('an admin CANNOT see or set another admin\'s, and a super admin CAN', async () => {
+    await fill()
+    await assertFails(getDoc(at(U.admin, U.admin2)))
+    await assertFails(getDoc(locked(U.admin, U.admin2)))
+    await assertFails(all(U.admin, 'salaries'))
+    await assertFails(all(U.admin, 'pay_months', where('month', '==', '2026-01')))
+    await assertFails(setDoc(at(U.admin, U.admin2), salary(U.admin2, true, 1)))
+    await assertSucceeds(all(U.sa, 'salaries'))
+    await assertSucceeds(all(U.sa, 'pay_months', where('month', '==', '2026-01')))
+    await assertSucceeds(setDoc(at(U.sa, U.admin2), salary(U.admin2, true, 90000)))
+    // Left visible to the other admins by mistake: refused.
+    await assertFails(setDoc(at(U.sa, U.admin2), salary(U.admin2, false, 90000)))
+  })
+
+  it('nobody else CAN set a salary, their own included', async () => {
+    await fill()
+    for (const who of [U.rep, U.mgrPlus]) {
+      await assertFails(setDoc(at(who, who), salary(who, false, 90000)))
+      await assertFails(setDoc(at(who, U.rep2), salary(U.rep2)))
+      await assertFails(updateDoc(at(who, who), { adminOnly: true }))
+      await assertFails(setDoc(locked(who, who, '2026-02'), month(who, { month: '2026-02', lockedBy: who })))
+      await assertFails(deleteDoc(locked(who, who)))
+    }
+  })
+
+  it('making somebody an admin takes their salary out of the other admins\' sight, in one write', async () => {
+    await fill()
+    const promote = (flag) => {
+      const db = asUser(U.admin), batch = writeBatch(db)
+      batch.update(doc(db, 'users', U.rep), { role: 'admin' })
+      batch.update(doc(db, 'salaries', U.rep), { adminOnly: flag })
+      return batch.commit()
+    }
+    await assertFails(promote(false))
+    await assertFails(updateDoc(at(U.admin, U.rep), { adminOnly: true })) // still a rep
+    await assertSucceeds(promote(true))
+    await assertFails(getDoc(at(U.admin, U.rep)))
+  })
+
+  it('a month CAN be locked once it is over, by whoever pays that person, and never edited', async () => {
+    await fill()
+    const lock = (who, uid, over = {}) => {
+      const m = month(uid, { month: '2026-02', lockedBy: who, ...over })
+      return setDoc(locked(who, uid, m.month), m)
+    }
+    await assertSucceeds(lock(U.admin, U.rep))
+    await assertFails(lock(U.admin, U.admin, { adminOnly: true }))
+    await assertFails(lock(U.admin, U.admin2, { adminOnly: true }))
+    await assertSucceeds(lock(U.sa, U.admin2, { adminOnly: true }))
+    const thisMonth = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
+    await assertFails(lock(U.admin, U.rep2, { month: thisMonth }))
+    await assertFails(lock(U.admin, U.rep2, { net: 26000 }))      // does not add up
+    await assertFails(lock(U.admin, U.rep2, { lockedBy: U.sa }))  // in somebody else's name
+    await assertFails(updateDoc(locked(U.admin, U.rep), { net: 1 }))
+    await assertSucceeds(deleteDoc(locked(U.admin, U.rep)))
+    await assertFails(deleteDoc(locked(U.admin, U.admin)))
+  })
+})
+
 describe('leave', () => {
   const leave = (uid, over = {}) => ({
     uid, name: uid, role: 'offline_sales', date: '2026-08-01',
@@ -632,6 +743,89 @@ describe('leave', () => {
     await seed((db) => setDoc(doc(db, 'leave_records', 'lv1'), leave(U.rep, { status: 'active' })))
     await assertSucceeds(updateDoc(doc(asUser(U.rep), 'leave_records', 'lv1'),
       { status: 'unmark_requested', unmarkRequestedAt: 9 }))
+  })
+
+  // A request is written as one batch, a day each. 31 days is the longest one.
+  const month = (over) => Array.from({ length: 31 }, (_, i) =>
+    leave(U.rep, { date: `2027-03-${String(i + 1).padStart(2, '0')}`, category: 'EL', requestId: 'r1', note: 'Home', ...over }))
+  const each = (user, data, fn) => {
+    const db = asUser(user), batch = writeBatch(db)
+    data.forEach((d, i) => fn(batch, doc(db, 'leave_records', `r1_${i}`), d))
+    return batch.commit()
+  }
+
+  it('a month-long request CAN be sent, approved by a manager, and cancelled before it starts', async () => {
+    await assertSucceeds(each(U.rep, month(), (b, ref, d) => b.set(ref, d)))
+    await assertSucceeds(each(U.mgrPlus, month(), (b, ref) => b.update(ref, { status: 'active', lopDays: 1 })))
+    // Dated from tomorrow, so it is still ahead whenever this runs.
+    const ahead = (i) => new Date(Date.now() + (i + 1) * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    await seed(async (db) => {
+      for (const [i, d] of month({ status: 'active' }).entries())
+        await setDoc(doc(db, 'leave_records', `r1_${i}`), { ...d, date: ahead(i) })
+    })
+    await assertSucceeds(each(U.rep, month(), (b, ref) => b.update(ref, { status: 'removed', auditLog: [] })))
+  })
+
+  it('a rep CANNOT say what a request costs, answer it, or call it automatic', async () => {
+    const mine = doc(asUser(U.rep), 'leave_records', 'lv_new')
+    for (const extra of [{ lopDays: 0 }, { autoMarked: true }, { decision: { part: 'whole' } }, { rejectReason: 'x' },
+      { category: 'XL' }, { leaveHalf: 'morning' }, { markedBy: U.admin }, { date: 'soon' }])
+      await assertFails(setDoc(mine, leave(U.rep, extra)))
+    await assertSucceeds(setDoc(mine, leave(U.rep, { leaveType: 'half_day', leaveHalf: 'afternoon', category: 'SL' })))
+  })
+
+  it('sick leave later than tomorrow CANNOT be asked for without a reason', async () => {
+    const at = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    const ask = (id, over) => setDoc(doc(asUser(U.rep), 'leave_records', id), leave(U.rep, { category: 'SL', ...over }))
+    await assertSucceeds(ask('s0', { date: at(0) }))
+    await assertSucceeds(ask('s1', { date: at(1) }))
+    await assertFails(ask('s2', { date: at(2) }))
+    await assertFails(ask('s2', { date: at(2), note: '   ' }))
+    await assertSucceeds(ask('s2', { date: at(2), note: 'Eye operation' }))
+    // Earned leave, and requests from before leave had types, need none.
+    await assertSucceeds(ask('s3', { date: at(9), category: 'EL' }))
+    await assertSucceeds(setDoc(doc(asUser(U.rep), 'leave_records', 's4'), leave(U.rep, { date: at(9), reason: 'Sick' })))
+    await assertSucceeds(each(U.rep, month({ category: 'SL', date: at(9) }), (b, ref, d) => b.set(ref, d)))
+  })
+
+  it('a rep CAN withdraw their own waiting request, and nothing else', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'leave_records', 'mine'), leave(U.rep))
+      await setDoc(doc(db, 'leave_records', 'theirs'), leave(U.rep2))
+      await setDoc(doc(db, 'leave_records', 'approved'), leave(U.rep, { status: 'active' }))
+    })
+    await assertSucceeds(deleteDoc(doc(asUser(U.rep), 'leave_records', 'mine')))
+    await assertFails(deleteDoc(doc(asUser(U.rep), 'leave_records', 'theirs')))
+    await assertFails(deleteDoc(doc(asUser(U.rep), 'leave_records', 'approved')))
+  })
+
+  it('a rep CAN cancel approved leave before its day, and only that', async () => {
+    const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    const put = (over) => seed((db) => setDoc(doc(db, 'leave_records', 'lv1'), leave(U.rep, { status: 'active', ...over })))
+    const cancel = (over = {}, by = U.rep) => updateDoc(doc(asUser(by), 'leave_records', 'lv1'), { status: 'removed', auditLog: [], ...over })
+    await put({ date: day(1), lopDays: 1 })
+    await assertFails(cancel({}, U.rep2))
+    await assertFails(cancel({ lopDays: 0 }))
+    await assertFails(updateDoc(doc(asUser(U.rep), 'leave_records', 'lv1'), { lopDays: 0 }))
+    await assertSucceeds(cancel())
+    await put({ date: day(0) })
+    await assertFails(cancel())
+    await put({ date: day(-1) })
+    await assertFails(cancel())
+    await put({ date: day(1), autoMarked: true })
+    await assertFails(cancel())
+  })
+
+  it('a rep CAN ask to cancel a half day whose half they chose', async () => {
+    await seed((db) => setDoc(doc(db, 'leave_records', 'lv1'),
+      leave(U.rep, { status: 'active', leaveType: 'half_day', leaveHalf: 'afternoon' })))
+    await assertSucceeds(updateDoc(doc(asUser(U.rep), 'leave_records', 'lv1'), { status: 'unmark_requested', unmarkRequestedAt: 9 }))
+  })
+
+  it('only an admin CAN set the day somebody joined', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', U.rep), { joinedOn: '2027-02-01' }))
+    await assertFails(updateDoc(doc(asUser(U.rep), 'users', U.rep), { joinedOn: '2020-01-01' }))
+    await assertFails(updateDoc(doc(asUser(U.mgrPlus), 'users', U.rep), { joinedOn: '2020-01-01' }))
   })
 
   it('an admin CAN approve a leave request', async () => {
@@ -2872,5 +3066,194 @@ describe('a mention in a comment brings someone onto a task', () => {
   it('someone added CAN comment on it, and CANNOT move it', async () => {
     await assertSucceeds(setDoc(doc(asUser(O2), 'tasks', 'shared', 'comments', 'c1'), { text: 'On it', byUid: O2, byName: O2, at: 1 }))
     await assertFails(updateDoc(doc(asUser(O2), 'tasks', 'shared'), { status: 'in_progress', updatedAt: 6 }))
+  })
+})
+
+// An accountant is an office Staff account with one switch an admin turned on
+// in Users: permissions.view_leave. It opens the register's two team-wide
+// reads and the salaries of staff and managers, and not a single write.
+describe('an office Staff account reading the attendance register', () => {
+  const ACC = 'accountant_1'   // office staff, register switched on
+  const PLAIN = 'office_1'     // office staff, no switch
+  const FIELD = 'field_sw'     // field staff holding the same map by accident
+
+  const leave = (uid, over = {}) => ({
+    uid, name: uid, role: 'offline_sales', date: '2026-08-01',
+    leaveType: 'full_day', status: 'pending_approval',
+    markedAt: 1, markedBy: uid, markedByName: uid, ...over,
+  })
+  const duty = (uid, over = {}) => ({
+    uid, name: uid, date: '2026-08-01', startAt: 1000, startOdometerKm: 12000,
+    startOdometerPhoto: `field/${uid}/s1/start.jpg`, status: 'active', createdAt: 1000, ...over,
+  })
+
+  beforeEach(() => seed(async (db) => {
+    const mk = (uid, role, permissions) => setDoc(doc(db, 'users', uid), {
+      email: `${uid}@ocealgo.test`, name: uid, role, status: 'approved', createdAt: 1,
+      ...(permissions ? { permissions } : {}),
+    })
+    await Promise.all([
+      mk(ACC, 'staff', { view_leave: true }),
+      mk(PLAIN, 'staff'),
+      mk(FIELD, 'offline_sales', { view_leave: true }),
+      setDoc(doc(db, 'leave_records', 'lv1'), leave(U.rep)),
+      setDoc(doc(db, 'leave_records', 'lv_mgr'), leave(U.mgr, { role: 'sales_manager', status: 'active' })),
+      setDoc(doc(db, 'duty_sessions', 'd1'), duty(U.rep)),
+      setDoc(doc(db, 'duty_sessions', 'd_mgr'), duty(U.mgr)),
+      setDoc(doc(db, 'holidays', 'h1'), { date: '2026-08-15', name: 'Independence Day' }),
+    ])
+  }))
+
+  it('with the switch on CAN read the whole month of duty days, as the register asks for them', async () => {
+    await assertSucceeds(getDocs(query(collection(asUser(ACC), 'duty_sessions'),
+      where('date', '>=', '2026-08-01'), where('date', '<=', '2026-08-31'))))
+  })
+
+  it("with the switch on CAN read everyone's leave, a manager's included", async () => {
+    await assertSucceeds(getDocs(collection(asUser(ACC), 'leave_records')))
+    await assertSucceeds(getDoc(doc(asUser(ACC), 'leave_records', 'lv_mgr')))
+  })
+
+  it('with the switch on CAN read the holidays and the people', async () => {
+    await assertSucceeds(getDocs(collection(asUser(ACC), 'holidays')))
+    await assertSucceeds(getDocs(collection(asUser(ACC), 'users')))
+  })
+
+  it("without the switch CANNOT read anyone else's duty days or leave", async () => {
+    await assertFails(getDoc(doc(asUser(PLAIN), 'duty_sessions', 'd1')))
+    await assertFails(getDoc(doc(asUser(PLAIN), 'leave_records', 'lv1')))
+    await assertFails(getDocs(collection(asUser(PLAIN), 'leave_records')))
+  })
+
+  it('a switch set to false is the same as none', async () => {
+    await seed((db) => updateDoc(doc(db, 'users', ACC), { permissions: { view_leave: false } }))
+    await assertFails(getDoc(doc(asUser(ACC), 'duty_sessions', 'd1')))
+    await assertFails(getDoc(doc(asUser(ACC), 'leave_records', 'lv1')))
+  })
+
+  it('the switch means nothing on a field account', async () => {
+    await assertFails(getDoc(doc(asUser(FIELD), 'duty_sessions', 'd1')))
+    await assertFails(getDoc(doc(asUser(FIELD), 'leave_records', 'lv1')))
+  })
+
+  it('the switch means nothing once the account is deactivated', async () => {
+    await seed((db) => updateDoc(doc(db, 'users', ACC), { status: 'deactivated' }))
+    await assertFails(getDoc(doc(asUser(ACC), 'duty_sessions', 'd1')))
+    await assertFails(getDoc(doc(asUser(ACC), 'leave_records', 'lv1')))
+  })
+
+  it('CANNOT approve, reject, remove or delete leave', async () => {
+    const lv = doc(asUser(ACC), 'leave_records', 'lv1')
+    await assertFails(updateDoc(lv, { status: 'active' }))
+    await assertFails(updateDoc(lv, { status: 'rejected' }))
+    await assertFails(updateDoc(doc(asUser(ACC), 'leave_records', 'lv_mgr'), { status: 'removed' }))
+    await assertFails(deleteDoc(lv))
+  })
+
+  it('CANNOT mark leave for somebody else', async () => {
+    await assertFails(setDoc(doc(asUser(ACC), 'leave_records', 'lv_new'), leave(U.rep2, { status: 'active' })))
+  })
+
+  it('CANNOT declare, change or delete a holiday', async () => {
+    await assertFails(setDoc(doc(asUser(ACC), 'holidays', 'h2'), { date: '2026-08-20', name: 'Made up' }))
+    await assertFails(updateDoc(doc(asUser(ACC), 'holidays', 'h1'), { name: 'Renamed' }))
+    await assertFails(deleteDoc(doc(asUser(ACC), 'holidays', 'h1')))
+  })
+
+  it("CANNOT change or delete anyone's duty day", async () => {
+    await assertFails(updateDoc(doc(asUser(ACC), 'duty_sessions', 'd1'), { status: 'closed', endAt: 5000 }))
+    await assertFails(deleteDoc(doc(asUser(ACC), 'duty_sessions', 'd1')))
+  })
+
+  it('CANNOT decide an absence appeal', async () => {
+    await seed((db) => setDoc(doc(db, 'leave_records', 'lv_ap'),
+      leave(U.rep, { autoMarked: true, status: 'unmark_requested', unmarkReason: 'Phone died' })))
+    await assertFails(updateDoc(doc(asUser(ACC), 'leave_records', 'lv_ap'), { status: 'removed' }))
+    await assertFails(updateDoc(doc(asUser(ACC), 'leave_records', 'lv_ap'), { status: 'active' }))
+  })
+
+  it('CANNOT switch the register on for themselves or a colleague', async () => {
+    await assertFails(updateDoc(doc(asUser(PLAIN), 'users', PLAIN), { permissions: { view_leave: true } }))
+    await assertFails(updateDoc(doc(asUser(ACC), 'users', PLAIN), { permissions: { view_leave: true } }))
+  })
+
+  it('an admin CAN switch it on, and off again', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', PLAIN), { permissions: { view_leave: true } }))
+    await assertSucceeds(getDoc(doc(asUser(PLAIN), 'duty_sessions', 'd1')))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', PLAIN), { permissions: { view_leave: false } }))
+    await assertFails(getDoc(doc(asUser(PLAIN), 'duty_sessions', 'd1')))
+  })
+
+  // ── the same switch: salaries ────────────────────────────────────────────
+  const PAY = ACC
+  const salary = (uid, adminOnly = false) =>
+    ({ uid, adminOnly, steps: [{ from: '2027-01', monthly: 26000, by: U.sa, byName: 'S', at: 1 }] })
+  const payMonth = (uid, over = {}) => ({
+    uid, name: 'X', month: '2026-01', adminOnly: false, monthly: 26000, daysInMonth: 31, employedDays: 31, base: 26000,
+    lop: 0, lines: [], deduction: 0, net: 26000, nothing: false,
+    lockedAt: 1, lockedBy: U.admin, lockedByName: 'A', ...over,
+  })
+  const withPay = () => seed(async (db) => {
+    for (const [uid, only] of [[U.rep, false], [U.mgr, false], [U.admin, true]]) {
+      await setDoc(doc(db, 'salaries', uid), salary(uid, only))
+      await setDoc(doc(db, 'pay_months', `2026-01_${uid}`), payMonth(uid, { adminOnly: only }))
+    }
+  })
+  const listed = (uid, name, ...by) => getDocs(query(collection(asUser(uid), name), ...by))
+
+  it('with the switch on CAN read the salaries and locked months of staff and managers', async () => {
+    await withPay()
+    await assertSucceeds(listed(PAY, 'salaries', where('adminOnly', '==', false)))
+    await assertSucceeds(listed(PAY, 'pay_months', where('adminOnly', '==', false), where('month', '==', '2026-01')))
+    await assertSucceeds(getDoc(doc(asUser(PAY), 'salaries', U.mgr)))
+    await assertSucceeds(getDoc(doc(asUser(PAY), 'pay_months', `2026-01_${U.rep}`)))
+  })
+
+  it("with the switch on CANNOT read an admin's salary or month, nor list everything", async () => {
+    await withPay()
+    await assertFails(getDoc(doc(asUser(PAY), 'salaries', U.admin)))
+    await assertFails(getDoc(doc(asUser(PAY), 'pay_months', `2026-01_${U.admin}`)))
+    await assertFails(listed(PAY, 'salaries'))
+    await assertFails(listed(PAY, 'pay_months'))
+  })
+
+  it('with the switch on CANNOT set a salary, lock a month or unlock one', async () => {
+    await withPay()
+    await assertFails(setDoc(doc(asUser(PAY), 'salaries', U.rep2), salary(U.rep2)))
+    await assertFails(setDoc(doc(asUser(PAY), 'salaries', U.rep), salary(U.rep)))
+    await assertFails(setDoc(doc(asUser(PAY), 'salaries', PAY), salary(PAY)))
+    await assertFails(setDoc(doc(asUser(PAY), 'pay_months', `2026-01_${U.rep2}`),
+      payMonth(U.rep2, { lockedBy: PAY })))
+    await assertFails(deleteDoc(doc(asUser(PAY), 'pay_months', `2026-01_${U.rep}`)))
+    await assertFails(deleteDoc(doc(asUser(PAY), 'salaries', U.rep)))
+  })
+
+  it("without the switch CANNOT read anyone else's salary or month", async () => {
+    await withPay()
+    await assertFails(listed(PLAIN, 'salaries', where('adminOnly', '==', false)))
+    await assertFails(getDoc(doc(asUser(PLAIN), 'salaries', U.rep)))
+    await assertFails(listed(PLAIN, 'pay_months', where('adminOnly', '==', false)))
+  })
+
+  // A manager's view_leave is the Leave Tracker, and shows no salaries.
+  it('the same key opens no salaries for a field account, a manager, or once deactivated', async () => {
+    await withPay()
+    for (const who of [FIELD, U.mgr, U.mgrPlus]) {
+      await assertFails(listed(who, 'salaries', where('adminOnly', '==', false)))
+      await assertFails(getDoc(doc(asUser(who), 'salaries', U.rep)))
+    }
+    await seed((db) => updateDoc(doc(db, 'users', PAY), { status: 'deactivated' }))
+    await assertFails(listed(PAY, 'salaries', where('adminOnly', '==', false)))
+  })
+
+  it('the switch opens nothing else: not expenses, visits or the location trace', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'expense_reports', 'er1'), { userId: U.rep, status: 'draft' })
+      await setDoc(doc(db, 'outlet_visits', 'v1'), { uid: U.rep, status: 'open' })
+      await setDoc(doc(db, 'location_pings', 'p1'), { uid: U.rep, at: 1 })
+    })
+    await assertFails(getDoc(doc(asUser(ACC), 'expense_reports', 'er1')))
+    await assertFails(getDoc(doc(asUser(ACC), 'outlet_visits', 'v1')))
+    await assertFails(getDoc(doc(asUser(ACC), 'location_pings', 'p1')))
   })
 })

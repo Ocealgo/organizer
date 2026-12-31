@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures/app'
 import { testDate } from './fixtures/clock'
 import {
-  approvedLeave, autoMarkedLeave, makeSuperAdmin, noLeaveRecorded, noOneOnDuty,
+  approvedLeave, autoMarkedLeave, leaveBook, makeSuperAdmin, noLeaveRecorded, noOneOnDuty,
 } from './fixtures/seed'
 import { localDateStr } from '../../src/utils/date'
 
@@ -13,16 +13,27 @@ import { localDateStr } from '../../src/utils/date'
  * say it was wrong — and these cover the two ways that stopped working.
  */
 
+/** So many working days ago. Never a Sunday: the app ignores an automatic mark on one. */
 const dayBefore = (days: number) => {
   const d = testDate()
-  d.setDate(d.getDate() - days)
+  for (let left = days; left > 0;) {
+    d.setDate(d.getDate() - 1)
+    if (d.getDay() !== 0) left--
+  }
   return localDateStr(d)
 }
 
-/** Open "My attendance" and land on the month the seeded record is in. */
-async function openLeave(page: any, date: string) {
-  await page.getByRole('button', { name: /My attendance/ }).click()
-  await expect(page.getByRole('heading', { name: 'Attendance' })).toBeVisible()
+const lastSunday = () => {
+  const d = testDate()
+  d.setDate(d.getDate() - d.getDay())
+  return localDateStr(d)
+}
+
+/** Open one of the tabs of "Leave & attendance", on the month the seeded record is in. */
+async function openLeave(page: any, date: string, tab = 'Attendance') {
+  await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+  await expect(page.getByRole('heading', { name: 'Leave & attendance' })).toBeVisible()
+  await page.getByRole('button', { name: tab, exact: true }).click()
   if (date.slice(0, 7) !== localDateStr().slice(0, 7)) {
     await page.getByRole('button', { name: 'Previous month' }).click()
   }
@@ -71,6 +82,14 @@ test.describe('an automatic absence the officer disputes', () => {
     await expect(page.getByText('You said: Phone battery died on the bus.')).toBeVisible()
   })
 
+  test('the notice on Leave goes to the appeal, where the notification sends people', async ({ page, loginAs }) => {
+    const id = await autoMarkedLeave('rep', dayBefore(1), 'half_day')
+    await loginAs('rep')
+    await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+    await page.getByTestId('absence-notice').getByRole('button', { name: 'This is wrong' }).click()
+    await expect(page.locator(`#leave-${id}`).getByTestId('appeal-form')).toBeInViewport()
+  })
+
   /** An explanation is the point of the appeal, so it is not optional. */
   test('an automatic leave cannot be appealed without saying what happened', async ({
     page, loginAs,
@@ -97,19 +116,30 @@ test.describe('an automatic absence the officer disputes', () => {
    */
   test('a half day reads as a half day, not a full one', async ({ page, loginAs }) => {
     const twoDaysAgo = dayBefore(2)
-    await autoMarkedLeave('rep', twoDaysAgo, 'half_day')
+    const id = await autoMarkedLeave('rep', twoDaysAgo, 'half_day')
 
     await loginAs('rep')
     await openLeave(page, twoDaysAgo)
 
-    await expect(page.getByText('Half day').first()).toBeVisible()
-    // "Full day" does appear on this screen — it is one of the two buttons for
-    // requesting leave. So the assertion is that it appears exactly once and
-    // that the once is the button, which is the same as saying the record above
-    // it does not claim a full day.
-    await expect(page.getByText('Full day', { exact: true })).toHaveCount(1)
-    await expect(page.getByRole('button', { name: 'Full day', exact: true })).toHaveCount(1)
+    // The record itself: the calendar's key says "half day" whatever is below it.
+    await expect(page.locator(`#leave-${id}`).getByText('Half day', { exact: true })).toBeVisible()
+    // The request form, which has a "Full day" of its own, is on another tab.
+    await expect(page.getByText('Full day', { exact: true })).toHaveCount(0)
+    // The app marked it. Nobody approved anything.
+    await expect(page.getByText('Automatic', { exact: true })).toBeVisible()
   })
+
+  /** Nobody is absent on a Sunday, whichever home screen they came from. */
+  for (const who of ['rep', 'staff'] as const) {
+    test(`a mark left on a Sunday is not shown to ${who}`, async ({ page, loginAs }) => {
+      await autoMarkedLeave(who, lastSunday(), 'full_day')
+      // One that does count, so an empty screen is not read as a pass.
+      await autoMarkedLeave(who, dayBefore(1), 'full_day')
+      await loginAs(who)
+      await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+      await expect(page.getByTestId('absence-notice')).toHaveCount(1)
+    })
+  }
 
   /**
    * A leave the officer asked for themselves stays a past-is-past affair.
@@ -123,7 +153,7 @@ test.describe('an automatic absence the officer disputes', () => {
     await approvedLeave('rep2', yesterday, 'full_day')
 
     await loginAs('rep2')
-    await openLeave(page, yesterday)
+    await openLeave(page, yesterday, 'Leave')
 
     await expect(page.getByText('Approved')).toBeVisible()
     await expect(page.getByText(/Marked automatically/)).toHaveCount(0)
@@ -148,20 +178,141 @@ test.describe('a rep requesting leave', () => {
   }) => {
     await noLeaveRecorded()
     await loginAs('rep')
-    await page.getByRole('button', { name: /My attendance/ }).click()
+    await page.getByRole('button', { name: /^Leave & attendance/ }).click()
     await expect(page.getByRole('heading', { name: 'Attendance' })).toBeVisible()
 
+    // Nothing can be sent until the type is picked.
+    await expect(page.getByRole('button', { name: 'Send request' })).toBeDisabled()
+    await page.getByRole('button', { name: 'Sick leave', exact: true }).click()
     await page.getByRole('button', { name: 'Half day', exact: true }).click()
-    await expect(page.getByText('A half day off. Pick the date and a reason.')).toBeVisible()
-
-    await page.getByRole('button', { name: 'Personal', exact: true }).click()
+    await page.getByRole('button', { name: 'Afternoon', exact: true }).click()
     await page.getByRole('button', { name: /Send request/ }).click()
     // The confirm dialog, then the record.
     await page.getByRole('button', { name: 'Send request' }).last().click()
 
     // Exact: the page subtitle also counts them — "1 request awaiting approval".
-    await expect(page.getByText('Awaiting approval', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Withdraw' })).toBeVisible()
+    await expect(page.locator('[id^="leave-"]').getByText('Awaiting approval')).toBeVisible()
+    // The screen shows it before the server has it.
+    await expect.poll(async () => (await leaveBook('rep')).length).toBe(1)
+    const [asked] = await leaveBook('rep')
+    expect(asked).toMatchObject({ category: 'SL', leaveType: 'half_day', leaveHalf: 'afternoon', status: 'pending_approval' })
+    expect(asked.lopDays).toBeUndefined()
+
+    // And taken back, for real: the button used to be refused by the rules.
+    await page.getByRole('button', { name: 'Withdraw' }).click()
+    await page.getByRole('button', { name: 'Withdraw' }).last().click()
+    await expect(page.locator('[id^="leave-"]').getByText('Awaiting approval')).toHaveCount(0)
+    await expect.poll(async () => (await leaveBook('rep')).length).toBe(0)
+  })
+
+  test('sick leave later than tomorrow cannot be sent without a reason', async ({ page, loginAs }) => {
+    await noLeaveRecorded()
+    await loginAs('rep')
+    await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+    // Two to four days ahead, whichever is not a Sunday.
+    const d = testDate()
+    d.setDate(d.getDate() + 3)
+    if (d.getDay() === 0) d.setDate(d.getDate() + 1)
+    await page.getByRole('button', { name: 'Sick leave', exact: true }).click()
+    await page.getByLabel('First day').fill(localDateStr(d))
+    await expect(page.getByTestId('leave-cost')).toBeVisible()
+    await expect(page.getByText('Sick leave later than tomorrow needs a reason')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send request' })).toBeDisabled()
+
+    await page.getByLabel('Reason').fill('Eye operation')
+    await page.getByRole('button', { name: 'Send request' }).click()
+    await page.getByRole('button', { name: 'Send request' }).last().click()
+    await expect.poll(async () => (await leaveBook('rep')).map(l => l.note)).toEqual(['Eye operation'])
+  })
+
+  test('today is closed once the morning cutoff has passed', async ({ page, loginAs }) => {
+    await noLeaveRecorded()
+    await loginAs('rep')
+    await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+    await page.getByRole('button', { name: 'Sick leave', exact: true }).click()
+    await page.getByLabel('First day').fill(localDateStr(testDate()))
+    await expect(page.getByTestId('leave-problem')).toContainText('has to be sent before 10:00')
+    await expect(page.getByRole('button', { name: 'Send request' })).toBeDisabled()
+  })
+})
+
+/** Several days are one request: sent, answered and taken back whole. */
+test.describe('leave of several days', () => {
+  /** A Monday at least eight days ahead, clear of the seven days of notice. */
+  const monday = (() => {
+    const d = testDate()
+    d.setDate(d.getDate() + 8)
+    while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
+    return d
+  })()
+  const day = (n: number) => { const d = new Date(monday); d.setDate(d.getDate() + n); return localDateStr(d) }
+
+  async function ask(page: any, last: string) {
+    await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+    await expect(page.getByTestId('leave-balances')).toBeVisible()
+    await page.getByRole('button', { name: 'Earned leave', exact: true }).click()
+    await page.getByLabel('First day').fill(day(0))
+    await page.getByLabel('Last day').fill(last)
+    await page.getByLabel('Note').fill('Family wedding')
+    await expect(page.getByTestId('leave-cost')).toBeVisible()
+    await page.getByRole('button', { name: 'Send request' }).click()
+    await page.getByRole('button', { name: 'Send request' }).last().click()
+    await expect(page.getByText('1 request awaiting approval')).toBeVisible()
+  }
+  const statuses = async () => (await leaveBook('rep')).map(l => l.status)
+
+  test.beforeEach(async () => { await noOneOnDuty(); await noLeaveRecorded() })
+
+  test('approved in one go with its cost fixed, then cancelled before it starts', async ({ page, loginAs, asAlso }) => {
+    await loginAs('rep')
+    await ask(page, day(2))
+    await expect.poll(statuses).toEqual(['pending_approval', 'pending_approval', 'pending_approval'])
+
+    const admin = await asAlso('admin')
+    await expect(admin.getByRole('button', { name: /^Attendance/ }).first()).toContainText('1 to approve')
+    await admin.getByRole('button', { name: /^Attendance/ }).first().click()
+    await expect(admin.getByText(/^Leave requests · 1/)).toBeVisible()
+    const row = admin.getByTestId(/^leave-request-/)
+    await expect(row).toContainText('3 days · Earned leave')
+    await expect(row).toContainText('Family wedding')
+    await row.getByRole('button', { name: 'Approve', exact: true }).click()
+    await admin.getByRole('button', { name: 'Approve', exact: true }).last().click()
+    await expect(row).toHaveCount(0)
+
+    await expect.poll(statuses).toEqual(['active', 'active', 'active'])
+    for (const l of await leaveBook('rep')) expect([0, 0.5, 1]).toContain(l.lopDays)
+
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await page.getByRole('button', { name: 'Cancel leave', exact: true }).click()
+    await expect.poll(statuses).toEqual(['removed', 'removed', 'removed'])
+  })
+
+  test('turned down with a reason, which the rep can read', async ({ page, loginAs, asAlso }) => {
+    await loginAs('rep')
+    await ask(page, day(1))
+
+    const admin = await asAlso('admin')
+    await admin.getByRole('button', { name: /^Attendance/ }).first().click()
+    const row = admin.getByTestId(/^leave-request-/)
+    await row.getByRole('button', { name: 'Reject', exact: true }).click()
+    await expect(row.getByRole('button', { name: 'Reject leave' })).toBeDisabled()
+    await row.getByLabel('Why not').fill('Stock count that week')
+    await row.getByRole('button', { name: 'Reject leave' }).click()
+    await expect(row).toHaveCount(0)
+
+    await expect.poll(statuses).toEqual(['rejected', 'rejected'])
+    await expect(page.getByText(/Not approved: .*Stock count that week/)).toBeVisible()
+  })
+
+  test('more than six days together is not a manager\'s to approve', async ({ page, loginAs, asAlso }) => {
+    await loginAs('rep')
+    await ask(page, day(7))
+    const manager = await asAlso('managerPlus')
+    await manager.getByRole('button', { name: /^Attendance/ }).first().click()
+    const row = manager.getByTestId(/^leave-request-/)
+    await expect(row).toContainText('needs an admin')
+    await expect(row.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
+    await expect(row.getByRole('button', { name: 'Reject', exact: true })).toBeVisible()
   })
 })
 

@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
-import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc, getDocs } from 'firebase/firestore'
+import { collection, doc, updateDoc, query, where, writeBatch, deleteField, addDoc, getDoc, getDocs } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { onSnapshot } from '../../data/live'
 import { db, functions } from '../../firebase'
 import { AppUser, UserRole, Permission, PermissionMap, Designation, Task } from '../../types'
 import { reassignTask, refreshTaskViewers, isFinished } from '../../data/tasks'
 import CustomSelect from '../../components/CustomSelect'
+import DateInput from '../../components/DateInput'
 import { canSee } from '../../data/team'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
@@ -137,7 +138,16 @@ export default function UserManagement({ onBack }: Props) {
   ) => {
     setUpdating(uid)
     try {
-      await updateDoc(doc(db, 'users', uid), payload)
+      const batch = writeBatch(db)
+      batch.update(doc(db, 'users', uid), payload)
+      // Becoming an admin, or stopping, changes who may see their salary. In the
+      // same write, so it is never left in view of the other admins.
+      if (viewerIsAdmin && typeof payload.role === 'string') {
+        const salary = await getDoc(doc(db, 'salaries', uid)).catch(() => null)
+        const adminOnly = ['admin', 'super_admin'].includes(payload.role)
+        if (salary?.exists() && salary.data().adminOnly !== adminOnly) batch.update(salary.ref, { adminOnly })
+      }
+      await batch.commit()
     } catch (e: any) {
       const denied = e?.code === 'permission-denied'
       // Report what was actually attempted — guessing at the cause from a bare
@@ -247,6 +257,10 @@ export default function UserManagement({ onBack }: Props) {
       : { designationId: deleteField(), designation: deleteField() })
   }
 
+  /** The day somebody joined: their leave is credited from that month. */
+  const setJoinedOn = async (uid: string, joinedOn: string) =>
+    run(uid, 'change the day they joined', { joinedOn })
+
   const reactivateUser = async (uid: string, role: UserRole) =>
     run(uid, 'bring this account back', {
       status: 'approved',
@@ -267,6 +281,7 @@ export default function UserManagement({ onBack }: Props) {
     if (!target || target.role === role) return // the chip they are already on
 
     const losingAuthority = target.role === 'admin' || target.role === 'sales_manager'
+    const wasManager = target.role === 'sales_manager'
     const gainingAdmin = role === 'admin' || role === 'super_admin'
 
     const switchingDashboard = levelOf(target.role) === 'staff' && levelOf(role) === 'staff'
@@ -292,8 +307,11 @@ export default function UserManagement({ onBack }: Props) {
         : losingAuthority
           ? 'They lose the screens and approvals that came with their current role.'
           : 'They will see a different set of screens next time the app loads.',
-      role === 'sales_manager' && !current
+      role === 'sales_manager' && (!current || !wasManager)
         ? 'They start on the default manager permissions, which you can tune afterwards.'
+        : '',
+      !wasManager && role !== 'sales_manager' && current?.view_leave === true
+        ? 'They will no longer be able to open the attendance register or the salaries; switch it on again if they still need them.'
         : '',
       openTasks.length > 0
         ? `They have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}; Field staff have no tasks, so ${openTasks.length === 1 ? 'it goes' : 'they go'} to ${taskHeir.uid === appUser!.uid ? 'you' : taskHeir.name}.`
@@ -329,7 +347,11 @@ export default function UserManagement({ onBack }: Props) {
       role,
       // Seed defaults the first time someone becomes a manager; keep any
       // existing tuning if they already had a permission map.
-      ...(role === 'sales_manager' && !current ? { permissions: DEFAULT_SALES_MANAGER_PERMISSIONS } : {}),
+      ...(role === 'sales_manager' && (!current || !wasManager) ? { permissions: DEFAULT_SALES_MANAGER_PERMISSIONS } : {}),
+      // A switch belongs to the role it was given under. Left behind, a
+      // manager's "Leave Tracker" would open the attendance register for them
+      // as office staff without anybody having decided that.
+      ...(role !== 'sales_manager' && current ? { permissions: deleteField() } : {}),
       ...(target.managerId && !lineStillValid ? { managerId: deleteField(), managerName: deleteField() } : {}),
     })
     // Someone who is no longer a manager of any kind keeps no team.
@@ -511,6 +533,7 @@ export default function UserManagement({ onBack }: Props) {
                   reporteeCount={reporteesOf(u.uid).length}
                   onManagerChange={setManager}
                   onDesignationChange={setDesignation}
+                  onJoinedOnChange={setJoinedOn}
                   onDeactivate={deactivateUser}
                   onResetPassword={resetPassword}
                   onRoleChange={changeRole}
@@ -746,13 +769,57 @@ function PermissionEditor({ user, onChange, onApplyNewDefaults }: {
   )
 }
 
+// ── OFFICE STAFF SWITCHES ────────────────────────────────────────────────────
+/**
+ * The one thing an office Staff account can be let into, read-only: the
+ * attendance register and the salaries, together.
+ *
+ * For the accountant, who prepares the month's salaries. It is per person
+ * rather than tied to the job title, so a title can be renamed or shared
+ * without handing it to anybody by accident.
+ */
+function StaffSwitch({ testId, title, hint, on, disabled, onToggle }: {
+  testId: string; title: string; hint: string
+  on: boolean; disabled?: boolean; onToggle: (on: boolean) => void
+}) {
+  const { t } = useTheme()
+  return (
+    <button className="oc-row" data-testid={testId} aria-pressed={on} disabled={disabled}
+      onClick={() => onToggle(!on)}
+      style={{
+        display: 'flex', alignItems: 'flex-start', gap: 12, width: '100%', marginTop: 14,
+        textAlign: 'left', background: 'none', border: 'none',
+        borderTop: `0.5px solid ${t.border}`, padding: '11px 6px', cursor: disabled ? 'default' : 'pointer',
+      }}>
+      <span style={{
+        width: 30, height: 18, borderRadius: 99, flexShrink: 0, marginTop: 1, position: 'relative',
+        background: on ? t.text2 : 'transparent', border: `0.5px solid ${on ? t.text2 : t.border2}`,
+      }}>
+        <span style={{
+          position: 'absolute', top: 2, left: on ? 13 : 2, width: 12, height: 12, borderRadius: '50%',
+          background: on ? t.bg : t.text3,
+        }} />
+      </span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: 'block', fontSize: 14, fontWeight: 400, color: on ? t.text : t.text3 }}>
+          {title}
+        </span>
+        <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+          {hint}
+        </span>
+      </span>
+    </button>
+  )
+}
+
 // ── ACTIVE ───────────────────────────────────────────────────────────────────
-function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers, designations, reporteeCount, onManagerChange, onDesignationChange, onDeactivate, onResetPassword, onRoleChange, onPermissionChange, onApplyNewDefaults }: {
+function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers, designations, reporteeCount, onManagerChange, onDesignationChange, onJoinedOnChange, onDeactivate, onResetPassword, onRoleChange, onPermissionChange, onApplyNewDefaults }: {
   user: AppUser; updating: string | null; currentUser: AppUser
   viewerIsAdmin: boolean; roles: UserRole[]
   managers: AppUser[]; designations: Designation[]; reporteeCount: number
   onManagerChange: (uid: string, managerId: string) => void
   onDesignationChange: (uid: string, designationId: string) => void
+  onJoinedOnChange: (uid: string, joinedOn: string) => void
   onDeactivate: (uid: string, name: string) => void
   onResetPassword: (uid: string, name: string) => void
   onRoleChange: (uid: string, role: UserRole, current?: PermissionMap) => void
@@ -845,6 +912,7 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
           designationId={user.designationId ?? ''} designations={designations}
           onDesignation={id => onDesignationChange(user.uid, id)} />
       )}
+      {canEditLine && <JoinedOn value={user.joinedOn ?? ''} onSave={d => onJoinedOnChange(user.uid, d)} />}
 
       {isSuper && (
         <div style={{ fontSize: 13, color: t.text3, marginTop: 10 }}>
@@ -862,6 +930,14 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
       {viewerIsAdmin && user.role === 'sales_manager' && user.status === 'approved' && (
         <PermissionEditor user={user} onChange={onPermissionChange}
           onApplyNewDefaults={onApplyNewDefaults} />
+      )}
+
+      {/* The one switch an office Staff account can hold: attendance and salaries, to read. */}
+      {viewerIsAdmin && isOfficeStaff(user) && user.status === 'approved' && (
+        <StaffSwitch testId="register-switch" title="View attendance and salaries"
+          hint="For whoever prepares salaries. Everyone's present days, leave and absences, and what staff and managers are paid with each month's total after Loss of Pay, to read and download. Cannot approve leave, set a salary or lock a month, and never sees an admin's pay."
+          on={user.permissions?.view_leave === true} disabled={isUpdating}
+          onToggle={on => onPermissionChange(user.uid, user.permissions ?? {}, 'view_leave', on)} />
       )}
     </CardShell>
   )
@@ -979,6 +1055,27 @@ function ReportingFields({ role, managerId, managers, onManager, designationId, 
               ...desChoices.map(d => ({ value: d.id!, label: d.name })),
             ]} />
         )}
+      </div>
+    </div>
+  )
+}
+
+// ── JOINING DATE ─────────────────────────────────────────────────────────────
+/** Saved once a whole date is in: typing a year passes through years like 0002. */
+function JoinedOn({ value, onSave }: { value: string; onSave: (date: string) => void }) {
+  const { t } = useTheme()
+  const [date, setDate] = useState(value)
+  useEffect(() => setDate(value), [value])
+  const change = (d: string) => {
+    setDate(d)
+    if (d >= '2000-01-01' && d < '2100-01-01' && d !== value) onSave(d)
+  }
+  return (
+    <div data-testid="joined-on" style={{ marginTop: 14, maxWidth: 260 }}>
+      <div style={{ marginBottom: 8 }}><Eyebrow>Joined on</Eyebrow></div>
+      <DateInput type="date" value={date} onChange={change} ariaLabel="Joined on" />
+      <div style={{ fontSize: 12.5, color: t.text3, marginTop: 6 }}>
+        {value ? 'Leave is credited from this month.' : 'Not set: leave is credited from the month the account was made.'}
       </div>
     </div>
   )

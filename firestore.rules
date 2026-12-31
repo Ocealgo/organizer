@@ -159,6 +159,33 @@ service cloud.firestore {
         || (isSalesManager() && userData().get('permissions', {}).get(p, false) == true);
     }
 
+    // ── The accountant: attendance and salaries, read-only ──────────────────
+    // An office Staff account an admin has switched "View attendance and
+    // salaries" on for, in Users. It is stored as permissions.view_leave, the
+    // key a manager's Leave Tracker uses, but hasPerm() never passes for Staff,
+    // so it is read here. One switch for both because the month's salaries are
+    // worked out from the month's days.
+    //
+    // seesPay() opens the salaries and locked months of staff and managers,
+    // never an admin's. seesAttendance() opens the two team-wide reads the
+    // register and the pay list are made of, leave records and duty days, and
+    // is also true for a manager holding view_leave, who sees no salaries.
+    // Neither opens a write: those still ask hasPerm(), maySignOffFor() or
+    // mayPay(). Mirrors canViewPay and canViewAttendance in
+    // src/auth/permissions.ts.
+    function isOfficeStaff() {
+      return approved()
+        && userData().role in ['staff', 'online_sales', 'offline_marketing', 'online_marketing'];
+    }
+
+    function seesPay() {
+      return isOfficeStaff() && userData().get('permissions', {}).get('view_leave', false) == true;
+    }
+
+    function seesAttendance() {
+      return hasPerm('view_leave') || seesPay();
+    }
+
     // ── Field-diff helpers ──────────────────────────────────────────────────
     // NOTE: affectedKeys() reports TOP-LEVEL keys only. An update to
     // `productStock.abc.locked` shows up as `productStock`. That limitation is
@@ -201,7 +228,7 @@ service cloud.firestore {
         // Reporting line and job title are set by whoever approves, never
         // chosen by the person signing up.
         && !request.resource.data.keys().hasAny(
-             ['managerId', 'managerName', 'designationId', 'designation']);
+             ['managerId', 'managerName', 'designationId', 'designation', 'joinedOn']);
 
       // Self-service: display name and mobile number. Never role, status or
       // permissions.
@@ -236,7 +263,7 @@ service cloud.firestore {
         && onlyChanged(['role', 'status', 'permissions',
                         'approvedAt', 'approvedBy', 'approvedByName',
                         'managerId', 'managerName',
-                        'designationId', 'designation'])
+                        'designationId', 'designation', 'joinedOn'])
         && (request.resource.data.role != 'super_admin' || isSuperAdmin())
         // Checked only when the line or the role moves, so a stale line (a
         // manager since deactivated) never blocks an unrelated edit.
@@ -500,23 +527,46 @@ service cloud.firestore {
         && (!('endAt' in c) || (c.endAt is number && c.endAt > c.startAt));
     }
 
+    // Midnight at the start of a YYYY-MM-DD date, in India.
+    function istStart(date) {
+      let p = date.split('-');
+      return timestamp.date(int(p[0]), int(p[1]), int(p[2])) - duration.value(330, 'm');
+    }
+
+    // What somebody may write when they ask for leave: the day and what kind,
+    // never what it costs them (lopDays), an answer, or that the app marked it.
+    function leaveRequestOk(d) {
+      return d.uid == request.auth.uid
+        && d.status == 'pending_approval'
+        && d.markedBy == request.auth.uid
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.leaveType in ['full_day', 'half_day']
+        && d.get('category', 'EL') in ['EL', 'SL']
+        && (!('leaveHalf' in d) || (d.leaveType == 'half_day' && d.leaveHalf in ['morning', 'afternoon']))
+        // A sick day later than tomorrow has to say why.
+        && (d.get('category', 'EL') != 'SL'
+            || istStart(d.date) <= request.time + duration.value(1, 'd')
+            || (d.get('note', '') is string && d.get('note', '').trim().size() > 0))
+        && d.keys().hasOnly(['uid', 'name', 'role', 'date', 'leaveType', 'leaveHalf', 'category', 'requestId',
+             'reason', 'note', 'markedAt', 'markedBy', 'markedByName', 'status', 'auditLog']);
+    }
+
     match /leave_records/{id} {
       // view_reports is included because SalesReport queries by date range
       // across the whole team, with no uid filter to satisfy a self-only rule.
       allow read: if isAdmin()
-        || hasPerm('view_leave')
+        || seesAttendance()
         || hasPerm('view_reports')
         || resource.data.uid == request.auth.uid;
 
       allow create: if maySignOffFor(request.resource.data.uid, 'approve_leave')
-        || (approved()
-            && request.resource.data.uid == request.auth.uid
-            && request.resource.data.status == 'pending_approval');
+        || (approved() && leaveRequestOk(request.resource.data));
 
       // A user may only move their own ACTIVE leave to unmark_requested, and
       // change nothing else about it: the day, how much of it, and whether the
-      // app marked it are not theirs to rewrite on the way. Half already
-      // approved on appeal (leaveHalf) is an answer, not open to a second one.
+      // app marked it are not theirs to rewrite on the way. Half of an automatic
+      // absence already approved on appeal (leaveHalf) is an answer, not open to
+      // a second one; on leave they asked for, it is only the half they chose.
       // Approving, rejecting and removing are permission-gated — and never by
       // the person taking the leave, however many permissions they hold. That
       // includes an admin with an absence of their own, whom maySignOffFor
@@ -528,12 +578,96 @@ service cloud.firestore {
         || (approved()
             && resource.data.uid == request.auth.uid
             && resource.data.status == 'active'
-            && !('leaveHalf' in resource.data)
+            && !('leaveHalf' in resource.data && resource.data.get('autoMarked', false) == true)
             && request.resource.data.status == 'unmark_requested'
             && onlyChanged(['status', 'unmarkRequestedAt', 'unmarkReason', 'claim', 'auditLog'])
-            && (isUnchanged('claim') || claimOk(request.resource.data.claim)));
+            && (isUnchanged('claim') || claimOk(request.resource.data.claim)))
+        // Leave they asked for and that has not started is theirs to cancel.
+        || (approved()
+            && resource.data.uid == request.auth.uid
+            && resource.data.status == 'active'
+            && resource.data.get('autoMarked', false) == false
+            && request.resource.data.status == 'removed'
+            && onlyChanged(['status', 'auditLog'])
+            && request.time < istStart(resource.data.date));
 
-      allow delete: if isAdmin();
+      // A request nobody has answered can be withdrawn by whoever sent it.
+      allow delete: if isAdmin()
+        || (approved()
+            && resource.data.uid == request.auth.uid
+            && resource.data.status == 'pending_approval'
+            && resource.data.get('autoMarked', false) == false);
+    }
+
+    // ── PAY ─────────────────────────────────────────────────────────────────
+    // Salaries are never on users/{uid}, which every approved user can read.
+    //   · everybody reads their own
+    //   · an admin reads and sets staff and managers', never their own, and
+    //     never sees another admin's
+    //   · a super admin reads and sets everybody's
+    // `adminOnly` marks an admin's, so an admin can list the rest.
+    function adminRole(role) {
+      return role in ['admin', 'super_admin'];
+    }
+
+    // After the whole write, so a change of role can carry the flag with it.
+    function adminAfter(uid) {
+      return adminRole(getAfter(/databases/$(database)/documents/users/$(uid)).data.role);
+    }
+
+    function mayPay(uid) {
+      return isSuperAdmin()
+        || (isAdmin() && uid != request.auth.uid && !adminRole(roleOf(uid)));
+    }
+
+    match /salaries/{uid} {
+      allow get: if approved()
+        && (isSelf(uid) || isSuperAdmin()
+            || (isAdmin() && (resource == null || resource.data.adminOnly == false))
+            || (seesPay() && resource != null && resource.data.adminOnly == false));
+      allow list: if approved()
+        && (resource.data.uid == request.auth.uid || isSuperAdmin()
+            || ((isAdmin() || seesPay()) && resource.data.adminOnly == false));
+
+      allow create, update: if mayPay(uid)
+        && request.resource.data.keys().hasOnly(['uid', 'adminOnly', 'steps'])
+        && request.resource.data.uid == uid
+        && request.resource.data.adminOnly == adminAfter(uid)
+        && request.resource.data.steps is list
+        && request.resource.data.steps.size() <= 100;
+      // Making somebody an admin takes their salary out of the other admins' sight.
+      allow update: if isAdmin()
+        && onlyChanged(['adminOnly'])
+        && request.resource.data.adminOnly == adminAfter(uid);
+      allow delete: if false;
+    }
+
+    // Whether a YYYY-MM month is over, in India.
+    function monthOver(month) {
+      let now = request.time + duration.value(330, 'm');
+      let p = month.split('-');
+      return now.year() * 12 + now.month() > int(p[0]) * 12 + int(p[1]);
+    }
+
+    // A month's pay as it was checked. Never edited: deleting it unlocks the
+    // month, and it is locked again with what is true by then.
+    match /pay_months/{id} {
+      allow read: if approved()
+        && (resource.data.uid == request.auth.uid || isSuperAdmin()
+            || ((isAdmin() || seesPay()) && resource.data.adminOnly == false));
+
+      allow create: if mayPay(request.resource.data.uid)
+        && request.resource.data.month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && id == request.resource.data.month + '_' + request.resource.data.uid
+        && monthOver(request.resource.data.month)
+        && request.resource.data.adminOnly == adminAfter(request.resource.data.uid)
+        && request.resource.data.lockedBy == request.auth.uid
+        && request.resource.data.base >= 0
+        && request.resource.data.deduction >= 0
+        && request.resource.data.net >= 0
+        && request.resource.data.net == request.resource.data.base - request.resource.data.deduction;
+      allow update: if false;
+      allow delete: if mayPay(resource.data.uid);
     }
 
     match /holidays/{id} {
@@ -656,10 +790,11 @@ service cloud.firestore {
 
     match /duty_sessions/{id} {
       // view_leave too: the attendance register is a duty day per cell, and
-      // whoever approves leave has to see the days it is about.
+      // whoever approves leave has to see the days it is about. So does an
+      // office Staff account with the register switched on (seesAttendance).
       allow read: if isAdmin()
         || hasPerm('view_reports')
-        || hasPerm('view_leave')
+        || seesAttendance()
         || resource.data.uid == request.auth.uid;
 
       // A reading and its photo are required only when the officer says the

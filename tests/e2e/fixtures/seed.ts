@@ -814,6 +814,17 @@ export async function pendingLeave(who: UserKey, date: string): Promise<string> 
   return ref.id
 }
 
+/** Everything on one person's leave book as stored, in date order. */
+export async function leaveBook(who: UserKey): Promise<any[]> {
+  const snap = await getFirestore(admin()).collection('leave_records').where('uid', '==', USERS[who].uid).get()
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as any)).sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** Change what is on somebody's account. */
+export async function setAccount(who: UserKey, fields: Record<string, unknown>): Promise<void> {
+  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update(fields)
+}
+
 /** A leave record's status as stored, for checking what a screen wrote. */
 export async function leaveStatus(id: string): Promise<string | undefined> {
   return (await getFirestore(admin()).doc(`leave_records/${id}`).get()).data()?.status
@@ -930,5 +941,19 @@ export async function callTarget(
   const month = todayLocal().slice(0, 7)
   await getFirestore(admin()).doc(`call_targets/${u.uid}_${month}`).set({
     uid: u.uid, name: u.name, month, period, calls, orders, setByUid: b.uid, setByName: b.name, updatedAt: testNow(),
+  })
+}
+
+/** Switch attendance and salaries on (or off) for an office Staff account, as an admin does in Users. */
+export async function registerSwitch(who: UserKey, on: boolean): Promise<void> {
+  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({ permissions: { view_leave: on } })
+}
+
+/** A monthly salary on the books from `from` (YYYY-MM), as an admin would have set it. */
+export async function salaryOf(who: UserKey, monthly: number, from: string): Promise<void> {
+  const u = USERS[who]
+  await getFirestore(admin()).doc(`salaries/${u.uid}`).set({
+    uid: u.uid, adminOnly: ['admin', 'super_admin'].includes(u.role),
+    steps: [{ from, monthly, by: USERS.admin.uid, byName: USERS.admin.name, at: testNow() }],
   })
 }

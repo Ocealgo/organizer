@@ -1,5 +1,5 @@
 import type { Holiday } from '../types'
-import { Day, MARK_LETTER, REGISTER_TOTALS, Summary } from './attendance'
+import { Day, MARK_LETTER, REGISTER_TOTALS, RowTotals } from './attendance'
 
 /**
  * The attendance register as a PDF: one A4 landscape page per month, a row per
@@ -12,7 +12,7 @@ import { Day, MARK_LETTER, REGISTER_TOTALS, Summary } from './attendance'
 export interface RegisterRow {
   name: string
   days: Day[]
-  sum: Summary
+  sum: RowTotals
 }
 
 // The app's colours, as RGB, for a page that is always printed on white.
@@ -107,7 +107,8 @@ export async function downloadAttendancePdf(
     + '(marked automatically: no punch-in) · L leave · L? leave requested · S Sunday · H holiday · – no record. '
     + 'Shaded columns are Sundays and holidays; a P on one was worked on a day off. '
     + 'Leave taken: a full day of leave or an absence counts 1, a half day counts 0.5 — two half days are one day; '
-    + 'Applied is leave asked for and approved, Automatic is leave marked for no punch-in.',
+    + 'Applied is leave asked for and approved, Automatic is leave marked for no punch-in. '
+    + 'EL and SL are paid earned and sick leave; LOP is Loss of Pay.',
     W - 2 * M), M, end + 14)
 
   doc.save(`ocealgo-attendance_${month}.pdf`)

@@ -1,3 +1,5 @@
+// With the extension, because the unit tests load this straight into Node.
+import { groupLeaves, leaveLabel, lengthOf } from './leaveBalance.ts'
 import type { LeaveAuditEntry, LeaveClaim, LeaveDecision, LeaveHalf, LeavePart, LeaveRecord } from '../types'
 
 /**
@@ -206,6 +208,10 @@ export function correctionOf(l: LeaveRecord): Correction | null {
 export interface Answer {
   key: string
   leave: LeaveRecord
+  /** The last day, when the answer covered a request of several days. */
+  to?: string
+  /** How long it was, in words. */
+  length: string
   kind: 'request' | 'appeal'
   approved: boolean
   result: string
@@ -223,8 +229,9 @@ const ANSWERS: LeaveAuditEntry['action'][] = ['leave_approved', 'leave_rejected'
 /** Every answer given to these requests and appeals, newest first. */
 export function answersOf(leaves: LeaveRecord[]): Answer[] {
   const out: Answer[] = []
-  for (const l of leaves) {
-    if (cancelledByHoliday(l)) continue
+  // One answer to a request of several days is one line, not one a day.
+  for (const g of groupLeaves(leaves.filter(l => !cancelledByHoliday(l)))) {
+    const l = g.first
     const log = l.auditLog ?? []
     const lastAppeal = l.status === 'unmark_requested' ? undefined
       : log.filter(a => a.action === 'unmark_approved' || a.action === 'unmark_rejected').slice(-1)[0]
@@ -235,16 +242,16 @@ export function answersOf(leaves: LeaveRecord[]): Answer[] {
       const approved = a.action === 'leave_approved' || a.action === 'unmark_approved'
       const latest = a === lastAppeal
       out.push({
-        key: `${l.id}_${i}`, leave: l, kind: appeal ? 'appeal' : 'request', approved,
+        key: `${l.id}_${i}`, leave: l, length: lengthOf(g), ...(g.leaves.length > 1 ? { to: g.to } : {}), kind: appeal ? 'appeal' : 'request', approved,
         result: !appeal ? (approved ? 'Leave approved' : 'Leave rejected')
           : !approved ? (l.autoMarked ? `Rejected — the ${days} stays` : `Kept — the ${days} of leave stays`)
-          : latest && l.leaveHalf ? `${PART_LABEL[l.leaveHalf === 'afternoon' ? 'morning' : 'afternoon']} approved — the ${l.leaveHalf} is leave`
+          : latest && l.autoMarked && l.leaveHalf ? `${PART_LABEL[l.leaveHalf === 'afternoon' ? 'morning' : 'afternoon']} approved — the ${l.leaveHalf} is leave`
           : l.autoMarked ? 'Approved — present for the day'
           : 'Leave cancelled',
         byName: a.byName, at: a.at,
         ...(appeal
           ? latest ? { claim: l.claim, reason: l.unmarkReason, decision: l.decision } : {}
-          : { reason: l.reason }),
+          : { reason: (approved ? '' : l.rejectReason) || [leaveLabel(l), l.note].filter(Boolean).join(' · ') }),
       })
     })
   }

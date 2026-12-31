@@ -130,9 +130,10 @@ test('This is wrong on the home screen opens the form for that day, and nobody i
   await page.getByRole('button', { name: 'This is wrong', exact: true }).click()
   await expect(page.locator(`#leave-${id}`).getByTestId('appeal-form')).toBeInViewport()
 
-  // Only that button opens it: Attendance from the menu is the plain month.
+  // Only that button opens it: Attendance on its own is the plain month.
   await page.getByRole('button', { name: /back/i }).first().click()
-  await page.getByRole('button', { name: /^My attendance/ }).click()
+  await page.getByRole('button', { name: /^Leave & attendance/ }).click()
+  await page.getByRole('button', { name: 'Attendance', exact: true }).click()
   await expect(page.locator(`#leave-${id}`)).toBeVisible()
   await expect(page.getByTestId('appeal-form')).toHaveCount(0)
 })

@@ -129,6 +129,44 @@ export function canAny(user: AppUser | null | undefined, permissions: Permission
 }
 
 /**
+ * May this person open the team's attendance register?
+ *
+ * Whoever holds view_leave, and one case `can()` does not cover: an office
+ * Staff account an admin has switched it on for in Users (see canViewPay).
+ * For them it is read-only, with no approvals, no holidays and no appeals,
+ * which all still go through `can()`.
+ *
+ * Mirrors seesAttendance in firestore.rules, which is the copy that decides.
+ */
+export function canViewAttendance(user: AppUser | null | undefined): boolean {
+  return can(user, 'view_leave') || canViewPay(user)
+}
+
+/**
+ * Is this the accountant: an office Staff account with the one switch an
+ * admin can turn on for it in Users, "View attendance and salaries"?
+ *
+ * One switch for both, because the job is one job: the month's salaries are
+ * worked out from the month's days. It is stored as view_leave in their
+ * permissions, and on an office Staff account it also opens the pay list: the
+ * salaries of staff and managers, and what each month comes to after Loss of
+ * Pay. It is what an admin reads and none of what an admin does: no setting a
+ * salary, no locking a month, and never an admin's pay.
+ *
+ * A manager's view_leave is a different thing and shows no salaries. Mirrors
+ * seesPay in firestore.rules.
+ */
+export function canViewPay(user: AppUser | null | undefined): boolean {
+  return !!user && user.status === 'approved' && isOfficeStaff(user)
+    && user.permissions?.view_leave === true
+}
+
+/** Whoever the pay list shows money to: the admins, and an accountant with the switch. */
+export function seesPayList(user: AppUser | null | undefined): boolean {
+  return isAdminRole(user) || canViewPay(user)
+}
+
+/**
  * May this person sign off a claim or a leave record belonging to that one?
  *
  * Mirrors maySignOffFor in firestore.rules, which is the copy that decides.

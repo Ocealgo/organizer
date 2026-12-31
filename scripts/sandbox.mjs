@@ -1447,6 +1447,26 @@ async function callFunnel() {
   console.log(` ${calls.length} calls, ${leads.size} leads`)
 }
 
+/**
+ * Salaries for the people on the pay list, so the accountant's Salaries screen
+ * (and an admin's Pay tab) has figures to read. Neha, the Accounts Assistant,
+ * is who to switch the register and the salaries on for, from People as admin.
+ */
+async function salaries() {
+  const db = getFirestore()
+  const A = USERS.admin
+  const PAID = [
+    [USERS.rep, 24000], [USERS.rep2, 22000], [USERS.manager, 48000], [USERS.managerPlus, 52000],
+    [USERS.staff, 26000], [DIVYA, 30000], [RAHUL, 28000], [NEHA, 32000],
+  ]
+  for (const [u, monthly] of PAID) {
+    await db.doc(`salaries/${u.uid}`).set({
+      uid: u.uid, adminOnly: false,
+      steps: [{ from: '2026-10', monthly, by: A.uid, byName: A.name, at: Date.now() }],
+    })
+  }
+}
+
 async function main() {
   console.log(`\n  Rebuilding the ${PROJECT_ID} world…`)
   // A line per step, so a slow or stuck emulator shows where it stopped.
@@ -1466,6 +1486,7 @@ async function main() {
   await step('four weeks of office work', officeHistory)
   await step('tasks for every filter', taskShowcase)
   await step('calls, leads, call-backs and call targets', callFunnel)
+  await step('salaries', salaries)
   await closeAdmin()
 
   console.log('\n  Signed-out and ready. Every account uses the same password.\n')

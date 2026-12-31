@@ -51,6 +51,7 @@ import AllocationManager from "../distributors/AllocationManager";
 import ProductManager from "../products/ProductManager";
 import { FilterBox, ScrollList } from "../../components/FilterBox";
 import LeaveTracker from "../sales/LeaveTracker";
+import { groupLeaves } from "../../attendance/leaveBalance";
 import CustomSelect from "../../components/CustomSelect";
 import UserManagement from "./UserManagement";
 import Designations from "./Designations";
@@ -1513,10 +1514,11 @@ export default function AdminDashboard() {
   ).length;
   // Requests and appeals alike: both sit on the Attendance screen for an
   // answer. A manager's own is not theirs to answer, so it is not counted.
-  const pendingLeaveCount = leaveRecords.filter(
+  // A request of several days is one thing to answer.
+  const pendingLeaveCount = groupLeaves(leaveRecords.filter(
     (l) => (l.status === "pending_approval" || l.status === "unmark_requested")
       && l.uid !== appUser?.uid,
-  ).length;
+  )).length;
 
   // ── Figures behind the attention line, stats and module rows ─────────────
   const inr = (n: number) =>
