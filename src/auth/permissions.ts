@@ -129,6 +129,23 @@ export function canAny(user: AppUser | null | undefined, permissions: Permission
 }
 
 /**
+ * May this person open the team's attendance register?
+ *
+ * Whoever holds view_leave, and one case `can()` does not cover: an office
+ * Staff account an admin has switched it on for in Users. That is the
+ * accountant, who counts each person's days for the month's salaries. For
+ * them it is the register and nothing else: read-only, with no approvals, no
+ * holidays and no appeals, which all still go through `can()`.
+ *
+ * Mirrors seesAttendance in firestore.rules, which is the copy that decides.
+ */
+export function canViewAttendance(user: AppUser | null | undefined): boolean {
+  if (can(user, 'view_leave')) return true
+  return !!user && user.status === 'approved' && isOfficeStaff(user)
+    && user.permissions?.view_leave === true
+}
+
+/**
  * May this person sign off a claim or a leave record belonging to that one?
  *
  * Mirrors maySignOffFor in firestore.rules, which is the copy that decides.

@@ -159,6 +159,24 @@ service cloud.firestore {
         || (isSalesManager() && userData().get('permissions', {}).get(p, false) == true);
     }
 
+    // ── The attendance register, read-only ──────────────────────────────────
+    // Whoever holds view_leave, plus one case hasPerm() does not cover: an
+    // office Staff account an admin has switched it on for (the accountant,
+    // who counts the month's days for salaries). It opens the two team-wide
+    // reads the register is made of, leave records and duty days, and nothing
+    // else: every write below still asks hasPerm() or maySignOffFor(), which a
+    // Staff account never passes. Mirrors canViewAttendance in
+    // src/auth/permissions.ts.
+    function isOfficeStaff() {
+      return approved()
+        && userData().role in ['staff', 'online_sales', 'offline_marketing', 'online_marketing'];
+    }
+
+    function seesAttendance() {
+      return hasPerm('view_leave')
+        || (isOfficeStaff() && userData().get('permissions', {}).get('view_leave', false) == true);
+    }
+
     // ── Field-diff helpers ──────────────────────────────────────────────────
     // NOTE: affectedKeys() reports TOP-LEVEL keys only. An update to
     // `productStock.abc.locked` shows up as `productStock`. That limitation is
@@ -504,7 +522,7 @@ service cloud.firestore {
       // view_reports is included because SalesReport queries by date range
       // across the whole team, with no uid filter to satisfy a self-only rule.
       allow read: if isAdmin()
-        || hasPerm('view_leave')
+        || seesAttendance()
         || hasPerm('view_reports')
         || resource.data.uid == request.auth.uid;
 
@@ -656,10 +674,11 @@ service cloud.firestore {
 
     match /duty_sessions/{id} {
       // view_leave too: the attendance register is a duty day per cell, and
-      // whoever approves leave has to see the days it is about.
+      // whoever approves leave has to see the days it is about. So does an
+      // office Staff account with the register switched on (seesAttendance).
       allow read: if isAdmin()
         || hasPerm('view_reports')
-        || hasPerm('view_leave')
+        || seesAttendance()
         || resource.data.uid == request.auth.uid;
 
       // A reading and its photo are required only when the officer says the

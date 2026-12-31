@@ -23,6 +23,8 @@ import { useTaskGate } from '../../data/taskGate'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
 import { usePlan, PLAN_STATUS_LABEL } from '../../data/plans'
+import { canViewAttendance } from '../../auth/permissions'
+import TeamRegister from '../../attendance/TeamRegister'
 
 /**
  * Home for everybody who works in the office rather than the field: in-house
@@ -38,7 +40,7 @@ export default function WorkView({ primary }: {
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
-  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan'>('home')
+  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan' | 'register'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
   const [adding, setAdding] = useState(false)
   // Before Start the day the tasks are for reading only.
@@ -91,6 +93,8 @@ export default function WorkView({ primary }: {
   if (!appUser) return null
 
   if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} onBack={() => setScreen('home')} />
+  // The row is only drawn for someone allowed in, and the rules refuse the rest.
+  if (screen === 'register' && canViewAttendance(appUser)) return <TeamRegister onBack={() => setScreen('home')} />
   if (screen === 'plan') return <MyPlan onBack={() => setScreen('home')} onOpenTasks={() => setScreen('tasks')} />
   // Keyed by the task: a second tapped notification, with the board already
   // open, must open its own task, and initialTaskId is only read on mount.
@@ -277,6 +281,12 @@ export default function WorkView({ primary }: {
                 ? `${pendingLeave} request${pendingLeave === 1 ? '' : 's'} waiting on ${appUser.managerName || 'a manager'}`
                 : 'Ask for a day off and see what was approved'}
               onClick={() => setScreen('leave')} />
+            {/* Switched on per person in Users: the accountant, for the month's salaries. */}
+            {canViewAttendance(appUser) && (
+              <ListRow title="Attendance register"
+                desc="Everyone's present days, leave and absences for the month"
+                onClick={() => setScreen('register')} />
+            )}
           </RowGroup>
         </Section>
       </div>

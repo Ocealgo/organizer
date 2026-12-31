@@ -267,6 +267,7 @@ export default function UserManagement({ onBack }: Props) {
     if (!target || target.role === role) return // the chip they are already on
 
     const losingAuthority = target.role === 'admin' || target.role === 'sales_manager'
+    const wasManager = target.role === 'sales_manager'
     const gainingAdmin = role === 'admin' || role === 'super_admin'
 
     const switchingDashboard = levelOf(target.role) === 'staff' && levelOf(role) === 'staff'
@@ -292,8 +293,11 @@ export default function UserManagement({ onBack }: Props) {
         : losingAuthority
           ? 'They lose the screens and approvals that came with their current role.'
           : 'They will see a different set of screens next time the app loads.',
-      role === 'sales_manager' && !current
+      role === 'sales_manager' && (!current || !wasManager)
         ? 'They start on the default manager permissions, which you can tune afterwards.'
+        : '',
+      !wasManager && role !== 'sales_manager' && current?.view_leave === true
+        ? 'They will no longer be able to open the attendance register; switch it on again if they still need it.'
         : '',
       openTasks.length > 0
         ? `They have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}; Field staff have no tasks, so ${openTasks.length === 1 ? 'it goes' : 'they go'} to ${taskHeir.uid === appUser!.uid ? 'you' : taskHeir.name}.`
@@ -329,7 +333,11 @@ export default function UserManagement({ onBack }: Props) {
       role,
       // Seed defaults the first time someone becomes a manager; keep any
       // existing tuning if they already had a permission map.
-      ...(role === 'sales_manager' && !current ? { permissions: DEFAULT_SALES_MANAGER_PERMISSIONS } : {}),
+      ...(role === 'sales_manager' && (!current || !wasManager) ? { permissions: DEFAULT_SALES_MANAGER_PERMISSIONS } : {}),
+      // A switch belongs to the role it was given under. Left behind, a
+      // manager's "Leave Tracker" would open the attendance register for them
+      // as office staff without anybody having decided that.
+      ...(role !== 'sales_manager' && current ? { permissions: deleteField() } : {}),
       ...(target.managerId && !lineStillValid ? { managerId: deleteField(), managerName: deleteField() } : {}),
     })
     // Someone who is no longer a manager of any kind keeps no team.
@@ -746,6 +754,47 @@ function PermissionEditor({ user, onChange, onApplyNewDefaults }: {
   )
 }
 
+// ── ATTENDANCE REGISTER SWITCH ───────────────────────────────────────────────
+/**
+ * Lets an office Staff account open the attendance register, read-only.
+ *
+ * For the accountant, who counts each person's days for the month's salaries.
+ * It is per person rather than tied to the job title, so a title can be
+ * renamed or shared without handing the register to anybody by accident.
+ */
+function RegisterSwitch({ on, disabled, onToggle }: {
+  on: boolean; disabled?: boolean; onToggle: (on: boolean) => void
+}) {
+  const { t } = useTheme()
+  return (
+    <button className="oc-row" data-testid="register-switch" aria-pressed={on} disabled={disabled}
+      onClick={() => onToggle(!on)}
+      style={{
+        display: 'flex', alignItems: 'flex-start', gap: 12, width: '100%', marginTop: 14,
+        textAlign: 'left', background: 'none', border: 'none',
+        borderTop: `0.5px solid ${t.border}`, padding: '11px 6px', cursor: disabled ? 'default' : 'pointer',
+      }}>
+      <span style={{
+        width: 30, height: 18, borderRadius: 99, flexShrink: 0, marginTop: 1, position: 'relative',
+        background: on ? t.text2 : 'transparent', border: `0.5px solid ${on ? t.text2 : t.border2}`,
+      }}>
+        <span style={{
+          position: 'absolute', top: 2, left: on ? 13 : 2, width: 12, height: 12, borderRadius: '50%',
+          background: on ? t.bg : t.text3,
+        }} />
+      </span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: 'block', fontSize: 14, fontWeight: 400, color: on ? t.text : t.text3 }}>
+          View attendance register
+        </span>
+        <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
+          Everyone's present days, leave and absences, to read and download. For preparing salaries. Cannot approve or change anything.
+        </span>
+      </span>
+    </button>
+  )
+}
+
 // ── ACTIVE ───────────────────────────────────────────────────────────────────
 function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers, designations, reporteeCount, onManagerChange, onDesignationChange, onDeactivate, onResetPassword, onRoleChange, onPermissionChange, onApplyNewDefaults }: {
   user: AppUser; updating: string | null; currentUser: AppUser
@@ -862,6 +911,12 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
       {viewerIsAdmin && user.role === 'sales_manager' && user.status === 'approved' && (
         <PermissionEditor user={user} onChange={onPermissionChange}
           onApplyNewDefaults={onApplyNewDefaults} />
+      )}
+
+      {/* The one switch an office Staff account can hold: the register, to read. */}
+      {viewerIsAdmin && isOfficeStaff(user) && user.status === 'approved' && (
+        <RegisterSwitch on={user.permissions?.view_leave === true} disabled={isUpdating}
+          onToggle={on => onPermissionChange(user.uid, user.permissions ?? {}, 'view_leave', on)} />
       )}
     </CardShell>
   )

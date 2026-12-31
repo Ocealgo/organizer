@@ -35,7 +35,7 @@ export interface AppUser {
   mustChangePassword?: boolean
   passwordResetBy?: string; passwordResetByName?: string; passwordResetAt?: unknown
   createdAt: number; approvedAt?: number; approvedBy?: string
-  permissions?: PermissionMap   // only meaningful for role === 'sales_manager'
+  permissions?: PermissionMap   // a sales manager's switches; on office staff only view_leave counts (the register)
   /**
    * Who this person reports to: a sales manager, admin or super admin.
    * Admins and super admins have none. A sales manager reports to an admin.

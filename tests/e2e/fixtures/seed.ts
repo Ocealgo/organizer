@@ -932,3 +932,8 @@ export async function callTarget(
     uid: u.uid, name: u.name, month, period, calls, orders, setByUid: b.uid, setByName: b.name, updatedAt: testNow(),
   })
 }
+
+/** Switch the attendance register on (or off) for an office Staff account, as an admin does in Users. */
+export async function registerSwitch(who: UserKey, on: boolean): Promise<void> {
+  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({ permissions: { view_leave: on } })
+}

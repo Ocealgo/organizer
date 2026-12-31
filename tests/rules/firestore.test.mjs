@@ -2874,3 +2874,130 @@ describe('a mention in a comment brings someone onto a task', () => {
     await assertFails(updateDoc(doc(asUser(O2), 'tasks', 'shared'), { status: 'in_progress', updatedAt: 6 }))
   })
 })
+
+// An accountant is an office Staff account with one switch an admin turned on
+// in Users: permissions.view_leave. It opens the register's two team-wide
+// reads and not a single write.
+describe('an office Staff account reading the attendance register', () => {
+  const ACC = 'accountant_1'   // office staff, register switched on
+  const PLAIN = 'office_1'     // office staff, no switch
+  const FIELD = 'field_sw'     // field staff holding the same map by accident
+
+  const leave = (uid, over = {}) => ({
+    uid, name: uid, role: 'offline_sales', date: '2026-08-01',
+    leaveType: 'full_day', status: 'pending_approval',
+    markedAt: 1, markedBy: uid, markedByName: uid, ...over,
+  })
+  const duty = (uid, over = {}) => ({
+    uid, name: uid, date: '2026-08-01', startAt: 1000, startOdometerKm: 12000,
+    startOdometerPhoto: `field/${uid}/s1/start.jpg`, status: 'active', createdAt: 1000, ...over,
+  })
+
+  beforeEach(() => seed(async (db) => {
+    const mk = (uid, role, permissions) => setDoc(doc(db, 'users', uid), {
+      email: `${uid}@ocealgo.test`, name: uid, role, status: 'approved', createdAt: 1,
+      ...(permissions ? { permissions } : {}),
+    })
+    await Promise.all([
+      mk(ACC, 'staff', { view_leave: true }),
+      mk(PLAIN, 'staff'),
+      mk(FIELD, 'offline_sales', { view_leave: true }),
+      setDoc(doc(db, 'leave_records', 'lv1'), leave(U.rep)),
+      setDoc(doc(db, 'leave_records', 'lv_mgr'), leave(U.mgr, { role: 'sales_manager', status: 'active' })),
+      setDoc(doc(db, 'duty_sessions', 'd1'), duty(U.rep)),
+      setDoc(doc(db, 'duty_sessions', 'd_mgr'), duty(U.mgr)),
+      setDoc(doc(db, 'holidays', 'h1'), { date: '2026-08-15', name: 'Independence Day' }),
+    ])
+  }))
+
+  it('with the switch on CAN read the whole month of duty days, as the register asks for them', async () => {
+    await assertSucceeds(getDocs(query(collection(asUser(ACC), 'duty_sessions'),
+      where('date', '>=', '2026-08-01'), where('date', '<=', '2026-08-31'))))
+  })
+
+  it("with the switch on CAN read everyone's leave, a manager's included", async () => {
+    await assertSucceeds(getDocs(collection(asUser(ACC), 'leave_records')))
+    await assertSucceeds(getDoc(doc(asUser(ACC), 'leave_records', 'lv_mgr')))
+  })
+
+  it('with the switch on CAN read the holidays and the people', async () => {
+    await assertSucceeds(getDocs(collection(asUser(ACC), 'holidays')))
+    await assertSucceeds(getDocs(collection(asUser(ACC), 'users')))
+  })
+
+  it("without the switch CANNOT read anyone else's duty days or leave", async () => {
+    await assertFails(getDoc(doc(asUser(PLAIN), 'duty_sessions', 'd1')))
+    await assertFails(getDoc(doc(asUser(PLAIN), 'leave_records', 'lv1')))
+    await assertFails(getDocs(collection(asUser(PLAIN), 'leave_records')))
+  })
+
+  it('a switch set to false is the same as none', async () => {
+    await seed((db) => updateDoc(doc(db, 'users', ACC), { permissions: { view_leave: false } }))
+    await assertFails(getDoc(doc(asUser(ACC), 'duty_sessions', 'd1')))
+    await assertFails(getDoc(doc(asUser(ACC), 'leave_records', 'lv1')))
+  })
+
+  it('the switch means nothing on a field account', async () => {
+    await assertFails(getDoc(doc(asUser(FIELD), 'duty_sessions', 'd1')))
+    await assertFails(getDoc(doc(asUser(FIELD), 'leave_records', 'lv1')))
+  })
+
+  it('the switch means nothing once the account is deactivated', async () => {
+    await seed((db) => updateDoc(doc(db, 'users', ACC), { status: 'deactivated' }))
+    await assertFails(getDoc(doc(asUser(ACC), 'duty_sessions', 'd1')))
+    await assertFails(getDoc(doc(asUser(ACC), 'leave_records', 'lv1')))
+  })
+
+  it('CANNOT approve, reject, remove or delete leave', async () => {
+    const lv = doc(asUser(ACC), 'leave_records', 'lv1')
+    await assertFails(updateDoc(lv, { status: 'active' }))
+    await assertFails(updateDoc(lv, { status: 'rejected' }))
+    await assertFails(updateDoc(doc(asUser(ACC), 'leave_records', 'lv_mgr'), { status: 'removed' }))
+    await assertFails(deleteDoc(lv))
+  })
+
+  it('CANNOT mark leave for somebody else', async () => {
+    await assertFails(setDoc(doc(asUser(ACC), 'leave_records', 'lv_new'), leave(U.rep2, { status: 'active' })))
+  })
+
+  it('CANNOT declare, change or delete a holiday', async () => {
+    await assertFails(setDoc(doc(asUser(ACC), 'holidays', 'h2'), { date: '2026-08-20', name: 'Made up' }))
+    await assertFails(updateDoc(doc(asUser(ACC), 'holidays', 'h1'), { name: 'Renamed' }))
+    await assertFails(deleteDoc(doc(asUser(ACC), 'holidays', 'h1')))
+  })
+
+  it("CANNOT change or delete anyone's duty day", async () => {
+    await assertFails(updateDoc(doc(asUser(ACC), 'duty_sessions', 'd1'), { status: 'closed', endAt: 5000 }))
+    await assertFails(deleteDoc(doc(asUser(ACC), 'duty_sessions', 'd1')))
+  })
+
+  it('CANNOT decide an absence appeal', async () => {
+    await seed((db) => setDoc(doc(db, 'leave_records', 'lv_ap'),
+      leave(U.rep, { autoMarked: true, status: 'unmark_requested', unmarkReason: 'Phone died' })))
+    await assertFails(updateDoc(doc(asUser(ACC), 'leave_records', 'lv_ap'), { status: 'removed' }))
+    await assertFails(updateDoc(doc(asUser(ACC), 'leave_records', 'lv_ap'), { status: 'active' }))
+  })
+
+  it('CANNOT switch the register on for themselves or a colleague', async () => {
+    await assertFails(updateDoc(doc(asUser(PLAIN), 'users', PLAIN), { permissions: { view_leave: true } }))
+    await assertFails(updateDoc(doc(asUser(ACC), 'users', PLAIN), { permissions: { view_leave: true } }))
+  })
+
+  it('an admin CAN switch it on, and off again', async () => {
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', PLAIN), { permissions: { view_leave: true } }))
+    await assertSucceeds(getDoc(doc(asUser(PLAIN), 'duty_sessions', 'd1')))
+    await assertSucceeds(updateDoc(doc(asUser(U.admin), 'users', PLAIN), { permissions: { view_leave: false } }))
+    await assertFails(getDoc(doc(asUser(PLAIN), 'duty_sessions', 'd1')))
+  })
+
+  it('the switch opens nothing else: not expenses, visits or the location trace', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'expense_reports', 'er1'), { userId: U.rep, status: 'draft' })
+      await setDoc(doc(db, 'outlet_visits', 'v1'), { uid: U.rep, status: 'open' })
+      await setDoc(doc(db, 'location_pings', 'p1'), { uid: U.rep, at: 1 })
+    })
+    await assertFails(getDoc(doc(asUser(ACC), 'expense_reports', 'er1')))
+    await assertFails(getDoc(doc(asUser(ACC), 'outlet_visits', 'v1')))
+    await assertFails(getDoc(doc(asUser(ACC), 'location_pings', 'p1')))
+  })
+})
