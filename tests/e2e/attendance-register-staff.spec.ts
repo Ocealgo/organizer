@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { test, expect } from './fixtures/app'
+import { testDate } from './fixtures/clock'
+import { localDateStr } from '../../src/utils/date'
 import {
   closedDay, approvedLeave, noOneOnDuty, noLeaveRecorded, todayLocal, registerSwitch, storedField,
+  paySwitch, salaryOf, autoMarkedLeave, setAccount,
 } from './fixtures/seed'
 
 /**
@@ -69,4 +72,67 @@ test('an admin switches the register on for office staff in Users', async ({ pag
 
   const sana = await asAlso('staff')
   await expect(sana.getByRole('button', { name: /Attendance register/ })).toBeVisible()
+})
+
+// ── salaries: the second switch ──────────────────────────────────────────────
+
+const lastMonth = (() => { const d = testDate(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d })()
+/** The first Monday of last month. */
+const aMonday = (() => {
+  const d = new Date(lastMonth)
+  while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
+  return localDateStr(d)
+})()
+
+test('the register switch alone shows no salaries', async ({ page, loginAs }) => {
+  await registerSwitch('staff', true)
+  await loginAs('staff')
+  await expect(page.getByRole('button', { name: /Attendance register/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Salaries/ })).toHaveCount(0)
+})
+
+test('with the pay switch they read salaries and the month after Loss of Pay, and change nothing', async ({ page, loginAs }) => {
+  await setAccount('rep', { joinedOn: '2024-04-01' })
+  await salaryOf('rep', 31000, aMonday.slice(0, 7))
+  await salaryOf('admin', 90000, aMonday.slice(0, 7))
+  await autoMarkedLeave('rep', aMonday, 'full_day')
+  await paySwitch('staff', true)
+
+  await loginAs('staff')
+  // Pay is worked out from the register's days, so that opens too.
+  await expect(page.getByRole('button', { name: /Attendance register/ })).toBeVisible()
+  await page.getByRole('button', { name: /^Salaries/ }).click()
+  await expect(page.getByRole('heading', { name: 'Salaries' })).toBeVisible()
+  await page.getByRole('button', { name: 'Previous month' }).click()
+
+  const days = new Date(lastMonth.getFullYear(), lastMonth.getMonth() + 1, 0).getDate()
+  const row = page.getByTestId('pay-row-e2e_rep')
+  await expect(row).toContainText(`₹${(31000 - Math.round(31000 / days)).toLocaleString('en-IN')}`)
+  await expect(row).toContainText('1 day unpaid')
+  await row.getByRole('button').first().click()
+  await expect(row).toContainText('No punch-in')
+
+  // To read: no setting a salary, no locking, and no admin on the list.
+  await expect(page.getByRole('button', { name: /Set salary|Change salary|Lock the month|Unlock/ })).toHaveCount(0)
+  await expect(page.getByTestId('pay-row-e2e_admin')).toHaveCount(0)
+  await expect(page.getByText('90,000')).toHaveCount(0)
+
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), page.getByRole('button', { name: 'Download Excel' }).click(),
+  ])
+  expect(file.suggestedFilename()).toMatch(/^ocealgo-pay-.*\.xlsx$/)
+})
+
+test('an admin switches the salaries on for office staff in Users', async ({ page, loginAs, asAlso }) => {
+  await loginAs('admin')
+  await page.getByTestId('modules-team').getByRole('button', { name: /^People/ }).click()
+  await page.getByRole('button', { name: /^Active/ }).click()
+  await expect(page.getByTestId('user-e2e_manager').getByTestId('pay-switch')).toHaveCount(0)
+  const sw = page.getByTestId('user-e2e_staff').getByTestId('pay-switch')
+  await sw.click()
+  await expect(sw).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => storedField('users/e2e_staff', 'permissions')).toEqual({ view_pay: true })
+
+  const sana = await asAlso('staff')
+  await expect(sana.getByRole('button', { name: /^Salaries/ })).toBeVisible()
 })

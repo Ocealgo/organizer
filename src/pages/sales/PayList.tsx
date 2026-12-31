@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { AppUser, Holiday, LeaveRecord, PayMonth } from '../../types'
 import { useTheme } from '../../context/ThemeContext'
 import { useAuth } from '../../context/AuthContext'
-import { isAdminRole } from '../../auth/permissions'
+import { isAdminRole, seesPayList } from '../../auth/permissions'
 import { POLICY_START, daysWord } from '../../attendance/leaveBalance'
 import { fmtDays } from '../../attendance/attendance'
 import { figuresOf, monthPay, salaryIn } from '../../attendance/pay'
@@ -35,7 +35,9 @@ export default function PayList({ people: team, admins, leaves, holidays, confir
 }) {
   const { t } = useTheme()
   const { appUser } = useAuth()
-  const money = isAdminRole(appUser)
+  // An accountant with the pay switch reads the money too, and changes none of it.
+  const money = seesPayList(appUser)
+  const viewerIsAdmin = isAdminRole(appUser)
   const today = localDateStr()
   const [month, setMonth] = useState(() => (localMonthStr() < POLICY_START ? POLICY_START : localMonthStr()))
   const [open, setOpen] = useState<string | null>(null)
@@ -149,7 +151,7 @@ export default function PayList({ people: team, admins, leaves, holidays, confir
           {total ? daysWord(total) : 'No'} Loss of Pay{month === today.slice(0, 7) ? ' so far' : ''}.
           {money && paid.length > 0 && ` ${rupees(paid.reduce((n, r) => n + r.figures!.net, 0))} to pay after it, for ${paid.length} ${paid.length === 1 ? 'person' : 'people'}.`}
           {money && lockedCount > 0 && ` ${lockedCount} of ${rows.length} locked.`}
-          {money && !over && ' The month can be locked once it is over.'}
+          {viewerIsAdmin && !over && ' The month can be locked once it is over.'}
         </>}
       </div>
       {!rows.length ? <EmptyState title="Nobody to show yet" body="People are listed here once they have an account." /> : loaded && (
@@ -208,7 +210,7 @@ export default function PayList({ people: team, admins, leaves, holidays, confir
                           <GhostButton onClick={() => setEditing(true)}>{salaries.byUid.get(person.uid)?.steps.length ? 'Change salary' : 'Set salary'}</GhostButton>
                           {locked && <GhostButton onClick={() => unlock(locked)}>Unlock</GhostButton>}
                         </div>)}
-                    {money && !may && (
+                    {viewerIsAdmin && !may && (
                       <div style={{ fontSize: 13, color: t.text3 }}>Your own pay is set by a super admin.</div>
                     )}
                   </div>

@@ -310,8 +310,8 @@ export default function UserManagement({ onBack }: Props) {
       role === 'sales_manager' && (!current || !wasManager)
         ? 'They start on the default manager permissions, which you can tune afterwards.'
         : '',
-      !wasManager && role !== 'sales_manager' && current?.view_leave === true
-        ? 'They will no longer be able to open the attendance register; switch it on again if they still need it.'
+      !wasManager && role !== 'sales_manager' && (current?.view_leave === true || current?.view_pay === true)
+        ? 'They will no longer be able to open the attendance register or the salaries; switch them on again if they still need them.'
         : '',
       openTasks.length > 0
         ? `They have ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}; Field staff have no tasks, so ${openTasks.length === 1 ? 'it goes' : 'they go'} to ${taskHeir.uid === appUser!.uid ? 'you' : taskHeir.name}.`
@@ -769,20 +769,22 @@ function PermissionEditor({ user, onChange, onApplyNewDefaults }: {
   )
 }
 
-// ── ATTENDANCE REGISTER SWITCH ───────────────────────────────────────────────
+// ── OFFICE STAFF SWITCHES ────────────────────────────────────────────────────
 /**
- * Lets an office Staff account open the attendance register, read-only.
+ * One thing an office Staff account can be let into, read-only: the
+ * attendance register, or the salaries.
  *
- * For the accountant, who counts each person's days for the month's salaries.
- * It is per person rather than tied to the job title, so a title can be
- * renamed or shared without handing the register to anybody by accident.
+ * Both are for the accountant, who prepares the month's salaries. They are per
+ * person rather than tied to the job title, so a title can be renamed or
+ * shared without handing either to anybody by accident.
  */
-function RegisterSwitch({ on, disabled, onToggle }: {
+function StaffSwitch({ testId, title, hint, on, disabled, onToggle }: {
+  testId: string; title: string; hint: string
   on: boolean; disabled?: boolean; onToggle: (on: boolean) => void
 }) {
   const { t } = useTheme()
   return (
-    <button className="oc-row" data-testid="register-switch" aria-pressed={on} disabled={disabled}
+    <button className="oc-row" data-testid={testId} aria-pressed={on} disabled={disabled}
       onClick={() => onToggle(!on)}
       style={{
         display: 'flex', alignItems: 'flex-start', gap: 12, width: '100%', marginTop: 14,
@@ -800,10 +802,10 @@ function RegisterSwitch({ on, disabled, onToggle }: {
       </span>
       <span style={{ flex: 1, minWidth: 0 }}>
         <span style={{ display: 'block', fontSize: 14, fontWeight: 400, color: on ? t.text : t.text3 }}>
-          View attendance register
+          {title}
         </span>
         <span style={{ display: 'block', fontSize: 12, color: t.text3, marginTop: 2 }}>
-          Everyone's present days, leave and absences, to read and download. For preparing salaries. Cannot approve or change anything.
+          {hint}
         </span>
       </span>
     </button>
@@ -932,8 +934,16 @@ function UserCard({ user, updating, currentUser, viewerIsAdmin, roles, managers,
 
       {/* The one switch an office Staff account can hold: the register, to read. */}
       {viewerIsAdmin && isOfficeStaff(user) && user.status === 'approved' && (
-        <RegisterSwitch on={user.permissions?.view_leave === true} disabled={isUpdating}
-          onToggle={on => onPermissionChange(user.uid, user.permissions ?? {}, 'view_leave', on)} />
+        <>
+          <StaffSwitch testId="register-switch" title="View attendance register"
+            hint="Everyone's present days, leave and absences, to read and download. For preparing salaries. Cannot approve or change anything."
+            on={user.permissions?.view_leave === true} disabled={isUpdating}
+            onToggle={on => onPermissionChange(user.uid, user.permissions ?? {}, 'view_leave', on)} />
+          <StaffSwitch testId="pay-switch" title="View salaries"
+            hint="What staff and managers are paid, their Loss of Pay and each month's total, to read and download. Also opens the attendance register. Cannot set a salary or lock a month, and never sees an admin's pay."
+            on={user.permissions?.view_pay === true} disabled={isUpdating}
+            onToggle={on => onPermissionChange(user.uid, user.permissions ?? {}, 'view_pay', on)} />
+        </>
       )}
     </CardShell>
   )

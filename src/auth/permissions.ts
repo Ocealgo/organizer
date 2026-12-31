@@ -141,8 +141,30 @@ export function canAny(user: AppUser | null | undefined, permissions: Permission
  */
 export function canViewAttendance(user: AppUser | null | undefined): boolean {
   if (can(user, 'view_leave')) return true
+  // Pay is worked out from the same days, so whoever reads pay reads these.
+  if (canViewPay(user)) return true
   return !!user && user.status === 'approved' && isOfficeStaff(user)
     && user.permissions?.view_leave === true
+}
+
+/**
+ * May this office Staff account read the pay list: the salaries of staff and
+ * managers, and what each month comes to after Loss of Pay?
+ *
+ * A second switch in Users, apart from the register's, because what people
+ * are paid is a different order of thing from which days they came in. It is
+ * what an admin reads and none of what an admin does: no setting a salary, no
+ * locking a month, and never an admin's pay. Admins are not asked this; see
+ * seesPayList. Mirrors seesPay in firestore.rules.
+ */
+export function canViewPay(user: AppUser | null | undefined): boolean {
+  return !!user && user.status === 'approved' && isOfficeStaff(user)
+    && user.permissions?.view_pay === true
+}
+
+/** Whoever the pay list shows money to: the admins, and an accountant with the switch. */
+export function seesPayList(user: AppUser | null | undefined): boolean {
+  return isAdminRole(user) || canViewPay(user)
 }
 
 /**

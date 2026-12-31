@@ -6,7 +6,7 @@ import type { Query } from 'firebase/firestore'
 import { onSnapshot } from './live'
 import { db } from '../firebase'
 import type { AppUser, DutySession, Holiday, LeaveRecord, PayMonth, Salary, SalaryStep, UserRole } from '../types'
-import { isAdminRole, isSuperAdmin } from '../auth/permissions'
+import { isAdminRole, isSuperAdmin, seesPayList } from '../auth/permissions'
 import { datesOfMonth } from '../attendance/attendance'
 import { figuresOf, monthPay, salaryIn, sweepCovers } from '../attendance/pay'
 import type { MonthPay, SweepSettings } from '../attendance/pay'
@@ -49,7 +49,10 @@ export function useDutyMonth(month: string | null): { sessions: DutySession[]; l
 export const mayPay = (by: AppUser | null | undefined, person: { uid: string; role: UserRole }) =>
   isSuperAdmin(by) || (isAdminRole(by) && by!.uid !== person.uid && !['admin', 'super_admin'].includes(person.role))
 
-/** The queries that, together, are every document of this kind an admin may read: the rest, and their own. */
+/**
+ * The queries that, together, are every document of this kind an admin may read: the rest, and their own.
+ * An accountant with the pay switch reads the same two.
+ */
 const readable = (me: AppUser, name: 'salaries' | 'pay_months', month?: string): Query[] => {
   const by = month ? [where('month', '==', month)] : []
   return isSuperAdmin(me) ? [query(collection(db, name), ...by)]
@@ -59,8 +62,8 @@ const readable = (me: AppUser, name: 'salaries' | 'pay_months', month?: string):
 
 function useReadable<T extends { uid: string }>(me: AppUser | null, name: 'salaries' | 'pay_months', month?: string) {
   const [read, setRead] = useState<Record<string, T[]>>({})
-  const admin = isAdminRole(me)
-  const key = `${name}|${month ?? ''}|${me?.uid}|${me?.role}`
+  const admin = seesPayList(me)
+  const key = `${name}|${month ?? ''}|${me?.uid}|${me?.role}|${admin}`
   useEffect(() => {
     if (!me || !admin) return
     const stops = readable(me, name, month).map((q, i) => onSnapshot(q,

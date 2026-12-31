@@ -174,7 +174,17 @@ service cloud.firestore {
 
     function seesAttendance() {
       return hasPerm('view_leave')
-        || (isOfficeStaff() && userData().get('permissions', {}).get('view_leave', false) == true);
+        || (isOfficeStaff() && userData().get('permissions', {}).get('view_leave', false) == true)
+        // Pay is worked out from the same days.
+        || seesPay();
+    }
+
+    // The accountant's second switch: the salaries and locked months of staff
+    // and managers, to read. Never an admin's, and never a write: setting a
+    // salary and locking a month stay with mayPay(). Mirrors canViewPay in
+    // src/auth/permissions.ts.
+    function seesPay() {
+      return isOfficeStaff() && userData().get('permissions', {}).get('view_pay', false) == true;
     }
 
     // ── Field-diff helpers ──────────────────────────────────────────────────
@@ -614,10 +624,11 @@ service cloud.firestore {
     match /salaries/{uid} {
       allow get: if approved()
         && (isSelf(uid) || isSuperAdmin()
-            || (isAdmin() && (resource == null || resource.data.adminOnly == false)));
+            || (isAdmin() && (resource == null || resource.data.adminOnly == false))
+            || (seesPay() && resource != null && resource.data.adminOnly == false));
       allow list: if approved()
         && (resource.data.uid == request.auth.uid || isSuperAdmin()
-            || (isAdmin() && resource.data.adminOnly == false));
+            || ((isAdmin() || seesPay()) && resource.data.adminOnly == false));
 
       allow create, update: if mayPay(uid)
         && request.resource.data.keys().hasOnly(['uid', 'adminOnly', 'steps'])
@@ -644,7 +655,7 @@ service cloud.firestore {
     match /pay_months/{id} {
       allow read: if approved()
         && (resource.data.uid == request.auth.uid || isSuperAdmin()
-            || (isAdmin() && resource.data.adminOnly == false));
+            || ((isAdmin() || seesPay()) && resource.data.adminOnly == false));
 
       allow create: if mayPay(request.resource.data.uid)
         && request.resource.data.month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')

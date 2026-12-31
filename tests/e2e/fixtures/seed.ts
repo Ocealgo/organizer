@@ -948,3 +948,17 @@ export async function callTarget(
 export async function registerSwitch(who: UserKey, on: boolean): Promise<void> {
   await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({ permissions: { view_leave: on } })
 }
+
+/** Switch the salaries on (or off) for an office Staff account, as an admin does in Users. */
+export async function paySwitch(who: UserKey, on: boolean): Promise<void> {
+  await getFirestore(admin()).doc(`users/${USERS[who].uid}`).update({ permissions: { view_pay: on } })
+}
+
+/** A monthly salary on the books from `from` (YYYY-MM), as an admin would have set it. */
+export async function salaryOf(who: UserKey, monthly: number, from: string): Promise<void> {
+  const u = USERS[who]
+  await getFirestore(admin()).doc(`salaries/${u.uid}`).set({
+    uid: u.uid, adminOnly: ['admin', 'super_admin'].includes(u.role),
+    steps: [{ from, monthly, by: USERS.admin.uid, byName: USERS.admin.name, at: testNow() }],
+  })
+}

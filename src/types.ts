@@ -23,6 +23,8 @@ export type Permission =
   | 'approve_leave' | 'clear_expenses'
   | 'approve_sales_users'
   | 'assign_work'
+  // Not a manager's switch: held only by an office Staff account (the accountant).
+  | 'view_pay'
 
 export type PermissionMap = Partial<Record<Permission, boolean>>
 
