@@ -4,7 +4,7 @@ import { onSnapshot } from '../data/live'
 import { db } from '../firebase'
 import type { AppUser, Holiday, LeaveRecord } from '../types'
 import { useTheme } from '../context/ThemeContext'
-import { PageHeader } from '../components/ui'
+import { PageHeader, TabBar } from '../components/ui'
 import AttendanceRegister from './AttendanceRegister'
 import PayList from '../pages/sales/PayList'
 import { useConfirm } from '../hooks/useConfirm'
@@ -14,7 +14,7 @@ const ON_REGISTER: AppUser['role'][] = [
   'offline_sales', 'online_sales', 'offline_marketing', 'online_marketing', 'staff', 'sales_manager',
 ]
 
-/** Everyone on the register, their leave and the holidays: what both screens below are made of. */
+/** Everyone on the register, their leave and the holidays: what both tabs are made of. */
 function useTeamDays() {
   const [users, setUsers] = useState<AppUser[]>([])
   const [leaves, setLeaves] = useState<LeaveRecord[]>([])
@@ -41,61 +41,43 @@ function useTeamDays() {
 }
 
 /**
- * The attendance register on its own, for somebody who reads it and decides
- * nothing: the accountant preparing the month's salaries.
+ * Attendance and salaries on one page, for somebody who reads them and
+ * decides nothing: the accountant preparing the month's salaries.
  *
- * The same register an admin has under Leave, with the same people on it, and
- * none of what surrounds it there: no requests to approve, no holidays to
- * declare, no appeals. Who may open this is canViewAttendance, and the reads
- * below are what seesAttendance in firestore.rules allows.
+ * Two tabs. Attendance is the register an admin has under Leave, with the
+ * same people on it, and four more columns a person: salary, what is
+ * deducted, paid leave and unpaid leave. Salaries is the pay list an admin
+ * has, for staff and managers, with what each month comes to and the Excel
+ * download. None of what surrounds them there is here: no requests to
+ * approve, no holidays to declare, no appeals, no setting a salary, no
+ * locking a month. Admins' pay is never listed.
+ *
+ * Who may open this is canViewPay, and the reads are what seesAttendance and
+ * seesPay in firestore.rules allow.
  */
 export default function TeamRegister({ onBack }: { onBack: () => void }) {
   const { t } = useTheme()
   const { users, ownLeave, holidays, refused } = useTeamDays()
-
-  return (
-    <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
-      <PageHeader title="Attendance register" onBack={onBack}
-        subtitle="Everyone's days, month by month. For reading and for the salary papers; nothing here can be changed." />
-      <div style={{ padding: '18px 20px' }}>
-        {refused && (
-          <div style={{ fontSize: 13, color: t.warn, marginBottom: 12 }}>
-            The leave records could not be read, so leave is missing below. Ask an admin to check your access.
-          </div>
-        )}
-        <AttendanceRegister reps={users} leaves={ownLeave} holidays={holidays} />
-      </div>
-    </div>
-  )
-}
-
-/**
- * The month's pay, for the accountant: each person's salary, their Loss of
- * Pay days and what the month comes to, with the Excel download.
- *
- * The pay list an admin has under Attendance, for staff and managers, to
- * read. Setting a salary, and locking or unlocking a month, are not offered
- * here and are refused by the rules (mayPay). Admins' pay is never listed.
- * Who may open this is canViewPay; the reads are what seesPay allows.
- */
-export function TeamPay({ onBack }: { onBack: () => void }) {
-  const { t } = useTheme()
-  const { users, ownLeave, holidays, refused } = useTeamDays()
   const { modal, showConfirm, showAlert } = useConfirm()
+  const [tab, setTab] = useState<'attendance' | 'salaries'>('attendance')
   const people = useMemo(() => [...users].sort((a, b) => a.name.localeCompare(b.name)), [users])
 
   return (
     <div style={{ minHeight: 'var(--oc-screen)', background: t.bg, paddingBottom: 56 }}>
       {modal}
-      <PageHeader title="Salaries" onBack={onBack}
-        subtitle="Each person's salary and what the month comes to after Loss of Pay. For reading and for the salary papers; an admin sets salaries and locks the month." />
+      <PageHeader title="Attendance and salaries" onBack={onBack}
+        subtitle="Everyone's days and what the month comes to. For reading and for the salary papers; nothing here can be changed." />
+      <TabBar tabs={[{ id: 'attendance', label: 'Attendance' }, { id: 'salaries', label: 'Salaries' }]}
+        value={tab} onChange={setTab} />
       <div style={{ padding: '18px 20px' }}>
         {refused && (
           <div style={{ fontSize: 13, color: t.warn, marginBottom: 12 }}>
-            The leave records could not be read, so Loss of Pay is missing below. Ask an admin to check your access.
+            The leave records could not be read, so leave and Loss of Pay are missing below. Ask an admin to check your access.
           </div>
         )}
-        <PayList people={people} admins={[]} leaves={ownLeave} holidays={holidays} confirm={showConfirm} alert={showAlert} />
+        {tab === 'attendance'
+          ? <AttendanceRegister reps={people} leaves={ownLeave} holidays={holidays} withPay />
+          : <PayList people={people} admins={[]} leaves={ownLeave} holidays={holidays} confirm={showConfirm} alert={showAlert} />}
       </div>
     </div>
   )

@@ -25,8 +25,8 @@ import { useTaskGate } from '../../data/taskGate'
 import { localDateStr, localMonthStr } from '../../utils/date'
 import MyPlan from '../plans/MyPlan'
 import { usePlan, PLAN_STATUS_LABEL } from '../../data/plans'
-import { canViewAttendance, canViewPay } from '../../auth/permissions'
-import TeamRegister, { TeamPay } from '../../attendance/TeamRegister'
+import { canViewPay } from '../../auth/permissions'
+import TeamRegister from '../../attendance/TeamRegister'
 
 /**
  * Home for everybody who works in the office rather than the field: in-house
@@ -42,7 +42,7 @@ export default function WorkView({ primary }: {
 }) {
   const { appUser } = useAuth()
   const { t } = useTheme()
-  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan' | 'register' | 'pay'>('home')
+  const [screen, setScreen] = useState<'home' | 'primary' | 'leave' | 'tasks' | 'plan' | 'register'>('home')
   const [taskId, setTaskId] = useState<string | undefined>()
   const [adding, setAdding] = useState(false)
   // Before Start the day the tasks are for reading only.
@@ -102,8 +102,7 @@ export default function WorkView({ primary }: {
   if (screen === 'leave') return <LeaveHistory leaveRecords={leaves} tab={leaveTab}
     onBack={() => { setLeaveTab(undefined); setScreen('home') }} />
   // The row is only drawn for someone allowed in, and the rules refuse the rest.
-  if (screen === 'register' && canViewAttendance(appUser)) return <TeamRegister onBack={() => setScreen('home')} />
-  if (screen === 'pay' && canViewPay(appUser)) return <TeamPay onBack={() => setScreen('home')} />
+  if (screen === 'register' && canViewPay(appUser)) return <TeamRegister onBack={() => setScreen('home')} />
   if (screen === 'plan') return <MyPlan onBack={() => setScreen('home')} onOpenTasks={() => setScreen('tasks')} />
   // Keyed by the task: a second tapped notification, with the board already
   // open, must open its own task, and initialTaskId is only read on mount.
@@ -290,16 +289,11 @@ export default function WorkView({ primary }: {
                 ? `${pendingLeave} request${pendingLeave === 1 ? '' : 's'} waiting on ${appUser.managerName || 'a manager'}`
                 : 'Apply for leave, see your month and your salary'}
               onClick={() => setScreen('leave')} />
-            {/* One switch in Users opens both rows: the accountant, for the month's salaries. */}
-            {canViewAttendance(appUser) && (
-              <ListRow title="Attendance register"
-                desc="Everyone's present days, leave and absences for the month"
-                onClick={() => setScreen('register')} />
-            )}
+            {/* Switched on per person in Users: the accountant, for the month's salaries. */}
             {canViewPay(appUser) && (
-              <ListRow title="Salaries"
-                desc="Each person's salary, Loss of Pay and what the month comes to"
-                onClick={() => setScreen('pay')} />
+              <ListRow title="Attendance and salaries"
+                desc="Everyone's days, leave and salary for the month"
+                onClick={() => setScreen('register')} />
             )}
           </RowGroup>
         </Section>

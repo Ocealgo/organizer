@@ -8,6 +8,7 @@ import { localDateStr, localMonthStr } from '../utils/date'
 import { GhostButton } from '../components/ui'
 import { HolidayNote } from '../components/DayPicker'
 import AttendanceCalendar from './AttendanceCalendar'
+import { useRegisterPay } from './registerPay'
 import { monthPay } from './pay'
 import { useSweepCovers } from '../data/pay'
 import { Day, MARK_LETTER, MARK_LABEL, REGISTER_TOTALS as TOTALS, datesOfMonth, describe, fmtDays, monthOf, summaryOf } from './attendance'
@@ -24,9 +25,14 @@ interface Props {
   reps: AppUser[]
   leaves: LeaveRecord[]
   holidays: Holiday[]
+  /**
+   * Four more columns a person: salary, deducted, paid leave, unpaid leave.
+   * Only for a viewer the rules let read salaries (the accountant's page).
+   */
+  withPay?: boolean
 }
 
-export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
+export default function AttendanceRegister({ reps, leaves, holidays, withPay = false }: Props) {
   const { t } = useTheme()
   const today = localDateStr()
   const [month, setMonth] = useState(localMonthStr())
@@ -60,6 +66,7 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
     return { rep: r, days, sum: { ...summaryOf(days), EL, SL, lop } }
   }), [people, month, today, sessions, leaves, holidays, covers])
   const dates = datesOfMonth(month)
+  const pay = useRegisterPay(withPay, month, people, today, sessions, leaves, holidays)
 
   // Today, across the team, for the month that contains it.
   const todayLine = useMemo(() => {
@@ -176,6 +183,9 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
                   <th key={c.head} title={c.title} style={{ ...th, padding: '7px 8px', minWidth: 52,
                     color: c.key ? t.text : t.text3, fontWeight: c.key ? 600 : 400 }}>{c.head}</th>
                 ))}
+                {withPay && PAY_COLUMNS.map(c => (
+                  <th key={c.head} title={c.title} style={{ ...th, padding: '7px 10px', minWidth: 76, color: t.text }}>{c.head}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -211,6 +221,16 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
                                  fontVariantNumeric: 'tabular-nums' }}>{c.days ? fmtDays(n) : n}</td>
                     )
                   })}
+                  {withPay && PAY_COLUMNS.map(c => {
+                    const p = pay.byUid.get(r.rep.uid)
+                    const text = !pay.loaded || !p ? '…' : c.of(p)
+                    return (
+                      <td key={c.head} title={c.title} data-testid={`register-${c.id}-${r.rep.uid}`}
+                        style={{ textAlign: 'right', padding: '6px 10px', borderBottom: `0.5px solid ${t.border}`,
+                                 whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums',
+                                 color: text === 'Nil' || text === 'Not set' || text === '0' ? t.text3 : t.text }}>{text}</td>
+                    )
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -227,10 +247,26 @@ export default function AttendanceRegister({ reps, leaves, holidays }: Props) {
         {' '}split into <b>Applied</b> (asked for and approved) and <b>Automatic</b> (no punch-in).
         {' '}<b>EL</b> and <b>SL</b> are paid earned and sick leave; <b>LOP</b> is Loss of Pay.
         {' '}Attendance as the app recorded it. Tap a name for that rep's own calendar, with times and reasons.
+        {withPay && <>{' '}<b>Salary</b> is the monthly salary; <b>Deducted</b> is what Loss of Pay takes off it, or Nil;
+        {' '}<b>Paid leave</b> is earned and sick leave taken and paid; <b>Unpaid leave</b> is the Loss of Pay days. The Salaries tab has what each month comes to.</>}
       </div>
     </div>
   )
 }
+
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`
+
+/** The pay columns, in the order asked for: what they earn, what comes off, and the leave behind it. */
+const PAY_COLUMNS: { id: string; head: string; title: string; of: (p: import('./registerPay').RegisterPay) => string }[] = [
+  { id: 'salary', head: 'Salary', title: 'The monthly salary set for this month',
+    of: p => (p.salary === null ? 'Not set' : rupees(p.salary)) },
+  { id: 'deducted', head: 'Deducted', title: 'What Loss of Pay takes off the salary this month',
+    of: p => (p.salary === null ? '–' : p.deducted ? rupees(p.deducted) : 'Nil') },
+  { id: 'paid-leave', head: 'Paid leave', title: 'Earned and sick leave taken and paid, in days',
+    of: p => fmtDays(p.paidLeave) },
+  { id: 'unpaid-leave', head: 'Unpaid leave', title: 'Loss of Pay, in days',
+    of: p => fmtDays(p.unpaidLeave) },
+]
 
 const arrow = (t: any) => ({
   background: 'none', border: `0.5px solid ${t.border}`, borderRadius: 12, color: t.text,
